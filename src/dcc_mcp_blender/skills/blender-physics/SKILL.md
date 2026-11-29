@@ -149,3 +149,5 @@ and `get_simulation_status` before considering a retry.
 
 The distinction between per-cache and scene-wide operators follows Blender's
 [official point-cache API](https://docs.blender.org/api/5.2/bpy.ops.ptcache.html).
+
+Use `inspect_particle_emission` on a legacy emitter to read its evaluated parent particle count, live count and world bounds at the current frame and subframe. An empty live set has null bounds. The result includes the point cache's baked state. For reproducible comparisons across discontinuous frame jumps, bake the emitter or simulate forward before inspecting it.

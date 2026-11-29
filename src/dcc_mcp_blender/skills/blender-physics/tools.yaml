@@ -1375,3 +1375,23 @@ tools:
       destructive_hint: true
       idempotent_hint: false
       open_world_hint: false
+
+  - name: inspect_particle_emission
+    description: Read evaluated parent emitter counts and world bounds at the current scene time.
+    source_file: scripts/inspect_particle_emission.py
+    execution: sync
+    affinity: main
+    enforce_thread_affinity: true
+    timeout_hint_secs: 60
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name: {type: string, minLength: 1}
+        system_name: {type: string, minLength: 1}
+    output_schema: *physics_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only_annotations
