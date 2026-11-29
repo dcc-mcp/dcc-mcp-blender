@@ -40,6 +40,11 @@ modifiers, setting exposed modifier inputs, and inspecting procedural graph
 state. Use `blender-shader-nodes` for low-level shared node graph operations
 such as `list_nodes`, `connect_nodes`, and `set_node_input`.
 
+For reproducible random points on a mesh surface, follow the
+[fixed-seed scatter recipe](references/seeded-surface-scatter.md). It exposes
+density and seed on the modifier and checks the evaluated output after reopening
+the scene.
+
 ## Group templates
 
 `create_geometry_node_group` and `add_geometry_nodes_modifier` take a
