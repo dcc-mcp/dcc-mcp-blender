@@ -16,6 +16,7 @@ POSE_DIR = SKILLS_ROOT / "blender-pose-library"
 ANIMATION_DIR = SKILLS_ROOT / "blender-animation"
 
 RIGGING_TOOLS = {
+    "sample_animation_landmarks",
     "create_armature",
     "create_bone",
     "mirror_bones",
