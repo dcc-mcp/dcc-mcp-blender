@@ -1,6 +1,6 @@
 ---
 name: blender-animation
-description: "Blender animation — keyframes, frame ranges, curve inspection, key deletion, and baking"
+description: "Blender animation for object and pose bone keyframes, frame ranges, curve inspection, key deletion, and baking"
 license: "MIT"
 allowed-tools: ["Bash", "Read"]
 metadata:
@@ -10,7 +10,7 @@ metadata:
     stage: animation
     version: "1.0.0"
     tags: [blender, animation, keyframes, curves, baking, timeline, NLA, action, fcurve]
-    search-hint: "keyframe, animation, frame range, action, timeline, fcurve, delete keyframes, bake animation, NLA track, NLA strip, action editor, extrapolation"
+    search-hint: "keyframe, pose bone keyframe, key bone transform, animation, frame range, action slot, timeline, fcurve, delete keyframes, bake animation, NLA track, NLA strip, action editor, extrapolation"
     search-aliases: [animate, set keyframe, keyframe editor, f-curve, action editor, delete animation, bake to keyframes, timeline scrubbing, NLA editor, animation layer, strip blending, cycle animation, action strip]
     recall-context:
       app_type: blender
@@ -56,6 +56,23 @@ evaluates the animation; `set_keyframe` leaves `frame_current` where it was.
 
 `bake_animation` is the opposite: it *does* step the playhead, because it samples
 the evaluated transform at each frame and keys that value.
+
+### Pose bone components
+
+1. Set the local pose with `blender-rigging.set_pose_bone_transforms`.
+2. Call `set_pose_bone_keyframe` for each component to key. Supply the armature
+   and bone names, channel, zero-based index, and integer frame. For example,
+   use `channel="location", index=0` to key local X. For rotations, choose the
+   channel that matches the bone's active rotation mode. The tool samples the
+   current value and verifies the stored key with the playhead preserved.
+3. Use the returned `data_path` in `get_keyframes` to read key times. Use
+   `set_current_frame` followed by `blender-rigging.inspect_armature` to verify
+   the evaluated pose. Save the scene before submitting a render job.
+
+Key outside NLA tweak mode. When using a layered action with existing slots,
+assign the target armature its slot first. The result identifies the action
+and slot used for the key. Choose an integer frame clear of nearby subframe
+keys so Blender can write at the requested time.
 
 ## NLA: arranging actions over time
 
