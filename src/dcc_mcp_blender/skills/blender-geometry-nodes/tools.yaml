@@ -304,3 +304,22 @@ tools:
     destructive: true
     idempotent: false
     annotations: *interface_mutating_annotations
+
+  - name: create_particle_burst_group
+    description: Build an editable Geometry Nodes group that emits instances of its input geometry over a seeded time window.
+    source_file: scripts/create_particle_burst_group.py
+    execution: sync
+    affinity: main
+    enforce_thread_affinity: true
+    timeout_hint_secs: 60
+    read_only: false
+    destructive: false
+    idempotent: false
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1}
+    output_schema: *geometry_nodes_result_schema
+    annotations: *mutating_annotations

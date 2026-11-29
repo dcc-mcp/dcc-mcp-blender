@@ -2215,3 +2215,50 @@ def bake_particle_system(
         return skill_error("Blender not available", "bpy could not be imported")
     except Exception as exc:
         return skill_exception(exc, message=f"Failed to bake the particle cache on {object_name}")
+
+
+def inspect_particle_emission(object_name: str, system_name: Optional[str] = None) -> dict:
+    """Measure evaluated parent emitter particles at the scene's current time."""
+    try:
+        import bpy
+
+        obj = _object_named(bpy, object_name)
+        if obj is None:
+            return skill_error("Emitter object not found", f"No object named '{object_name}'.")
+        evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        modifier, error = _find_particle_system(evaluated, system_name)
+        if error:
+            return error
+        system = modifier.particle_system
+        if system.settings.type != "EMITTER":
+            return skill_error("Expected an emitter particle system", "Hair strands have no emitter lifetime.")
+        particles = system.particles
+        lower, upper = [], []
+        alive_count = 0
+        for particle in particles:
+            if particle.alive_state != "ALIVE":
+                continue
+            position = tuple(particle.location)
+            if alive_count:
+                for axis, value in enumerate(position):
+                    lower[axis] = min(lower[axis], value)
+                    upper[axis] = max(upper[axis], value)
+            else:
+                lower, upper = list(position), list(position)
+            alive_count += 1
+        scene = bpy.context.scene
+        return skill_success(
+            "Inspected evaluated emitter particles",
+            object_name=obj.name,
+            system_name=system.name,
+            frame=scene.frame_current,
+            subframe=scene.frame_subframe,
+            is_baked=system.point_cache.is_baked,
+            allocated_parent_count=len(particles),
+            alive_parent_count=alive_count,
+            bounds_world={"min": lower, "max": upper} if alive_count else None,
+        )
+    except ImportError:
+        return skill_error("Blender not available", "bpy could not be imported")
+    except Exception as exc:
+        return skill_exception(exc, message="Failed to inspect evaluated particle emission")

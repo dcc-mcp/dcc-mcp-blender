@@ -125,3 +125,9 @@ remain outside this first interface slice. The graph-info tool does not
 prove that evaluated geometry matches the intended result.
 
 The implementation uses Blender's [NodeTreeInterface API](https://docs.blender.org/api/current/bpy.types.NodeTreeInterface.html).
+
+## Editable particle emission
+
+Create a fresh group with `create_particle_burst_group` and assign it to a Geometry Nodes modifier on a prototype mesh. The modifier instances that incoming geometry around its local origin. Set its exposed inputs by identifier using `set_geometry_node_modifier_input`.
+
+`Start Seconds` uses the scene timeline. A zero `Emission Seconds` emits a simultaneous burst. A positive window distributes births using the seed. Each particle exists from birth up to its lifetime. Change count, velocity range, acceleration, angular velocity in radians per second and instance scale to fit the reference. The graph evaluates directly at the current time, so jumping backward, replaying and changing camera preserve the seeded trajectories. For collisions, fluid transport or persistent particle history, select the appropriate simulation solver.
