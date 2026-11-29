@@ -30,6 +30,7 @@ MODELING_TOOLS = {
     "lathe_profile",
     "loft_sections",
     "mirror",
+    "set_mesh_edge_intent",
     "set_pivot",
     "uv_project",
 }

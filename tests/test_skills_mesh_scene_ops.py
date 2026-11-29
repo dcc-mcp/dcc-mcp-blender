@@ -30,6 +30,7 @@ NEW_OBJECT_TOOLS = {
 
 MESH_OPS_TOOLS = {
     "inspect_mesh_components",
+    "inspect_mesh_edge_intent",
     "add_edge_loop",
     "array_instances",
     "assign_material",
@@ -55,6 +56,7 @@ MESH_OPS_TOOLS = {
     "mirror",
     "mirror_mesh",
     "select_by_material",
+    "set_mesh_edge_intent",
     "set_pivot",
     "uv_project",
 }
