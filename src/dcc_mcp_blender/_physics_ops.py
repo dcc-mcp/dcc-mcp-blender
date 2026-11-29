@@ -2226,6 +2226,10 @@ def inspect_particle_emission(object_name: str, system_name: Optional[str] = Non
         if obj is None:
             return skill_error("Emitter object not found", f"No object named '{object_name}'.")
         evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        if not evaluated.is_evaluated:
+            return skill_error(
+                "Emitter is outside the active dependency graph", "Select an object in the evaluated view layer."
+            )
         modifier, error = _find_particle_system(evaluated, system_name)
         if error:
             return error
