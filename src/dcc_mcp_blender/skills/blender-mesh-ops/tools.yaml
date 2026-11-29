@@ -102,6 +102,107 @@ tools:
       idempotent_hint: true
       open_world_hint: false
 
+  - name: inspect_mesh_edge_intent
+    description: Read sharp, UV seam, subdivision crease, and bevel weight on selected original-mesh edge indices.
+    source_file: scripts/inspect_mesh_edge_intent.py
+    group: mesh-edit
+    execution: sync
+    affinity: main
+    enforce_thread_affinity: true
+    timeout_hint_secs: 5
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, edge_indices]
+      properties:
+        object_name: &edge_intent_object {type: string, minLength: 1}
+        edge_indices: &edge_intent_indices
+          type: array
+          minItems: 1
+          maxItems: 256
+          uniqueItems: true
+          items: &edge_intent_index {type: integer, minimum: 0, maximum: 99999}
+        expected_revision: &edge_intent_mesh_revision
+          type: string
+          pattern: '^mesh-query-v1:[0-9a-f]{64}$'
+          description: Original-mesh revision returned by the component or edge intent query.
+    output_schema: &edge_intent_result_schema
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success: {type: boolean}
+        context:
+          type: object
+          additionalProperties: true
+          properties:
+            revision: *edge_intent_mesh_revision
+            records:
+              type: array
+              maxItems: 256
+              items:
+                type: object
+                additionalProperties: false
+                required: [edge_index, vertex_indices, sharp, seam, crease, bevel_weight]
+                properties:
+                  edge_index: *edge_intent_index
+                  vertex_indices:
+                    type: array
+                    minItems: 2
+                    maxItems: 2
+                    items: *edge_intent_index
+                  sharp: {type: boolean}
+                  seam: {type: boolean}
+                  crease: {type: number}
+                  bevel_weight: {type: number}
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: set_mesh_edge_intent
+    description: Set sharp, UV seam, subdivision crease, or bevel weight on revision-pinned edges of a local single-user mesh.
+    source_file: scripts/set_mesh_edge_intent.py
+    group: modeling
+    execution: sync
+    affinity: main
+    enforce_thread_affinity: true
+    timeout_hint_secs: 10
+    next-tools:
+      on-success: [inspect_mesh_edge_intent]
+      on-failure: [inspect_mesh_components, inspect_mesh_edge_intent]
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, edge_indices, expected_revision, intent]
+      properties:
+        object_name: *edge_intent_object
+        edge_indices: *edge_intent_indices
+        expected_revision: *edge_intent_mesh_revision
+        intent:
+          type: object
+          description: Supply only the fields to patch on every selected edge.
+          minProperties: 1
+          additionalProperties: false
+          properties:
+            sharp: {type: boolean}
+            seam: {type: boolean}
+            crease: {type: number, minimum: 0, maximum: 1}
+            bevel_weight: {type: number, minimum: 0, maximum: 1}
+    output_schema: *edge_intent_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
   - name: cleanup_mesh
     description: "Run common Blender mesh cleanup operators: merge doubles, fix normals, and delete loose geometry."
     source_file: scripts/cleanup_mesh.py

@@ -5,6 +5,7 @@ groups:
     tools:
       - get_poly_count
       - inspect_mesh_components
+      - inspect_mesh_edge_intent
       - cleanup_mesh
       - triangulate_mesh
       - separate_mesh
@@ -14,7 +15,7 @@ groups:
       - mirror_mesh
       - select_by_material
   - name: modeling
-    description: Cross-DCC typed modeling verbs with post-condition readback.
+    description: Typed modeling tools with postcondition readback.
     default_active: false
     tools:
       - create_primitive
@@ -23,6 +24,7 @@ groups:
       - lathe_profile
       - extrude_faces
       - bevel_edges
+      - set_mesh_edge_intent
       - inset
       - boolean_op
       - add_edge_loop

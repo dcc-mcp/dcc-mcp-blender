@@ -1,10 +1,10 @@
 ---
 name: blender-mesh-ops
 description: >-
-  Blender authoring skill for verified cross-DCC modeling verbs, polygon mesh
-  inspection, cleanup, topology mutation, UV generation, material assignment,
-  hierarchy, and modifier workflows. Use this before falling back to
-  blender-scripting whenever a workflow models or edits mesh topology.
+  Blender authoring skill for verified modeling verbs, polygon inspection,
+  cleanup, topology mutation, hard-surface edge intent, UV generation,
+  material assignment, hierarchy, and modifiers. Use for mesh modeling or
+  editing before falling back to blender-scripting.
 license: "MIT"
 allowed-tools: ["Bash", "Read"]
 metadata:
@@ -19,7 +19,8 @@ metadata:
       create primitive, loft sections, lathe profile, extrude faces, bevel edges,
       inset faces, boolean, edge loop, array instances, mirror, pivot, freeze transforms,
       auto UV, UV projection, assign material, select by material
-      inspect mesh components, vertex coordinates, edge adjacency, face normals
+      inspect mesh components, vertex coordinates, edge adjacency, face normals,
+      mark sharp edge, UV seam, subdivision crease, bevel weight
     search-aliases: [polygon edit, hard surface modeling, fuselage loft, revolve profile, rotor array, pivot origin, mesh cleanup, topology fix, UV projection, material binding]
     intent: "Build and verify polygon models through the shared cross-DCC modeling vocabulary."
     recall-context:
@@ -90,8 +91,8 @@ token as `expected_revision`. The tool checks it on the host main thread
 before changing mode, selection, or geometry. Stale, malformed, unreadable,
 oversized, and non-Object-mode meshes fail without an edit. Query again and
 choose fresh indices; never retry the old indices with the guard removed.
-Omitting the optional token preserves legacy unguarded behavior. Other
-mutation tools do not yet accept this guard.
+Omitting the optional token on those four topology tools preserves legacy
+unguarded behavior. `set_mesh_edge_intent` always requires the token.
 
 Use the sequence `inspect_mesh_components -> guarded edit -> inspect_mesh_components`.
 Read the edit's topology evidence before querying the resulting mesh. The
@@ -104,3 +105,27 @@ Connectivity lists are capped at 64 entries per relation, with full counts and
 `connectivity_complete=false` when truncated. A rejected scan never returns
 a partial revision. For example, query faces with `normal_direction=[0,0,1]`
 and `normal_min_dot=0.9` to find locally upward-facing faces.
+
+## Hard-surface edge intent
+
+1. Discover edges with `inspect_mesh_components(component="edge")`. Select
+   indices by endpoints and adjacency, then use `inspect_mesh_edge_intent` to
+   read those edges' sharp flags, UV seams, subdivision creases and bevel
+   weights. Pass the original-mesh revision when reusing selected indices.
+2. Load the `modeling` group and call `set_mesh_edge_intent` with the current
+   revision, 1–256 unique edge indices, and an `intent` object such as
+   `{"sharp": true, "seam": true, "crease": 0.5, "bevel_weight": 0.75}`.
+   The patch applies to every listed edge of a local, single-user mesh in
+   Object mode. Supply only the fields to patch. Set `false` or `0` to clear
+   a value. Missing layers read as implicit defaults.
+3. Verify the returned records. After an error with an unverified rollback,
+   inspect the mesh before retrying. The revision guards edge identity and mesh
+   geometry. Read current intent before deciding which values to patch.
+
+Save a `.blend` to retain the four native edge attributes. For OBJ delivery,
+export with UVs, normals and materials enabled, then import into a clean scene
+and inspect the geometry, per-corner UVs and normals, and face materials.
+On smoothly shaded adjacent faces, compare the corner normals on both sides
+of a sharp edge. OBJ reads back the resulting shading and UV coordinates.
+Use the `.blend` to recover the editable sharp and seam flags, creases and
+bevel weights.
