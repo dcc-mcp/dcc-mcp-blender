@@ -116,3 +116,14 @@ def test_legacy_emitter_reports_evaluated_parent_positions():
     assert snapshot(5)["alive_parent_count"] == 0
     settings.type = "HAIR"
     assert not inspect(object_name=obj.name)["success"]
+
+    settings.type = "EMITTER"
+    other = bpy.data.scenes.new("Other scene")
+    other.collection.objects.link(obj)
+    for collection in list(obj.users_collection):
+        if collection != other.collection:
+            collection.objects.unlink(obj)
+    bpy.context.view_layer.update()
+    hidden = inspect(object_name=obj.name)
+    assert not hidden["success"]
+    assert "dependency graph" in hidden["message"]
