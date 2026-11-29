@@ -12,6 +12,7 @@ loaded by file path and run before any adapter import.
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from typing import Optional
@@ -53,6 +54,8 @@ from dcc_mcp_blender.server import BlenderMcpServer  # noqa: E402
 
 def main(port: Optional[int] = None) -> None:
     """Start the MCP server and block while Blender services dispatcher ticks."""
+    if "DCC_MCP_INSTANCE_TYPE" not in os.environ:
+        os.environ.setdefault("DCC_MCP_BLENDER_INSTANCE_TYPE", "standalone")
     dispatcher = BlockingDispatcher()
     server = BlenderMcpServer(port=port, dispatcher=dispatcher)
     server.start()
