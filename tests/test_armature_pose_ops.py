@@ -338,25 +338,39 @@ def test_published_examples_and_actual_envelopes_match_schemas(rig):
     assert tools["set_pose_bone_transforms"]["annotations"]["destructive_hint"] is True
 
 
-@pytest.mark.parametrize("fail_readback", [False, True])
-def test_landmark_sampling_restores_subframe_on_success_and_failure(rig, fail_readback):
+@pytest.mark.parametrize("failure", [None, "evaluation failed"])
+def test_landmark_sampling_preserves_live_scene(rig, monkeypatch, failure):
     armature, bpy = rig
-    scene = bpy.context.scene
-    scene.frame_subframe = 0.25
-    scene.render = SimpleNamespace(fps=48, fps_base=2)
-    limits = SimpleNamespace(hard_min=-100, hard_max=100)
-    scene.bl_rna = SimpleNamespace(functions={"frame_set": SimpleNamespace(parameters={"frame": limits})})
-    calls = []
 
-    def frame_set(frame, subframe):
-        calls.append((frame, subframe))
-        if not fail_readback:
-            armature.pose.bones["tip"].head = [frame + subframe, 0, 0]
+    class Scene:
+        name = "Stage"
+        render = SimpleNamespace(fps=48, fps_base=2)
+        bl_rna = SimpleNamespace(
+            functions={"frame_set": SimpleNamespace(parameters={"frame": SimpleNamespace(hard_min=-100, hard_max=100)})}
+        )
+        frame_set = MagicMock()
 
-    scene.frame_set = frame_set
-    result = ops.sample_animation_landmarks("Rig", ["tip"], [0, 1 / 16], -1)
-    assert calls[-1] == (12, 0.25)
-    assert result["success"] is not fail_readback
-    if not fail_readback:
-        assert calls[:-1] == [(-1, 0), (0, 0.5)]
-        assert result["context"]["track"]["samples"][1]["points"]["tip"] == [0.5, 0, 0]
+    scene = bpy.context.scene = Scene()
+    layer = bpy.context.view_layer
+    layer.name = "Layer"
+    layer.objects = bpy.data.objects
+    bpy.app = SimpleNamespace(binary_path="runtime")
+    bpy.data.libraries = SimpleNamespace(write=MagicMock())
+
+    def run(command, **kwargs):
+        directory = Path(command[-1])
+        request = ops.json.loads((directory / "request.json").read_text())
+        assert request["frames"] == [-1, 0.5]
+        bpy.data.libraries.write.assert_called_once_with(
+            str(directory / "snapshot.blend"), {scene}, path_remap="ABSOLUTE"
+        )
+        assert "--disable-autoexec" in command
+        result = {"error": failure} if failure else {"samples": [{"time_seconds": 0, "points": {"tip": [0, 1, 2]}}]}
+        (directory / "result.json").write_text(ops.json.dumps(result))
+
+    monkeypatch.setattr(ops.subprocess, "run", run)
+    result = ops.sample_animation_landmarks(armature.name, ["tip"], [0, 1 / 16], -1)
+    assert result["success"] == (failure is None)
+    scene.frame_set.assert_not_called()
+    layer.objects = NamedCollection()
+    assert not ops.sample_animation_landmarks(armature.name, ["tip"], [0], 0)["success"]

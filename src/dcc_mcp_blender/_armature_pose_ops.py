@@ -6,10 +6,14 @@ channels, so they do not depend on an editor, selection, or pose mode.
 
 from __future__ import annotations
 
+import json
 import math
 import struct
+import subprocess
+import tempfile
 from itertools import islice
 from numbers import Real
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from dcc_mcp_core.skills_helper import skill_error, skill_exception, skill_success
@@ -371,17 +375,45 @@ def sample_animation_landmarks(armature_name, bone_names, times_seconds, origin_
         frame_range = scene.bl_rna.functions["frame_set"].parameters["frame"]
         if any(not frame_range.hard_min <= f <= frame_range.hard_max for f in frames):
             raise ValueError("Requested time falls outside Blender's evaluation range.")
-        original = scene.frame_current, scene.frame_subframe
-        samples = []
-        try:
-            for t, frame in zip(times_seconds, frames):
-                whole = math.floor(frame)
-                scene.frame_set(whole, subframe=frame - whole)
-                bones = _evaluated_bones(bpy, rig)
-                points = {name: list(bones[name].head) for name in names}
-                samples.append({"time_seconds": t, "points": points})
-        finally:
-            scene.frame_set(original[0], subframe=original[1])
+        layer = bpy.context.view_layer
+        if layer.objects.get(rig.name) != rig:
+            raise ValueError("Armature must belong to the active view layer.")
+        request = {
+            "scene": scene.name,
+            "view_layer": layer.name,
+            "armature": rig.name,
+            "bones": names,
+            "frames": frames,
+            "times": times_seconds,
+        }
+        with tempfile.TemporaryDirectory(prefix="landmark-sampling-") as scratch:
+            directory = Path(scratch)
+            snapshot = directory / "snapshot.blend"
+            bpy.data.libraries.write(str(snapshot), {scene}, path_remap="ABSOLUTE")
+            (directory / "request.json").write_text(json.dumps(request), encoding="utf-8")
+            worker = Path(__file__).with_name("_landmark_worker.py")
+            subprocess.run(
+                [
+                    bpy.app.binary_path,
+                    "--background",
+                    "--factory-startup",
+                    "--disable-autoexec",
+                    str(snapshot),
+                    "--python-exit-code",
+                    "1",
+                    "--python",
+                    str(worker),
+                    "--",
+                    scratch,
+                ],
+                capture_output=True,
+                check=True,
+                timeout=90,
+            )
+            result = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+            if "error" in result:
+                raise ValueError(result["error"])
+            samples = result["samples"]
         return skill_success(
             "Sampled animation landmarks",
             track={"space": "blender_armature", "unit": "blender_unit", "samples": samples},
