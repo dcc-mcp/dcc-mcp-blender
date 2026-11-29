@@ -547,7 +547,7 @@ tools:
     execution: sync
     affinity: main
     enforce_thread_affinity: true
-    timeout_hint_secs: 60
+    timeout_hint_secs: 120
     read_only: true
     destructive: false
     idempotent: true
