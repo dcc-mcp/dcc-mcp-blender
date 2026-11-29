@@ -94,3 +94,7 @@ are `SINGLE_PROP` (requires a numeric scalar `target_data_path`) and
 `TRANSFORMS` (optional `transform_type`, default `LOC_X`). Target objects
 default to the driven object. Invalid paths, indices, expression syntax,
 and variable specifications are rejected before changing the driver.
+
+## Sample animated landmarks
+
+Call `sample_animation_landmarks` with an armature, the bone names, an origin frame and increasing offsets in seconds. Scene FPS and FPS base determine each subframe. Constraints and animation layers are evaluated at that time. The returned `track.samples` holds bone heads in armature space and Blender units. The tool restores the original frame and subframe. Register the coordinate space and units before comparing a track with an imported clip or projected reference.

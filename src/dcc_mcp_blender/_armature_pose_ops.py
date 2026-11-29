@@ -345,3 +345,46 @@ def set_pose_bone_transforms(armature_name: str, transforms: Sequence[Mapping[st
         return skill_error("Blender not available", "bpy could not be imported")
     except Exception as exc:
         return skill_exception(exc, message=f"Failed to update pose channels on {armature_name}")
+
+
+def sample_animation_landmarks(armature_name, bone_names, times_seconds, origin_frame):
+    """Evaluate bone heads in armature space at times relative to a chosen frame."""
+    import bpy
+
+    try:
+        rig = _armature(bpy, armature_name)
+        names = _names(bone_names, "bone_names", 128)
+        if not names or not isinstance(times_seconds, (list, tuple)) or not 1 <= len(times_seconds) <= 256:
+            raise ValueError("Supply named bones and 1 to 256 timestamps.")
+        if any(type(t) not in (float, int) or not math.isfinite(t) or t < 0 for t in times_seconds):
+            raise ValueError("Times must be finite nonnegative seconds.")
+        if any(a >= b for a, b in zip(times_seconds, times_seconds[1:])):
+            raise ValueError("Times must be strictly increasing.")
+        if type(origin_frame) is not int:
+            raise ValueError("origin_frame must be an integer.")
+        missing = [name for name in names if rig.pose.bones.get(name) is None]
+        if missing:
+            raise ValueError(f"Armature lacks requested bones: {missing}")
+        scene = bpy.context.scene
+        fps = scene.render.fps / scene.render.fps_base
+        frames = [origin_frame + t * fps for t in times_seconds]
+        frame_range = scene.bl_rna.functions["frame_set"].parameters["frame"]
+        if any(not frame_range.hard_min <= f <= frame_range.hard_max for f in frames):
+            raise ValueError("Requested time falls outside Blender's evaluation range.")
+        original = scene.frame_current, scene.frame_subframe
+        samples = []
+        try:
+            for t, frame in zip(times_seconds, frames):
+                whole = math.floor(frame)
+                scene.frame_set(whole, subframe=frame - whole)
+                bones = _evaluated_bones(bpy, rig)
+                points = {name: list(bones[name].head) for name in names}
+                samples.append({"time_seconds": t, "points": points})
+        finally:
+            scene.frame_set(original[0], subframe=original[1])
+        return skill_success(
+            "Sampled animation landmarks",
+            track={"space": "blender_armature", "unit": "blender_unit", "samples": samples},
+        )
+    except Exception as exc:
+        return skill_error("Animation sampling failed", str(exc))
