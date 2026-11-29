@@ -336,3 +336,27 @@ def test_published_examples_and_actual_envelopes_match_schemas(rig):
         jsonschema.validate(result, tool["output_schema"])
     assert tools["inspect_armature"]["annotations"]["read_only_hint"] is True
     assert tools["set_pose_bone_transforms"]["annotations"]["destructive_hint"] is True
+
+
+@pytest.mark.parametrize("fail_readback", [False, True])
+def test_landmark_sampling_restores_subframe_on_success_and_failure(rig, fail_readback):
+    armature, bpy = rig
+    scene = bpy.context.scene
+    scene.frame_subframe = 0.25
+    scene.render = SimpleNamespace(fps=48, fps_base=2)
+    limits = SimpleNamespace(hard_min=-100, hard_max=100)
+    scene.bl_rna = SimpleNamespace(functions={"frame_set": SimpleNamespace(parameters={"frame": limits})})
+    calls = []
+
+    def frame_set(frame, subframe):
+        calls.append((frame, subframe))
+        if not fail_readback:
+            armature.pose.bones["tip"].head = [frame + subframe, 0, 0]
+
+    scene.frame_set = frame_set
+    result = ops.sample_animation_landmarks("Rig", ["tip"], [0, 1 / 16], -1)
+    assert calls[-1] == (12, 0.25)
+    assert result["success"] is not fail_readback
+    if not fail_readback:
+        assert calls[:-1] == [(-1, 0), (0, 0.5)]
+        assert result["context"]["track"]["samples"][1]["points"]["tip"] == [0.5, 0, 0]
