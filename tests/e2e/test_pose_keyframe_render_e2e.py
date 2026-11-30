@@ -127,6 +127,36 @@ def test_pose_keyframe_rejects_remapping_nla_without_writing(strip_influence, ac
     ] == before
 
 
+@pytest.mark.parametrize("strip_influence, action_influence", [(0.5, 1.0), (1.0, 0.5)])
+def test_pose_keyframe_rejects_quaternion_write_mask_expansion(strip_influence, action_influence):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    armature = _rig("QuaternionGuardRig")
+    bone = armature.pose.bones[BONE]
+    bone.rotation_mode = "QUATERNION"
+    path = bone.path_from_id("rotation_quaternion")
+    bone.rotation_quaternion = (1, 0, 0, 0)
+    assert armature.keyframe_insert(data_path=path, index=1, frame=1)
+    track = armature.animation_data.nla_tracks.new()
+    strip = track.strips.new("Lower", 1, armature.animation_data.action)
+    strip.blend_type = "REPLACE"
+    strip.influence = strip_influence
+    armature.animation_data.action_influence = action_influence
+    before = [
+        (curve.data_path, curve.array_index, [tuple(point.co) for point in curve.keyframe_points])
+        for _, curve in action_fcurves(armature)
+    ]
+
+    key_tool = load_skill("blender-animation", "set_pose_bone_keyframe")
+    result = key_tool.main(armature_name=armature.name, bone_name=BONE, channel="rotation_quaternion", index=1, frame=5)
+
+    assert not result["success"]
+    assert result["context"]["mutation_applied"] is False
+    assert [
+        (curve.data_path, curve.array_index, [tuple(point.co) for point in curve.keyframe_points])
+        for _, curve in action_fcurves(armature)
+    ] == before
+
+
 def _render_fixture(armature):
     # Explicit skin weights, emission and an orthographic camera isolate pose
     # movement from rigging heuristics, lighting noise and framing changes.
