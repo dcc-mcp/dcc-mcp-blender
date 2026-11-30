@@ -60,6 +60,8 @@ def _with_action(armature, *, assigned=True, frames=(), lock=False):
         action_slot=slot if assigned else None,
         use_tweak_mode=False,
         use_nla=True,
+        action_blend_type="REPLACE",
+        action_influence=1.0,
         nla_tracks=armature.nla_tracks,
     )
 
@@ -177,7 +179,6 @@ def test_native_success_with_incorrect_key_value_is_an_error(host):
 
     assert not result["success"]
     assert result["context"]["error_code"] == "pose_keyframe_not_verified"
-    assert result["context"]["mutation_applied"] is None
     assert result["context"]["mutation_applied"] is None
     armature.keyframe_insert.assert_called_once_with(
         data_path='pose.bones["Bone"].location', index=0, frame=24, group="Bone"

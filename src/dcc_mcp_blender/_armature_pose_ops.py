@@ -319,6 +319,8 @@ def _nla_write_is_isolated(armature: Any) -> bool:
     animation = armature.animation_data
     if animation is None or not getattr(animation, "use_nla", True):
         return True
+    if getattr(animation, "action_blend_type", "REPLACE") != "REPLACE" or float(animation.action_influence) != 1.0:
+        return False
     for track in getattr(animation, "nla_tracks", ()):
         if getattr(track, "mute", False):
             continue

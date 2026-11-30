@@ -101,14 +101,16 @@ def test_pose_keyframe_rejects_an_integer_frame_near_an_existing_subframe():
     assert tuple(point.co) == pytest.approx((24.005, 1.0))
 
 
-def test_pose_keyframe_rejects_remapping_nla_without_writing():
+@pytest.mark.parametrize(("strip_influence", "action_influence"), [(0.5, 1.0), (1.0, 0.5)])
+def test_pose_keyframe_rejects_remapping_nla_without_writing(strip_influence, action_influence):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     armature = _rig("NLAProtectedRig")
     _pose_key(armature, 1, 0.0)
     track = armature.animation_data.nla_tracks.new()
     strip = track.strips.new("Lower", 1, armature.animation_data.action)
     strip.blend_type = "REPLACE"
-    strip.influence = 0.5
+    strip.influence = strip_influence
+    armature.animation_data.action_influence = action_influence
     bone = armature.pose.bones[BONE]
     bone.location.x = 1.25
     before = [
