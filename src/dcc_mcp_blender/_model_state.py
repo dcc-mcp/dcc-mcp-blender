@@ -162,7 +162,7 @@ def _object_state(obj: Any, unavailable: Set[str]) -> Tuple[Dict[str, Any], bool
 
             if rotation_mode == "AXIS_ANGLE":
                 angle, x, y, z = rotation
-                rotation = Quaternion((angle, (x, y, z)))
+                rotation = Quaternion((x, y, z), angle)
             rotation = Quaternion(rotation).to_euler()
         state["transform"] = {
             "location": _vector(getattr(obj, "location", (0.0, 0.0, 0.0))),

@@ -40,6 +40,18 @@ class _Quaternion:
         return (1.5707963267948966, 0.0, 0.0)
 
 
+class _AxisAngleQuaternion:
+    def __init__(self, *args):
+        self.args = args
+
+    def to_euler(self):
+        if len(self.args) == 2:
+            axis, angle = self.args
+            assert axis == (1.0, 0.0, 0.0)
+            assert angle == pytest.approx(1.5707963267948966)
+        return (1.5707963267948966, 0.0, 0.0)
+
+
 class _FakeObject(dict):
     def __init__(
         self,
@@ -175,6 +187,20 @@ class TestValidationSkills:
         from dcc_mcp_blender._model_state import _object_state
 
         with patch.dict(sys.modules, {"mathutils": SimpleNamespace(Quaternion=_Quaternion)}):
+            state, partial = _object_state(cube, set())
+
+        assert partial is False
+        assert state["euler"][0] == pytest.approx(90.0)
+
+    def test_export_model_state_uses_active_axis_angle_rotation(self):
+        cube = _FakeObject()
+        cube.rotation_mode = "AXIS_ANGLE"
+        cube.rotation_euler = (0.0, 0.0, 0.0)
+        cube.rotation_axis_angle = (1.5707963267948966, 1.0, 0.0, 0.0)
+
+        from dcc_mcp_blender._model_state import _object_state
+
+        with patch.dict(sys.modules, {"mathutils": SimpleNamespace(Quaternion=_AxisAngleQuaternion)}):
             state, partial = _object_state(cube, set())
 
         assert partial is False
