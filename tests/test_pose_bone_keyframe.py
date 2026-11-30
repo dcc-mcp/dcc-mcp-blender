@@ -139,7 +139,12 @@ def test_unsafe_existing_action_is_rejected_before_insert(host, condition):
 
 @pytest.mark.parametrize(
     ("blend_type", "influence", "muted"),
-    [("REPLACE", 0.5, False), ("ADD", 1.0, False), ("REPLACE", 1.0, False), ("REPLACE", 0.5, True)],
+    [
+        ("REPLACE", 0.5, False),
+        ("ADD", 1.0, False),
+        ("REPLACE", 1.0, False),
+        ("REPLACE", 0.5, True),
+    ],
 )
 def test_nla_configuration_cannot_change_or_remap_keyed_values(host, blend_type, influence, muted):
     armature = host.data.objects["Rig"]
@@ -154,12 +159,26 @@ def test_nla_configuration_cannot_change_or_remap_keyed_values(host, blend_type,
     if expected:
         assert not result["success"]
         assert result["context"]["error_code"] == "invalid_pose_keyframe"
+        assert "Active action uses" in result["message"] or "NLA strip uses" in result["message"]
         assert result["context"]["mutation_applied"] is False
         armature.keyframe_insert.assert_not_called()
     else:
         assert result["success"], result
         armature.keyframe_insert.assert_called_once()
     assert (host.context.scene.frame_current, host.context.scene.frame_subframe) == (7, 0.25)
+
+
+def test_active_action_settings_without_tracks_still_allow_keying(host):
+    armature = host.data.objects["Rig"]
+    _with_action(armature)
+    _install_fake_insert(host)
+    armature.animation_data.action_blend_type = "ADD"
+    armature.animation_data.action_influence = 0.5
+
+    result = _call(host, frame=25)
+
+    assert result["success"], result
+    armature.keyframe_insert.assert_called_once()
 
 
 def test_native_success_with_incorrect_key_value_is_an_error(host):

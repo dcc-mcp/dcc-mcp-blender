@@ -315,12 +315,22 @@ def _pose_curve_at_frame(armature: Any, path: str, index: int, frame: int) -> tu
     return curve, keys[0] if keys else None
 
 
-def _nla_write_is_isolated(armature: Any) -> bool:
+def _nla_write_blocker(armature: Any) -> str | None:
     animation = armature.animation_data
     if animation is None or not getattr(animation, "use_nla", True):
-        return True
-    if getattr(animation, "action_blend_type", "REPLACE") != "REPLACE" or float(animation.action_influence) != 1.0:
-        return False
+        return None
+    active_tracks = [
+        track
+        for track in getattr(animation, "nla_tracks", ())
+        if not getattr(track, "mute", False)
+        and any(not getattr(strip, "mute", False) for strip in getattr(track, "strips", ()))
+    ]
+    if not active_tracks:
+        return None
+    blend_type = getattr(animation, "action_blend_type", "REPLACE")
+    influence = float(animation.action_influence)
+    if blend_type != "REPLACE" or influence != 1.0:
+        return f"Active action uses {blend_type} blend with influence {influence}; set REPLACE and influence 1.0."
     for track in getattr(animation, "nla_tracks", ()):
         if getattr(track, "mute", False):
             continue
@@ -328,8 +338,8 @@ def _nla_write_is_isolated(armature: Any) -> bool:
             if getattr(strip, "mute", False):
                 continue
             if getattr(strip, "blend_type", "REPLACE") != "REPLACE" or float(strip.influence) != 1.0:
-                return False
-    return True
+                return f"NLA strip uses {strip.blend_type} blend with influence {float(strip.influence)}; mute it or use full-influence REPLACE."
+    return None
 
 
 def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, index: int, frame: int) -> dict:
@@ -373,8 +383,9 @@ def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, ind
             raise ValueError("The armature, pose channel, and action must be editable.")
         if getattr(animation, "use_tweak_mode", False):
             raise ValueError("Exit NLA tweak mode before keying scene frames.")
-        if not _nla_write_is_isolated(armature):
-            raise ValueError("Mute NLA strips or set them to full-influence REPLACE before keying.")
+        blocker = _nla_write_blocker(armature)
+        if blocker:
+            raise ValueError(blocker)
         if action is not None and action.is_action_layered and action.slots and slot is None:
             raise ValueError("Assign this armature an explicit slot in its layered action before keying.")
         data_path = bone.path_from_id(channel)
@@ -388,7 +399,10 @@ def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, ind
         return skill_error("Blender not available", "bpy could not be imported")
     except ValueError as exc:
         return skill_error(
-            "Invalid pose keyframe", str(exc), error_code="invalid_pose_keyframe", mutation_applied=False
+            f"Invalid pose keyframe: {exc}",
+            str(exc),
+            error_code="invalid_pose_keyframe",
+            mutation_applied=False,
         )
     except Exception as exc:
         return skill_error(
