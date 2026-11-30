@@ -65,6 +65,7 @@ def _snapshot(scene: Any, objects: List[Any]) -> Dict[str, Any]:
             "resolution_percentage": getattr(render, "resolution_percentage", None),
             "file_format": getattr(image_settings, "file_format", None),
             "color_mode": getattr(image_settings, "color_mode", None),
+            "color_depth": getattr(image_settings, "color_depth", None),
         },
         "view": {
             "view_transform": getattr(getattr(scene, "view_settings", None), "view_transform", None),
@@ -72,10 +73,16 @@ def _snapshot(scene: Any, objects: List[Any]) -> Dict[str, Any]:
         },
         "world_color": tuple(getattr(world, "color", ())) if world is not None else None,
         "shading": {
-            attribute: getattr(shading, attribute)
+            attribute: (
+                tuple(getattr(shading, attribute))
+                if attribute in {"single_color", "background_color"}
+                else getattr(shading, attribute)
+            )
             for attribute in _SHADING_ATTRIBUTES
             if shading is not None and hasattr(shading, attribute)
         },
+        "use_compositing": bool(getattr(scene.render, "use_compositing", False)),
+        "use_sequencer": bool(getattr(scene.render, "use_sequencer", False)),
         "hide_render": {str(getattr(obj, "name", "")): bool(getattr(obj, "hide_render", False)) for obj in objects},
     }
 
@@ -84,7 +91,7 @@ def _restore(scene: Any, objects: List[Any], state: Dict[str, Any]) -> None:
     render = scene.render
     image_settings = render.image_settings
     for attribute, value in state["render"].items():
-        target = image_settings if attribute in {"file_format", "color_mode"} else render
+        target = image_settings if attribute in {"file_format", "color_mode", "color_depth"} else render
         if value is not None:
             setattr(target, attribute, value)
     view_settings = getattr(scene, "view_settings", None)
@@ -102,6 +109,9 @@ def _restore(scene: Any, objects: List[Any], state: Dict[str, Any]) -> None:
         name = str(getattr(obj, "name", ""))
         if name in state["hide_render"]:
             obj.hide_render = state["hide_render"][name]
+    for attribute in ("use_compositing", "use_sequencer"):
+        if attribute in state and state[attribute] is not None:
+            setattr(render, attribute, state[attribute])
 
 
 def render_silhouette(
@@ -157,6 +167,8 @@ def render_silhouette(
             render.resolution_percentage = int(resolution_percentage)
             render.image_settings.file_format = "PNG"
             render.image_settings.color_mode = "RGB"
+            render.use_compositing = False
+            render.use_sequencer = False
 
             view_settings = getattr(scene, "view_settings", None)
             if view_settings is not None:

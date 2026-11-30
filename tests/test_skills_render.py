@@ -150,6 +150,7 @@ def test_render_silhouette_restores_scene_and_visibility_state(tmp_path):
     scene.render.resolution_percentage = 75
     scene.render.image_settings.file_format = "OPEN_EXR"
     scene.render.image_settings.color_mode = "RGBA"
+    scene.render.image_settings.color_depth = "32"
 
     output_path = tmp_path / "silhouette.png"
     result = load_and_call(
@@ -170,6 +171,7 @@ def test_render_silhouette_restores_scene_and_visibility_state(tmp_path):
     assert scene.render.resolution_percentage == 75
     assert scene.render.image_settings.file_format == "OPEN_EXR"
     assert scene.render.image_settings.color_mode == "RGBA"
+    assert scene.render.image_settings.color_depth == "32"
     assert scene.view_settings.view_transform == "AgX"
     assert scene.view_settings.look == "AgX - Very High Contrast"
     assert scene.world.color == (0.1, 0.2, 0.3)
@@ -198,6 +200,7 @@ def test_render_silhouette_restores_scene_state_when_render_fails(tmp_path):
     scene.render.resolution_percentage = 75
     scene.render.image_settings.file_format = "OPEN_EXR"
     scene.render.image_settings.color_mode = "RGBA"
+    scene.render.image_settings.color_depth = "32"
     bpy.ops.render.render.side_effect = RuntimeError("render failed")
 
     result = load_and_call(
@@ -216,6 +219,7 @@ def test_render_silhouette_restores_scene_state_when_render_fails(tmp_path):
     assert scene.render.resolution_percentage == 75
     assert scene.render.image_settings.file_format == "OPEN_EXR"
     assert scene.render.image_settings.color_mode == "RGBA"
+    assert scene.render.image_settings.color_depth == "32"
     assert scene.view_settings.view_transform == "AgX"
     assert scene.view_settings.look == "AgX - Medium High Contrast"
     assert scene.world.color == (0.1, 0.2, 0.3)

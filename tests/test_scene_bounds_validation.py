@@ -64,6 +64,35 @@ def test_validate_scene_bounds_reports_world_space_projection_and_ratio():
     assert bounds["width_height_ratio"] == 2.0
 
 
+def test_validate_scene_bounds_preserves_exact_selector_text():
+    bpy = _make_bpy(_box_object("Hero", (0, 0, 0), (2, 1, 1)), _box_object("Hero ", (0, 0, 0), (4, 1, 2)))
+
+    result = load_and_call("blender-validation/scripts/validate_scene_bounds.py", bpy, object_names=["Hero "])
+
+    assert result["context"]["report"]["checked_objects"] == ["Hero "]
+
+
+def test_validate_scene_bounds_ignores_empty_geometry_at_an_offset():
+    empty = _box_object("Empty", (0, 0, 0), (0, 0, 0), location=(100, 0, 0))
+    bpy = _make_bpy(_box_object("Body", (0, 0, 0), (4, 1, 2)), empty)
+
+    result = load_and_call("blender-validation/scripts/validate_scene_bounds.py", bpy, expected_ratio=2.0)
+
+    assert result["context"]["bounds"]["max"][0] == 4.0
+    assert result["context"]["bounds"]["objects"] == 1
+
+
+def test_validate_scene_bounds_excludes_viewport_hidden_objects():
+    hidden = _box_object("Hidden", (0, 0, 0), (40, 1, 2))
+    hidden.hide_get = lambda: False
+    hidden.hide_viewport = True
+    bpy = _make_bpy(_box_object("Body", (0, 0, 0), (4, 1, 2)), hidden)
+
+    result = load_and_call("blender-validation/scripts/validate_scene_bounds.py", bpy)
+
+    assert result["context"]["report"]["checked_objects"] == ["Body"]
+
+
 def test_validate_scene_bounds_applies_matrix_world(monkeypatch):
     class _Vector(list):
         pass

@@ -226,14 +226,14 @@ _BOUND_AXES = {"X": 0, "Y": 1, "Z": 2}
 
 
 def _normalise_names(value: Any) -> List[str]:
-    """Return unique, non-empty strings while preserving caller order."""
+    """Return unique, non-empty strings without changing selector text."""
     if value is None:
         return []
     values = [value] if isinstance(value, str) else value
     result: List[str] = []
     for item in values or []:
-        name = str(item).strip()
-        if name and name not in result:
+        name = str(item)
+        if name.strip() and name not in result:
             result.append(name)
     return result
 
@@ -241,7 +241,9 @@ def _normalise_names(value: Any) -> List[str]:
 def _world_bound_points(obj: Any) -> List[List[float]]:
     """Return local bounding-box corners transformed into world space."""
     raw_bounds = _iter_or_empty(getattr(obj, "bound_box", None))
-    if not raw_bounds:
+    if not raw_bounds or all(
+        len(corner) >= 3 and all(float(component) == 0.0 for component in corner[:3]) for corner in raw_bounds
+    ):
         return []
 
     matrix = getattr(obj, "matrix_world", None)
@@ -309,7 +311,7 @@ def _select_bound_objects(
         if excluded_prefixes and name.startswith(excluded_prefixes):
             continue
         visibility = _visibility(obj)
-        if not include_hidden and visibility["hidden"]:
+        if not include_hidden and (visibility["hidden"] or visibility["hide_viewport"]):
             continue
         if not include_hidden_render and visibility["hide_render"]:
             continue
@@ -318,12 +320,16 @@ def _select_bound_objects(
 
 
 def _scene_bounds(objects: List[Any], width_axis: str, height_axis: str) -> Optional[Dict[str, Any]]:
-    points = [point for obj in objects for point in _world_bound_points(obj)]
-    if not points:
+    by_object = [(obj, _world_bound_points(obj)) for obj in objects]
+    measured = [(obj, points) for obj, points in by_object if points]
+    if not measured:
         return None
+    points = [point for _, points in measured for point in points]
     minimum = [min(point[index] for point in points) for index in range(3)]
     maximum = [max(point[index] for point in points) for index in range(3)]
     size = [maximum[index] - minimum[index] for index in range(3)]
+    if any(not math.isfinite(value) for value in minimum + maximum + size):
+        return None
     width = size[_BOUND_AXES[width_axis]]
     height = size[_BOUND_AXES[height_axis]]
     return {
@@ -334,7 +340,7 @@ def _scene_bounds(objects: List[Any], width_axis: str, height_axis: str) -> Opti
         "height": height,
         "depth": size[3 - _BOUND_AXES[width_axis] - _BOUND_AXES[height_axis]],
         "width_height_ratio": width / height if height > 0 else None,
-        "objects": len(objects),
+        "objects": len(measured),
     }
 
 
