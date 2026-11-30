@@ -31,7 +31,7 @@ RIGGING_TOOLS = {
 }
 
 POSE_TOOLS = {"list_poses", "save_pose", "load_pose"}
-NEW_ANIMATION_TOOLS = {"get_keyframes", "delete_keyframes", "bake_animation"}
+NEW_ANIMATION_TOOLS = {"get_keyframes", "delete_keyframes", "bake_animation", "set_pose_bone_keyframe"}
 
 
 class FakeObjects(list):
