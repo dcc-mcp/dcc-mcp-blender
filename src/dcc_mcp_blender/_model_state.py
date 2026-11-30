@@ -7,7 +7,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from dcc_mcp_core.skill import skill_error, skill_exception, skill_success
 
-from ._asset_pipeline_ops import _object_name, _objects, _objects_for_names
+from ._asset_pipeline_ops import _object_name, _objects_for_names
 
 SCHEMA_NAME = "dcc-mcp/model-state"
 SCHEMA_VERSION = 1
@@ -46,6 +46,8 @@ def _bounds(obj: Any) -> Optional[Dict[str, Any]]:
     corners = getattr(obj, "bound_box", None)
     if not corners:
         return None
+    if all(_number(component) == -1.0 for corner in corners for component in corner):
+        return None
     matrix = getattr(obj, "matrix_world", None)
     points: List[List[float]] = []
     for corner in corners:
@@ -67,12 +69,13 @@ def _bounds(obj: Any) -> Optional[Dict[str, Any]]:
 
 def _material_names(obj: Any) -> List[str]:
     names: List[str] = []
-    for slot in getattr(obj, "material_slots", []):
-        material = getattr(slot, "material", None)
-        name = str(getattr(material, "name", "")) if material is not None else ""
-        if name:
-            names.append(name)
-    if names:
+    slots = getattr(obj, "material_slots", None)
+    if slots is not None:
+        for slot in slots:
+            material = getattr(slot, "material", None)
+            name = str(getattr(material, "name", "")) if material is not None else ""
+            if name:
+                names.append(name)
         return names
     for material in getattr(getattr(obj, "data", None), "materials", []):
         name = str(getattr(material, "name", ""))
@@ -90,6 +93,14 @@ def _is_non_manifold(obj: Any) -> bool:
         return any(not bool(edge.is_manifold) for edge in mesh.edges)
     finally:
         mesh.free()
+
+
+def _vertex_count(obj: Any) -> int:
+    if getattr(obj.data, "is_editmode", False):
+        import bmesh
+
+        return len(bmesh.from_edit_mesh(obj.data).verts)
+    return len(getattr(obj.data, "vertices", []))
 
 
 def _mesh_state(obj: Any, unavailable: Set[str]) -> Tuple[Dict[str, Any], bool]:
@@ -117,12 +128,16 @@ def _mesh_state(obj: Any, unavailable: Set[str]) -> Tuple[Dict[str, Any], bool]:
         unavailable.add("materials")
         partial = True
     try:
-        state["is_non_manifold"] = _is_non_manifold(obj)
+        if getattr(data, "is_editmode", False):
+            unavailable.add("non_manifold")
+            partial = True
+        else:
+            state["is_non_manifold"] = _is_non_manifold(obj)
     except Exception:
         unavailable.add("non_manifold")
         partial = True
     try:
-        state["vertex_count"] = len(getattr(data, "vertices", []))
+        state["vertex_count"] = _vertex_count(obj)
     except Exception:
         partial = True
 
@@ -140,9 +155,18 @@ def _object_state(obj: Any, unavailable: Set[str]) -> Tuple[Dict[str, Any], bool
     state: Dict[str, Any] = {"name": _object_name(obj), "transform": {}}
     partial = False
     try:
+        rotation_mode = getattr(obj, "rotation_mode", "XYZ")
+        rotation = getattr(obj, f"rotation_{rotation_mode.lower()}", getattr(obj, "rotation_euler", (0.0, 0.0, 0.0)))
+        if rotation_mode in {"QUATERNION", "AXIS_ANGLE"}:
+            from mathutils import Quaternion
+
+            if rotation_mode == "AXIS_ANGLE":
+                angle, x, y, z = rotation
+                rotation = Quaternion((angle, (x, y, z)))
+            rotation = Quaternion(rotation).to_euler()
         state["transform"] = {
             "location": _vector(getattr(obj, "location", (0.0, 0.0, 0.0))),
-            "rotation": _vector(getattr(obj, "rotation_euler", (0.0, 0.0, 0.0)), degrees=True),
+            "rotation": _vector(rotation, degrees=True),
             "scale": _vector(getattr(obj, "scale", (1.0, 1.0, 1.0))),
         }
         state["euler"] = state["transform"]["rotation"]
@@ -204,7 +228,7 @@ def export_model_state(object_names: Optional[List[str]] = None) -> dict:
                     issues=issues,
                 )
         else:
-            objects = _objects(bpy)
+            objects = list(getattr(bpy.context.scene, "objects", []))
         state = _build_model_state(objects)
         return skill_success(
             "Modeling state exported",

@@ -32,6 +32,14 @@ class _FakeScene(dict):
         return dict.get(self, key, default)
 
 
+class _Quaternion:
+    def __init__(self, values):
+        self.values = values
+
+    def to_euler(self):
+        return (1.5707963267948966, 0.0, 0.0)
+
+
 class _FakeObject(dict):
     def __init__(
         self,
@@ -64,10 +72,12 @@ class _FakeObject(dict):
         return self.hide_viewport
 
 
-def _make_bpy(*objects):
+def _make_bpy(*objects, scene_objects=None):
     bpy = make_mock_bpy()
     bpy.data.objects = _ObjectCollection(objects)
-    bpy.context.scene = _FakeScene()
+    scene = _FakeScene()
+    scene.objects = list(objects if scene_objects is None else scene_objects)
+    bpy.context.scene = scene
     return bpy
 
 
@@ -114,6 +124,61 @@ class TestValidationSkills:
 
         assert result["success"] is False
         assert result["error"] == "modeling_scope_missing"
+
+    def test_export_model_state_defaults_to_the_active_scene(self):
+        active = _FakeObject(name="ActiveMesh")
+        archived = _FakeObject(name="ArchiveMesh")
+        bpy = _make_bpy(active, archived, scene_objects=[active])
+
+        result = load_and_call("blender-validation/scripts/export_model_state.py", bpy)
+
+        assert result["success"] is True
+        assert result["context"]["state"]["parts"] == ["ActiveMesh"]
+
+    def test_export_model_state_reports_unavailable_bounds_as_partial(self):
+        cube = _FakeObject()
+        cube.bound_box = [(-1, -1, -1)] * 8
+        bpy = _make_bpy(cube)
+
+        result = load_and_call("blender-validation/scripts/export_model_state.py", bpy, object_names=["Cube"])
+
+        assert result["context"]["state"]["meshes"][0].get("bounds") is None
+
+    def test_export_model_state_uses_empty_object_material_slots(self):
+        cube = _FakeObject(materials=[SimpleNamespace(name="DataMat")])
+        cube.material_slots = [SimpleNamespace(material=None)]
+        bpy = _make_bpy(cube)
+
+        result = load_and_call("blender-validation/scripts/export_model_state.py", bpy, object_names=["Cube"])
+
+        assert result["context"]["state"]["meshes"][0]["material"] is None
+
+    def test_export_model_state_marks_edit_mode_evidence_unavailable(self):
+        cube = _FakeObject()
+        cube.data.is_editmode = True
+        bpy = _make_bpy(cube)
+
+        with patch.dict(
+            sys.modules, {"bmesh": SimpleNamespace(from_edit_mesh=lambda data: SimpleNamespace(verts=[object()] * 8))}
+        ):
+            result = load_and_call("blender-validation/scripts/export_model_state.py", bpy, object_names=["Cube"])
+
+        assert "non_manifold" in result["context"]["state"]["unavailable"]
+        assert result["context"]["state"]["meshes"][0]["vertex_count"] == 8
+
+    def test_export_model_state_uses_active_quaternion_rotation(self):
+        cube = _FakeObject()
+        cube.rotation_mode = "QUATERNION"
+        cube.rotation_euler = (0.0, 0.0, 0.0)
+        cube.rotation_quaternion = (0.7071067811865476, 0.7071067811865476, 0.0, 0.0)
+
+        from dcc_mcp_blender._model_state import _object_state
+
+        with patch.dict(sys.modules, {"mathutils": SimpleNamespace(Quaternion=_Quaternion)}):
+            state, partial = _object_state(cube, set())
+
+        assert partial is False
+        assert state["euler"][0] == pytest.approx(90.0)
 
     def test_validate_mesh_passes_with_info_report(self):
         cube = _FakeObject()
