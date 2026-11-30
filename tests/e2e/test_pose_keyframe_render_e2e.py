@@ -101,6 +101,30 @@ def test_pose_keyframe_rejects_an_integer_frame_near_an_existing_subframe():
     assert tuple(point.co) == pytest.approx((24.005, 1.0))
 
 
+def test_pose_keyframe_rejects_remapping_nla_without_writing():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    armature = _rig("NLAProtectedRig")
+    _pose_key(armature, 1, 0.0)
+    track = armature.animation_data.nla_tracks.new()
+    strip = track.strips.new("Lower", 1, armature.animation_data.action)
+    strip.blend_type = "REPLACE"
+    strip.influence = 0.5
+    bone = armature.pose.bones[BONE]
+    bone.location.x = 1.25
+    before = [
+        (curve["data_path"], curve["array_index"], curve["frames"])
+        for curve in _call("blender-animation", "get_keyframes", object_name=armature.name)["fcurves"]
+    ]
+    key_tool = load_skill("blender-animation", "set_pose_bone_keyframe")
+    result = key_tool.main(armature_name=armature.name, bone_name=BONE, channel="location", index=0, frame=3)
+    assert not result["success"]
+    assert result["context"]["mutation_applied"] is False
+    assert [
+        (curve["data_path"], curve["array_index"], curve["frames"])
+        for curve in _call("blender-animation", "get_keyframes", object_name=armature.name)["fcurves"]
+    ] == before
+
+
 def _render_fixture(armature):
     # Explicit skin weights, emission and an orthographic camera isolate pose
     # movement from rigging heuristics, lighting noise and framing changes.

@@ -315,6 +315,21 @@ def _pose_curve_at_frame(armature: Any, path: str, index: int, frame: int) -> tu
     return curve, keys[0] if keys else None
 
 
+def _nla_write_is_isolated(armature: Any) -> bool:
+    animation = armature.animation_data
+    if animation is None or not getattr(animation, "use_nla", True):
+        return True
+    for track in getattr(animation, "nla_tracks", ()):
+        if getattr(track, "mute", False):
+            continue
+        for strip in getattr(track, "strips", ()):
+            if getattr(strip, "mute", False):
+                continue
+            if getattr(strip, "blend_type", "REPLACE") != "REPLACE" or float(strip.influence) != 1.0:
+                return False
+    return True
+
+
 def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, index: int, frame: int) -> dict:
     """Store one currently held pose component in the armature object's action."""
     try:
@@ -356,6 +371,8 @@ def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, ind
             raise ValueError("The armature, pose channel, and action must be editable.")
         if getattr(animation, "use_tweak_mode", False):
             raise ValueError("Exit NLA tweak mode before keying scene frames.")
+        if not _nla_write_is_isolated(armature):
+            raise ValueError("Mute NLA strips or set them to full-influence REPLACE before keying.")
         if action is not None and action.is_action_layered and action.slots and slot is None:
             raise ValueError("Assign this armature an explicit slot in its layered action before keying.")
         data_path = bone.path_from_id(channel)
@@ -388,7 +405,7 @@ def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, ind
         actual_action = armature.animation_data.action
         actual_slot = getattr(armature.animation_data, "action_slot", None)
         actual_handle = actual_slot.handle if actual_slot is not None else None
-        _, stored = _pose_curve_at_frame(armature, data_path, index, frame)
+        target, stored = _pose_curve_at_frame(armature, data_path, index, frame)
         if (
             actual_action is None
             or (action is not None and actual_action != action)

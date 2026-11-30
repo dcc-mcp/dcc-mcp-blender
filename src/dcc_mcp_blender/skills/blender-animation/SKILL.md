@@ -74,6 +74,11 @@ assign the target armature its slot first. The result identifies the action
 and slot used for the key. Choose an integer frame clear of nearby subframe
 keys so Blender can write at the requested time.
 
+Mute NLA strips or set them to full-influence REPLACE before keying. Partial
+influence and other blend modes can remap the value Blender writes; the tool
+refuses those configurations before mutation instead of reporting success with
+a different stored value.
+
 ## NLA: arranging actions over time
 
 The keyframe tools work on one action at a time. The NLA tools arrange several

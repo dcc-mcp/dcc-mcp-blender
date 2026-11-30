@@ -1,6 +1,6 @@
 """Test pose keyframe preflight and readback failure at the host interface."""
 
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -20,6 +20,7 @@ def host():
         is_property_readonly=Mock(return_value=False),
         path_from_id=Mock(return_value='pose.bones["Bone"].location'),
     )
+    tracks = []
     armature = SimpleNamespace(
         name="Rig",
         type="ARMATURE",
@@ -27,6 +28,7 @@ def host():
         is_editable=True,
         pose=SimpleNamespace(bones={"Bone": bone}),
         animation_data=None,
+        nla_tracks=tracks,
         keyframe_insert=Mock(return_value=True),
     )
     scene = SimpleNamespace(frame_current=7, frame_subframe=0.25)
@@ -34,7 +36,10 @@ def host():
 
 
 def _call(host, **changes):
-    return load_and_call(SCRIPT, host, **dict(DEFAULTS, **changes))
+    bpy = ModuleType("bpy")
+    bpy.data = host.data
+    bpy.context = host.context
+    return load_and_call(SCRIPT, bpy, **dict(DEFAULTS, **changes))
 
 
 def _with_action(armature, *, assigned=True, frames=(), lock=False):
@@ -51,8 +56,47 @@ def _with_action(armature, *, assigned=True, frames=(), lock=False):
     layer = SimpleNamespace(strips=[strip])
     action = SimpleNamespace(name="Action", is_editable=True, is_action_layered=True, layers=[layer], slots=[slot])
     armature.animation_data = SimpleNamespace(
-        action=action, action_slot=slot if assigned else None, use_tweak_mode=False
+        action=action,
+        action_slot=slot if assigned else None,
+        use_tweak_mode=False,
+        use_nla=True,
+        nla_tracks=armature.nla_tracks,
     )
+
+
+def _simulate_insert(armature, frame, value, *, data_path='pose.bones["Bone"].location', index=0):
+    animation = armature.animation_data
+    for layer in animation.action.layers:
+        for strip in layer.strips:
+            for bag in strip.channelbags:
+                if bag.slot_handle != animation.action_slot.handle:
+                    continue
+                for curve in bag.fcurves:
+                    if curve.data_path != data_path or curve.array_index != index:
+                        continue
+                    curve.keyframe_points = [point for point in curve.keyframe_points if point.co[0] != frame]
+                    curve.keyframe_points.append(SimpleNamespace(co=(frame, value), interpolation="BEZIER"))
+                    return
+                bag.fcurves.append(
+                    SimpleNamespace(
+                        data_path=data_path,
+                        array_index=index,
+                        keyframe_points=[SimpleNamespace(co=(frame, value), interpolation="BEZIER")],
+                        lock=False,
+                        group=None,
+                    )
+                )
+                return
+
+
+def _install_fake_insert(host):
+    armature = host.data.objects["Rig"]
+
+    def insert(*, data_path, index, frame, group):
+        _simulate_insert(armature, frame, armature.pose.bones["Bone"].location[index], data_path=data_path, index=index)
+        return True
+
+    armature.keyframe_insert.side_effect = insert
 
 
 @pytest.mark.parametrize(
@@ -91,14 +135,49 @@ def test_unsafe_existing_action_is_rejected_before_insert(host, condition):
     armature.keyframe_insert.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("blend_type", "influence", "muted"),
+    [("REPLACE", 0.5, False), ("ADD", 1.0, False), ("REPLACE", 1.0, False), ("REPLACE", 0.5, True)],
+)
+def test_nla_configuration_cannot_change_or_remap_keyed_values(host, blend_type, influence, muted):
+    armature = host.data.objects["Rig"]
+    _with_action(armature)
+    _install_fake_insert(host)
+    track = SimpleNamespace(
+        mute=muted, strips=[SimpleNamespace(mute=False, blend_type=blend_type, influence=influence)]
+    )
+    armature.nla_tracks.append(track)
+    expected = not muted and (blend_type != "REPLACE" or influence != 1.0)
+    result = _call(host, frame=25)
+    if expected:
+        assert not result["success"]
+        assert result["context"]["error_code"] == "invalid_pose_keyframe"
+        assert result["context"]["mutation_applied"] is False
+        armature.keyframe_insert.assert_not_called()
+    else:
+        assert result["success"], result
+        armature.keyframe_insert.assert_called_once()
+    assert (host.context.scene.frame_current, host.context.scene.frame_subframe) == (7, 0.25)
+
+
 def test_native_success_with_incorrect_key_value_is_an_error(host):
     armature = host.data.objects["Rig"]
     _with_action(armature, frames=(24.0,))
+    _install_fake_insert(host)
+    original_insert = armature.keyframe_insert.side_effect
+
+    def wrong_value(**kwargs):
+        original_insert(**kwargs)
+        armature.animation_data.action.layers[0].strips[0].channelbags[0].fcurves[0].keyframe_points[0].co = (24.0, 0.5)
+        return True
+
+    armature.keyframe_insert.side_effect = wrong_value
 
     result = _call(host)
 
     assert not result["success"]
     assert result["context"]["error_code"] == "pose_keyframe_not_verified"
+    assert result["context"]["mutation_applied"] is None
     assert result["context"]["mutation_applied"] is None
     armature.keyframe_insert.assert_called_once_with(
         data_path='pose.bones["Bone"].location', index=0, frame=24, group="Bone"
