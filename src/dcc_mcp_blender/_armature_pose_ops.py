@@ -319,12 +319,7 @@ def _nla_write_blocker(armature: Any) -> str | None:
     animation = armature.animation_data
     if animation is None or not getattr(animation, "use_nla", True):
         return None
-    active_tracks = [
-        track
-        for track in getattr(animation, "nla_tracks", ())
-        if not getattr(track, "mute", False)
-        and any(not getattr(strip, "mute", False) for strip in getattr(track, "strips", ()))
-    ]
+    active_tracks = [track for track in getattr(animation, "nla_tracks", ()) if not getattr(track, "mute", False)]
     if not active_tracks:
         return None
     blend_type = getattr(animation, "action_blend_type", "REPLACE")

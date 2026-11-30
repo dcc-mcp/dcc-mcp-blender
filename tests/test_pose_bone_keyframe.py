@@ -144,6 +144,7 @@ def test_unsafe_existing_action_is_rejected_before_insert(host, condition):
         ("ADD", 1.0, False),
         ("REPLACE", 1.0, False),
         ("REPLACE", 0.5, True),
+        ("REPLACE", 0.5, "strip"),
     ],
 )
 def test_nla_configuration_cannot_change_or_remap_keyed_values(host, blend_type, influence, muted):
@@ -151,10 +152,11 @@ def test_nla_configuration_cannot_change_or_remap_keyed_values(host, blend_type,
     _with_action(armature)
     _install_fake_insert(host)
     track = SimpleNamespace(
-        mute=muted, strips=[SimpleNamespace(mute=False, blend_type=blend_type, influence=influence)]
+        mute=False,
+        strips=[SimpleNamespace(mute=muted == "strip_muted", blend_type=blend_type, influence=influence)],
     )
     armature.nla_tracks.append(track)
-    expected = not muted and (blend_type != "REPLACE" or influence != 1.0)
+    expected = (blend_type != "REPLACE" or influence != 1.0) and muted != "strip_muted"
     result = _call(host, frame=25)
     if expected:
         assert not result["success"]
