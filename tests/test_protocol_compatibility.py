@@ -5,11 +5,11 @@ These tests intentionally exercise the HTTP boundary through the public
 details. The matrix is the contract this adapter ships against:
 
 * 2025-03-26 remains supported for legacy MCP clients;
-* 2025-06-18 is the current session-based default;
+* 2025-06-18 remains supported; 2025-11-25 is Core's session-based default;
 * newer/unknown protocol versions fail closed to Core's session default.
 
 The 2026 stateless protocol is tracked in ``docs/protocol-compatibility.md``
-but is not claimed by this adapter until a released Core wheel enables it.
+but is not claimed without a supported-host stateless acceptance run.
 """
 
 from __future__ import annotations
@@ -57,9 +57,10 @@ def _initialize(server, requested_version=None):
     (
         ("2025-03-26", "2025-03-26"),
         ("2025-06-18", "2025-06-18"),
-        ("2026-07-28", "2025-06-18"),
-        ("2099-01-01", "2025-06-18"),
-        (None, "2025-06-18"),
+        ("2025-11-25", "2025-11-25"),
+        ("2026-07-28", "2025-11-25"),
+        ("2099-01-01", "2025-11-25"),
+        (None, "2025-11-25"),
     ),
 )
 def test_initialize_protocol_matrix(running_server, requested_version, negotiated_version):
