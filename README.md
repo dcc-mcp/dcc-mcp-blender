@@ -30,7 +30,7 @@ the [official installation guide](https://github.com/dcc-mcp/dcc-mcp-agent-plugi
 enable this adapter, and verify that the running instance is registered:
 
 ```powershell
-dcc-mcp-cli list
+dccmcp list
 ```
 
 Then ask your agent:
@@ -82,45 +82,60 @@ Substance 3D Designer.
 
 ## Agent workflow
 
-AI agents should use the shared gateway through `dcc-mcp-cli`; IDE users may
-continue to use the MCP endpoint. Prefer typed skills and tools over raw scripts.
+AI agents should use the official `dccmcp` CLI and the shared gateway; IDE users
+may continue to use the MCP endpoint. Prefer typed skills and tools over raw
+scripts. `dcc-mcp-cli` remains a compatibility alias for existing automation;
+new installations use `dccmcp`.
 
 ### Install or update the CLI
 
-`dcc-mcp-cli` is the preferred control path for every shell-capable agent. If
-it is missing, ask the user before installing the latest official release:
+`dccmcp` is the standard installation and control path for every shell-capable
+agent. Install it from the official CLI release installer:
 
 ```bash
 # Linux/macOS
-curl -fsSL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-core/main/scripts/install-cli.sh | sh
-
-# Windows PowerShell
-powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-core/main/scripts/install-cli.ps1 | iex"
+curl -fL https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/main/scripts/install-cli.sh -o install-cli.sh
+cat install-cli.sh
+sh ./install-cli.sh
 ```
 
-Keep an official build current through the release manifest:
+```powershell
+# Windows PowerShell
+Invoke-WebRequest https://raw.githubusercontent.com/dcc-mcp/dcc-mcp-cli/main/scripts/install-cli.ps1 -OutFile .\install-cli.ps1
+Get-Content -Raw .\install-cli.ps1
+& .\install-cli.ps1
+```
+
+The installer places `dccmcp` on `PATH` and creates the `dcc-mcp-cli`
+compatibility alias beside it. Keep the binary current through the official
+release manifest:
 
 ```bash
-dcc-mcp-cli update check
-dcc-mcp-cli update apply
+dccmcp update check
+dccmcp update apply
 ```
 
 `update apply` downloads and stages the latest CLI for the next launch. It
 does not update a running `dcc-mcp-server`; update that server in its own
 environment.
 
+Install or upgrade this adapter through the CLI's catalog-backed installer:
+
 ```bash
-dcc-mcp-cli dcc-types
-dcc-mcp-cli list
-dcc-mcp-cli search --query "<task>" --dcc-type blender
-dcc-mcp-cli describe <tool-slug>
-dcc-mcp-cli call <tool-slug> --json '{"key":"value"}'
+dccmcp install --dcc-type blender --execute
+dccmcp list
+dccmcp search --query "<task>" --dcc-type blender
+dccmcp describe <tool-slug>
+dccmcp call <tool-slug> --json '{"key":"value"}'
 ```
 
-`dcc-types` reports release-catalog support; `list` reports live sessions. If a
-tool belongs to an inactive progressive skill, call `dcc-mcp-cli load-skill <skill-name> --dcc-type blender` before retrying. For post-task improvement,
-attach a stable session id with `--meta-json`, query `dcc-mcp-cli stats --range 24h --session-id <task-id>`, then pass the bounded evidence to the
-`review_skill_improvement` prompt from `dcc-mcp-skills-creator`.
+`install` emits an auditable plan and, with `--execute`, runs the package
+install steps; `list` reports live sessions. If a tool belongs to an inactive
+progressive skill, call `dccmcp load-skill <skill-name> --dcc-type blender`
+before retrying. For post-task improvement, attach a stable session id with
+`--meta-json`, query `dccmcp stats --range 24h --session-id <task-id>`, then
+pass the bounded evidence to the `review_skill_improvement` prompt from
+`dcc-mcp-skills-creator`.
 
 
 > Blender addon for the [DCC Model Context Protocol (MCP)](https://github.com/dcc-mcp/dcc-mcp-core) ecosystem — embeds a Streamable HTTP MCP server directly inside Blender, letting any MCP-compatible AI client drive your 3D workflow.
@@ -143,7 +158,7 @@ Download the platform-specific ZIP from the GitHub Release and install it with
 [![GitHub release downloads](https://img.shields.io/github/downloads/dcc-mcp/dcc-mcp-blender/total.svg?label=release%20downloads)](https://github.com/dcc-mcp/dcc-mcp-blender/releases)
 [![GitHub Release](https://img.shields.io/github/v/release/dcc-mcp/dcc-mcp-blender.svg)](https://github.com/dcc-mcp/dcc-mcp-blender/releases)
 [![Coverage](https://img.shields.io/badge/coverage-pytest--cov-blue.svg)](https://github.com/dcc-mcp/dcc-mcp-blender/blob/main/pyproject.toml)
-[![dcc-mcp-core](https://img.shields.io/badge/dcc--mcp--core-%3E%3D0.20.0-blue.svg)](https://github.com/dcc-mcp/dcc-mcp-core)
+[![dcc-mcp-core](https://img.shields.io/badge/dcc--mcp--core-%3E%3D0.22.2-blue.svg)](https://github.com/dcc-mcp/dcc-mcp-core)
 [![Blender CI targets](https://img.shields.io/badge/Blender%20CI-4.5%20LTS%20%7C%205.2-orange.svg)](https://www.blender.org/download/)
 [![MCP](https://img.shields.io/badge/MCP-2025--03--26-purple.svg)](https://modelcontextprotocol.io/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -338,7 +353,9 @@ scene is created.
 
 ### Blender compatibility
 
-**Blender 4.5 is the minimum supported host version.** The CI targets are
+**Blender 4.5 is the minimum supported host version.** The adapter and its
+`dcc-mcp-core>=0.22.2` dependency remain Python 3.7 compatible (Blender 2.83
+hosts) through 2026-12-31. The CI targets are
 **Blender 4.5.13 LTS** (bundled Python 3.11) and **Blender 5.2.1** (Python 3.13), using
 SHA256-verified official archives on Windows x64, Linux x64, and macOS arm64.
 Hosts older than 4.5 are rejected at install time and are not tested. See the
@@ -357,18 +374,31 @@ known gaps; raw Python execution is not counted as typed workflow coverage.
 
 ### Agent install (recommended)
 
-Want an AI agent to install the Blender-side dependencies, write the MCP host
-config, and walk you through enabling the add-on? Just ask your agent:
+The standard path is the official `dccmcp` CLI (see
+[Agent workflow](#agent-workflow)). It installs this adapter from the release
+catalog and verifies the running Blender instance:
+
+```bash
+dccmcp install --dcc-type blender --execute
+dccmcp list
+```
+
+The `dccmcp list` output must include `dcc_type=blender`. With the CLI and the
+`dcc-mcp` Agent Skill in place, an agent can also install the Blender-side
+dependencies, write the MCP host config, and walk you through enabling the
+add-on. To request that from an agent, ask:
 
 ```text
 帮我参考 dcc-mcp/dcc-mcp-blender/install.md 去安装
 ```
 
 The agent follows [`install.md`](install.md), which delegates the setup workflow
-to [`skills/dcc-mcp-blender-setup`](skills/dcc-mcp-blender-setup). The remaining
-options below are for manual installation.
+to [`skills/dcc-mcp-blender-setup`](skills/dcc-mcp-blender-setup). `install.md`
+is a host-side supplement for wrapper-service deployments, not the primary
+installation route. The remaining options below are manual supplements for
+environments where the CLI is unavailable.
 
-### Option 1 — Install as Blender Extension (ZIP, recommended)
+### Manual supplement — Install as Blender Extension (ZIP)
 
 > **Important:** The release ZIP uses the **Blender Extension** format with
 > `blender_manifest.toml` at the archive root and a flat package layout.
@@ -395,7 +425,7 @@ does not bundle a second capture or input helper. At startup, the extension
 binds UI Control to the current Blender process ID and refuses a conflicting
 process binding, so a request cannot widen the adapter to another window.
 
-### Option 2 — Install via pip (for scripts / CI)
+### Manual supplement — Install via pip (for scripts / CI)
 
 ```bash
 pip install dcc-mcp-blender
@@ -463,14 +493,14 @@ ownership and retries pending cleanup on the host main thread.
 
 ### Gateway compatibility
 
-Core 0.20.42 does **not** expose the public remote-listener options used below.
-They were added in [Core PR #2735](https://github.com/dcc-mcp/dcc-mcp-core/pull/2735)
-and are available in [Core 0.20.44](https://github.com/dcc-mcp/dcc-mcp-core/releases/tag/v0.20.44).
-The adapter's supported dependency range also permits older builds without
-this optional API, so check the installed signature before using it.
+The public remote-listener options used below were added in
+[Core PR #2735](https://github.com/dcc-mcp/dcc-mcp-core/pull/2735) and are
+available from [Core 0.20.44](https://github.com/dcc-mcp/dcc-mcp-core/releases/tag/v0.20.44)
+onward, including every Core allowed by this adapter's `>=0.22.2` floor. Check
+the installed signature before using any optional API.
 
 For an embedded MCP endpoint isolated from shared gateway routing, use this
-fallback, including on Core 0.20.42. Use an environment without
+fallback. Use an environment without
 `DCC_MCP_GATEWAY_REMOTE_HOST` / `DCC_MCP_GATEWAY_REMOTE_PORT` overrides:
 
 ```python
@@ -639,15 +669,15 @@ Third-party models and asset libraries are **not** bundled into this adapter.
 Install them as marketplace skills instead:
 
 ```bash
-dcc-mcp-cli marketplace search
-dcc-mcp-cli marketplace install dcc-asset-polyhaven
-dcc-mcp-cli marketplace install dcc-ai-hunyuan3d
+dccmcp marketplace search
+dccmcp marketplace install dcc-asset-polyhaven
+dccmcp marketplace install dcc-ai-hunyuan3d
 ```
 
 Generative-3D and asset integrations available this way include
 `dcc-ai-hunyuan3d`, `dcc-ai-tripo3d`, `dcc-asset-polyhaven`,
 `dcc-asset-sketchfab`, `dcc-asset-poly-pizza` and `dcc-asset-ambientcg`. The
-catalog is the source of truth — run `dcc-mcp-cli marketplace search` for the
+catalog is the source of truth — run `dccmcp marketplace search` for the
 current list.
 
 ---

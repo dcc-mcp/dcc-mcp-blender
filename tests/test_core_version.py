@@ -73,11 +73,11 @@ def _core_latest_pytest_statements():
     return statements
 
 
-def test_core_dependency_range_is_pinned_to_the_020x_series():
+def test_core_dependency_range_follows_the_022_baseline():
     """A future Core minor must fail at install time, not inside the matrix."""
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
-    assert '"dcc-mcp-core>=0.20.0,<0.21.0"' in pyproject
+    assert '"dcc-mcp-core>=0.22.2,<0.23.0"' in pyproject
 
 
 def _core_constraint():
@@ -105,15 +105,15 @@ def test_packaging_resolver_ignores_releases_above_the_ceiling(monkeypatch):
     """The resolver must filter on the ceiling, not merely declare it.
 
     Asserting that ``MAX_CORE_VERSION`` equals the pyproject bound only pins a
-    constant. Filtering on ``< 1.0.0`` while leaving the constant untouched
+    constant. Filtering on a wider ceiling while leaving the constant untouched
     keeps that test green and ships an addon ZIP bundling a Core the adapter's
     own dependency spec refuses to install next to.
     """
     module = _load_assemble_zip_module()
-    releases = ["0.20.32", "0.20.34", "0.21.0", "0.21.3", "1.0.0"]
+    releases = ["0.22.0", "0.22.1", "0.22.2", "0.23.0", "1.0.0"]
     monkeypatch.setattr(module, "_fetch_json", lambda url: {"releases": {name: [] for name in releases}})
 
-    assert module.resolve_core_version() == "0.20.34"
+    assert module.resolve_core_version() == "0.22.2"
 
 
 def test_preloaded_core_below_floor_is_rejected():
@@ -126,7 +126,7 @@ def test_preloaded_core_below_floor_is_rejected():
 def test_preloaded_core_at_floor_is_accepted():
     from dcc_mcp_blender._core_compat import require_compatible_core
 
-    require_compatible_core("0.20.0", module_path="/extension/site-packages/dcc_mcp_core")
+    require_compatible_core("0.22.2", module_path="/extension/site-packages/dcc_mcp_core")
 
 
 def test_ci_exposes_a_core_latest_compatibility_job():

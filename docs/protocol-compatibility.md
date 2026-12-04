@@ -1,7 +1,7 @@
 # MCP protocol compatibility
 
 `dcc-mcp-blender` delegates MCP HTTP negotiation to `dcc-mcp-core`. The
-adapter's released dependency range is `dcc-mcp-core>=0.20.0,<0.21.0`; the
+adapter's released dependency range is `dcc-mcp-core>=0.22.2,<0.23.0`; the
 adapter must not copy Core's negotiation logic or require a development wheel.
 
 ## Compatibility matrix
@@ -15,7 +15,8 @@ adapter must not copy Core's negotiation logic or require a development wheel.
 
 The 2026 row is intentionally explicit: current dcc-mcp-core `main` contains
 an opt-in stateless implementation, but this adapter release is built and
-tested against released Core wheels with the session default. A future
+tested against released Core wheels with the session default; from Core 0.22.2
+that default is `2025-11-25`. A future
 adapter release can claim stateless support only after a released Core wheel,
 an add-on packaging smoke, and a live Blender HTTP check cover that path.
 
