@@ -465,7 +465,7 @@ def test_register_runs_the_core_version_self_check(monkeypatch):
         if name == "_core_compat":
 
             def reject_core():
-                raise RuntimeError("requires dcc-mcp-core>=0.20.0, but Blender preloaded 0.19.59")
+                raise RuntimeError("requires dcc-mcp-core>=0.22.2, but Blender preloaded 0.19.59")
 
             return SimpleNamespace(require_compatible_core=reject_core)
         if name == "_provenance":

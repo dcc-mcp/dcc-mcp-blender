@@ -249,7 +249,7 @@ def loads_public_report(value):
 DCC_TYPE = "blender"
 COMMAND = "dcc-mcp-blender"
 MIN_BLENDER_VERSION = (4, 5)
-MIN_CORE_VERSION = "0.20.0"
+MIN_CORE_VERSION = "0.22.2"
 STARTUP_SCRIPT_NAME = "dcc_mcp_blender_startup.py"
 DEFAULT_RECEIPT_PATH = Path.home() / ".dcc-mcp" / "receipts" / "blender.json"
 LIFECYCLE_COMMANDS = ("install", "status", "verify", "uninstall", "upgrade")

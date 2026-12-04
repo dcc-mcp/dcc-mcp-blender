@@ -67,7 +67,7 @@ Or install the Blender extension (ZIP) and the server starts automatically.
   are documented in `README.md`.
 - **Python:** use Blender's bundled interpreter — Blender 4.5 ships 3.11, 5.2
   ships 3.13.
-- **Core dependency:** `dcc-mcp-core>=0.20.0,<0.21.0`; entry point declared in
+- **Core dependency:** `dcc-mcp-core>=0.22.2,<0.23.0`; entry point declared in
   `pyproject.toml` under `[project.entry-points."dcc_mcp.adapters"]`.
 - **Do not assume:** an external gateway or subprocess bridge is required — the
   MCP Streamable HTTP server runs inside Blender.
