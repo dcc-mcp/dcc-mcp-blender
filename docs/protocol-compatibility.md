@@ -10,8 +10,8 @@ adapter must not copy Core's negotiation logic or require a development wheel.
 | --- | --- | --- | --- | --- |
 | `2025-03-26` | Session (`initialize`) | Supported for legacy clients | `2025-03-26` | `test_initialize_protocol_matrix` |
 | `2025-06-18` | Session (`initialize`) | Supported and preferred | `2025-06-18` | `test_initialize_protocol_matrix` |
-| `2026-07-28` | Stateless (`server/discover`) | Not claimed by this release | `2025-06-18` fallback | `test_initialize_protocol_matrix` |
-| Unknown or omitted | Session (`initialize`) | Supported via Core fallback | `2025-06-18` | `test_initialize_protocol_matrix` |
+| `2026-07-28` | Stateless (`server/discover`) | Not claimed by this release | `2025-11-25` fallback | `test_initialize_protocol_matrix` |
+| Unknown or omitted | Session (`initialize`) | Supported via Core fallback | `2025-11-25` | `test_initialize_protocol_matrix` |
 
 The 2026 row is intentionally explicit: current dcc-mcp-core `main` contains
 an opt-in stateless implementation, but this adapter release is built and
