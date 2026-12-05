@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.2.31](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.30...v0.2.31) (2026-12-05)
+
+
+### Features
+
+* add reusable reference-fit validation tools ([#360](https://github.com/dcc-mcp/dcc-mcp-blender/issues/360)) ([0b8374c](https://github.com/dcc-mcp/dcc-mcp-blender/commit/0b8374cecd293c2c859f24f7e26a8459237ccac9))
+* add typed Blender mesh edge intent ([#382](https://github.com/dcc-mcp/dcc-mcp-blender/issues/382)) ([27032b7](https://github.com/dcc-mcp/dcc-mcp-blender/commit/27032b7e761dd8e0e7b3a1f8716118a18232b3f7))
+* add typed Blender pose bone keyframes ([#383](https://github.com/dcc-mcp/dcc-mcp-blender/issues/383)) ([2d584a8](https://github.com/dcc-mcp/dcc-mcp-blender/commit/2d584a8eabed6fe184133a08b2ec81bbcdaf5865))
+* author particle bursts and inspect emitter lifetimes ([19d6031](https://github.com/dcc-mcp/dcc-mcp-blender/commit/19d6031f1c480422b4fedaf807d92d8821f94cd1))
+* export Blender modeling state ([2a2b919](https://github.com/dcc-mcp/dcc-mcp-blender/commit/2a2b919d636a9137ee9f0e07d0e0119d853ff20c))
+* sample evaluated armature landmarks ([fe2ceb0](https://github.com/dcc-mcp/dcc-mcp-blender/commit/fe2ceb051b11fa07b02caea0908c6a89231791e8))
+* verify rollback for face materials and pose edits ([c2d4a81](https://github.com/dcc-mcp/dcc-mcp-blender/commit/c2d4a8179ab865e68bcb10aafffcd210e9dcfe94))
+
+
+### Bug Fixes
+
+* isolate landmark evaluation from live pose edits ([c724723](https://github.com/dcc-mcp/dcc-mcp-blender/commit/c7247237aa1297fa32dad68836917644ff5b82aa))
+* label blender bootstrap batch sessions as standalone ([#380](https://github.com/dcc-mcp/dcc-mcp-blender/issues/380)) ([8c89630](https://github.com/dcc-mcp/dcc-mcp-blender/commit/8c89630a682b4b8e7986459e9dac11d4125dfd6f))
+* require dcc-mcp-core 0.22.2 for the shared registry ([#390](https://github.com/dcc-mcp/dcc-mcp-blender/issues/390)) ([3d28089](https://github.com/dcc-mcp/dcc-mcp-blender/commit/3d28089eb302eae1463293839368b9506b985f02))
+* require evaluated emitters for particle inspection ([65d0dea](https://github.com/dcc-mcp/dcc-mcp-blender/commit/65d0deaa07eab508c59b11abf6771f6a1c60b04a))
+
+
+### Documentation
+
+* refresh the generated DCC-MCP host matrix pointer ([#377](https://github.com/dcc-mcp/dcc-mcp-blender/issues/377)) ([29f82a4](https://github.com/dcc-mcp/dcc-mcp-blender/commit/29f82a454f369cb77d676820e30b6588bb18e3f0))
+* remove provider-specific groom guidance ([#374](https://github.com/dcc-mcp/dcc-mcp-blender/issues/374)) ([2c5cbc2](https://github.com/dcc-mcp/dcc-mcp-blender/commit/2c5cbc229fbd4e9e78ddeda819ec54fbb9da8650))
+
 ## [0.2.30](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.29...v0.2.30) (2026-11-20)
 
 
