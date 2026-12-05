@@ -124,6 +124,7 @@ def test_entire_batch_is_validated_before_first_write(rig, invalid):
     before = snapshot(armature)
     result = ops.set_pose_bone_transforms("Rig", [{"bone_name": "root", "location": [1, 0, 0]}, invalid])
     assert result["success"] is False
+    assert "rollback_outcome" not in result["context"]
     assert snapshot(armature) == before
     bpy.context.view_layer.update.assert_not_called()
     assert bpy.ops.mock_calls == []
@@ -177,15 +178,19 @@ def test_native_write_failure_restores_every_channel(rig):
         ],
     )
     assert result["success"] is False and result["context"]["rolled_back"] is True
+    assert result["context"]["rollback_outcome"] == "restored"
     assert snapshot(armature) == before
 
 
-def test_rollback_failure_is_reported_honestly(rig):
+def test_restoration_setter_error_preserves_verified_baseline(rig):
     armature, _ = rig
+    before = snapshot(armature)
     armature.pose.bones["tip"].fail_all_scales = True
     result = ops.set_pose_bone_transforms("Rig", [{"bone_name": "tip", "scale": [2, 2, 2]}])
-    assert result["success"] is False and result["context"]["rolled_back"] is False
+    assert result["success"] is False and result["context"]["rolled_back"] is True
+    assert result["context"]["rollback_outcome"] == "restored"
     assert result["context"]["rollback_errors"]
+    assert snapshot(armature) == before
 
 
 def test_driver_overwrite_fails_readback_and_restores_original(rig):

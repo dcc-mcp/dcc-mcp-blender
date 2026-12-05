@@ -19,6 +19,7 @@ from typing import Any, Mapping, Sequence
 from dcc_mcp_core.skills_helper import skill_error, skill_exception, skill_success
 
 from dcc_mcp_blender._animation_ops import action_fcurves
+from dcc_mcp_blender._scene_rollback import rollback_outcome
 
 _EULER_MODES = {"XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX"}
 _CHANNELS = ("location", "rotation_euler", "rotation_quaternion", "rotation_axis_angle", "scale")
@@ -455,6 +456,34 @@ def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, ind
         )
 
 
+def _restore_pose_channels(bpy: Any, armature: Any, snapshots: list) -> dict:
+    errors = []
+    for name, bone, snapshot in snapshots:
+        try:
+            _apply_channels(bone, snapshot)
+        except Exception as exc:
+            errors.append(f"{name}: {exc}")
+
+    readbacks = set()
+    try:
+        _evaluated_bones(bpy, armature)
+    except Exception as exc:
+        readbacks.add(None)
+        errors.append(str(exc))
+
+    for name, bone, snapshot in snapshots:
+        for channel, value in snapshot.items():
+            try:
+                readbacks.add(_matches(bone, {channel: value}))
+            except Exception as exc:
+                readbacks.add(None)
+                errors.append(f"{name}.{channel}: {exc}")
+    if False in readbacks:
+        errors.append("Restored channel readback differs from the original values.")
+    outcome = rollback_outcome(readbacks)
+    return {"rollback_outcome": outcome, "rolled_back": outcome == "restored", "rollback_errors": errors}
+
+
 def set_pose_bone_transforms(armature_name: str, transforms: Sequence[Mapping[str, Any]]) -> dict:
     """Set a validated batch of rest-relative local pose channels without keyframes."""
     try:
@@ -462,7 +491,7 @@ def set_pose_bone_transforms(armature_name: str, transforms: Sequence[Mapping[st
 
         armature = _armature(bpy, armature_name)
         updates = _validated_updates(armature, transforms)
-        snapshots = [(bone, _pose_channels(bone)) for bone, _ in updates]
+        snapshots = [(bone.name, bone, _pose_channels(bone)) for bone, _ in updates]
         try:
             for bone, values in updates:
                 _apply_channels(bone, values)
@@ -476,24 +505,11 @@ def set_pose_bone_transforms(armature_name: str, transforms: Sequence[Mapping[st
                 for bone, values in updates
             ]
         except Exception as exc:
-            rollback_errors = []
-            for bone, snapshot in snapshots:
-                try:
-                    _apply_channels(bone, snapshot)
-                except Exception as rollback_exc:
-                    rollback_errors.append(f"{bone.name}: {rollback_exc}")
-            try:
-                _evaluated_bones(bpy, armature)
-                if any(not _matches(bone, snapshot) for bone, snapshot in snapshots):
-                    rollback_errors.append("Restored channel readback differs from the original values.")
-            except Exception as rollback_exc:
-                rollback_errors.append(str(rollback_exc))
             return skill_error(
                 "Pose update failed",
                 str(exc),
-                rolled_back=not rollback_errors,
-                rollback_errors=rollback_errors,
-                prompt="Inspect the rig and its drivers before retrying; rollback failure requires scene recovery.",
+                prompt="Inspect the rig and its drivers before retrying.",
+                **_restore_pose_channels(bpy, armature, snapshots),
             )
         return skill_success(
             f"Updated {len(result)} pose bone(s) on {armature.name}",

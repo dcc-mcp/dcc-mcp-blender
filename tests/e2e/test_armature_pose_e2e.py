@@ -12,8 +12,7 @@ pytestmark = pytest.mark.e2e
 from tests.e2e.conftest import load_skill  # noqa: E402
 
 
-@pytest.fixture
-def rig():
+def _pose_rig():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     data = bpy.data.armatures.new("TypedRigData")
     obj = bpy.data.objects.new("TypedRig", data)
@@ -28,6 +27,11 @@ def rig():
     tip.parent, tip.use_connect = root, True
     bpy.ops.object.mode_set(mode="OBJECT")
     return obj
+
+
+@pytest.fixture
+def rig():
+    return _pose_rig()
 
 
 def test_native_bulk_pose_inspection_and_reopen(rig, tmp_path):

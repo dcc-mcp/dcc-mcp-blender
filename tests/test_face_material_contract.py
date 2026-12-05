@@ -140,6 +140,7 @@ def assert_preflight_failure(result, bpy, obj, before):
     assert isinstance(result["context"]["error_code"], str)
     assert result["context"]["mutation_applied"] is False
     assert result["context"].get("rollback_attempted", False) is False
+    assert "rollback_outcome" not in result["context"]
     assert host_snapshot(bpy, obj) == before
     assert not any(face.writes for face in obj.data.polygons)
     assert bpy.ops.mock_calls == []
@@ -509,6 +510,7 @@ def test_failure_after_a_write_restores_exact_preoperation_assignments(host):
     assert context["error_code"] == "face_material_assignment_failed"
     assert context["rollback_attempted"] is True
     assert context["rollback_verified"] is True
+    assert context["rollback_outcome"] == "restored"
     assert context["mutation_applied"] is False
     assert host_snapshot(bpy, obj) == before
     assert obj.data.polygons[2].writes == []
@@ -581,6 +583,7 @@ def test_slot_change_during_assignment_cannot_be_hidden_by_index_rollback(host):
     assert result["context"]["rollback_attempted"] is True
     assert result["context"]["rollback_verified"] is False
     assert result["context"]["mutation_applied"] is True
+    assert result["context"]["rollback_outcome"] == "residual"
     assert assignments_of(obj) == before
     assert revision_for(obj) != revision
 
@@ -613,8 +616,10 @@ def test_failed_rollback_never_claims_that_no_mutation_happened(host, unreadable
     assert context["rollback_attempted"] is True
     assert context["rollback_verified"] is False
     if unreadable:
-        assert context["mutation_applied"] is None or context["mutation_applied"] is True
+        assert context["rollback_outcome"] == "indeterminate"
+        assert context["mutation_applied"] is None
     else:
+        assert context["rollback_outcome"] == "residual"
         assert context["mutation_applied"] is True
     assert assignments_of(obj) == [2, 1, 0, 2]
     assert obj.data.polygons[2].writes == []

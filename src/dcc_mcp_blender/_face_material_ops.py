@@ -15,6 +15,7 @@ from dcc_mcp_core.skill import skill_error, skill_success
 
 from dcc_mcp_blender._mesh_query_ops import MAX_SCAN_ELEMENTS, mesh_revision
 from dcc_mcp_blender._modeling_common import object_identity
+from dcc_mcp_blender._scene_rollback import rollback_outcome
 
 MAX_ASSIGNMENTS = 4096
 MAX_PAGE_SIZE = 256
@@ -194,21 +195,29 @@ def _rollback(obj: Any, before: list, revision: str) -> dict:
         obj.data.update()
     except Exception:
         errors += 1
+    readbacks = set()
     try:
-        after = [face.material_index for face in obj.data.polygons]
-        actual_revision, error = _revision(obj)
-        verified = not error and actual_revision == revision and after == before
-        mutation_applied = (
-            False if verified else (True if after != before or actual_revision != revision and not error else None)
-        )
+        polygons = obj.data.polygons
+        readbacks.add(len(polygons) == len(before))
+        for index, value in enumerate(before):
+            try:
+                readbacks.add(polygons[index].material_index == value)
+            except Exception:
+                readbacks.add(None)
     except Exception:
-        verified = False
-        mutation_applied = None
+        readbacks.add(None)
+    try:
+        actual_revision, error = _revision(obj)
+        readbacks.add(None if error or actual_revision is None else actual_revision == revision)
+    except Exception:
+        readbacks.add(None)
+    outcome = rollback_outcome(readbacks)
     return {
+        "rollback_outcome": outcome,
         "rollback_attempted": True,
-        "rollback_verified": bool(verified),
+        "rollback_verified": outcome == "restored",
         "rollback_error_count": errors,
-        "mutation_applied": mutation_applied,
+        "mutation_applied": None if outcome == "indeterminate" else outcome == "residual",
     }
 
 
@@ -286,6 +295,7 @@ def assign_face_materials(object_name: str, assignments: list, expected_revision
         return _error(
             "face_material_assignment_failed",
             "Assignment failed. Inspect rollback_verified and mutation_applied before retrying; inspect the mesh if rollback is unverified.",
+            _meta={"dcc.error": {"type": type(exc).__name__, "message": str(exc)}},
             error_type=type(exc).__name__,
             **_rollback(obj, before, revision),
         )

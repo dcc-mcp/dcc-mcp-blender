@@ -195,6 +195,7 @@ tools:
             error_code: {type: string}
             rollback_attempted: {type: boolean}
             rollback_verified: {type: boolean}
+            rollback_outcome: {type: string, enum: [restored, residual, indeterminate]}
     read_only: true
     destructive: false
     idempotent: true
