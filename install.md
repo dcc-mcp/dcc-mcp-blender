@@ -10,7 +10,7 @@ selected Blender interpreter. It never controls Blender's UI.
 - **Blender:** 4.5 or newer. Both the Python/startup-hook path and the
   Blender Extensions ZIP require Blender 4.5 or newer.
 - **Python:** Blender's selected bundled interpreter, Python 3.7 or newer.
-- **dcc-mcp-core:** `>=0.20.0,<0.21.0` in that exact interpreter.
+- **dcc-mcp-core:** `>=0.22.2,<0.23.0` in that exact interpreter.
 - **Platforms:** Windows, macOS, and Linux.
 - **Permissions:** write access to the selected version's user `scripts/startup`
   directory and the user receipt directory.

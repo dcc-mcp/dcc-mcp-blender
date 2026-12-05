@@ -48,7 +48,7 @@ actually mean when they say "Blender MCP".
 | Minimum Blender | 3.0 or newer | 4.5+ for both the startup-hook path and the extension ZIP; CI targets 4.5.13 LTS (Python 3.11) and 5.2.1 (Python 3.13) |
 | Architecture | Blender add-on opens a **socket server**; a **separate** MCP process speaks stdio to the client and relays over TCP (default port `9876`) | MCP server runs **embedded** inside Blender's Python interpreter — no external process |
 | Transport | stdio (client to server), TCP socket (server to Blender) | Streamable HTTP, `POST /mcp` (endpoint returned by `BlenderMcpServer.mcp_url`) |
-| MCP protocol | Implements MCP; version matrix not published in the README | `2025-03-26` and `2025-06-18` (see [protocol compatibility](protocol-compatibility.md)) |
+| MCP protocol | Implements MCP; version matrix not published in the README | `2025-03-26`, `2025-06-18` and `2025-11-25` (see [protocol compatibility](protocol-compatibility.md)) |
 | Tool surface | Focused set: objects, materials, scene inspection, code execution, plus built-in generative-3D and asset integrations | 200+ typed tools across 25+ skill packages, loaded progressively |
 | Skill loading | Not applicable | Staged (`search_skills` to `load_skill` to call); see `src/dcc_mcp_blender/skills/SKILLS_INDEX.md` |
 | Arbitrary Python | **On by default** — the AI can run any Python in Blender | Typed tools are the intended path; `execute_python` and `execute_script_file` are escape hatches |
