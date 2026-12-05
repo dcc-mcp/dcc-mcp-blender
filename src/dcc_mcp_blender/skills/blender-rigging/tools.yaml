@@ -169,6 +169,7 @@ tools:
                   requested: {type: object}
                   readback: {type: object}
             rolled_back: {type: boolean}
+            rollback_outcome: {type: string, enum: [restored, residual, indeterminate]}
             rollback_errors: {type: array, items: {type: string}}
     tags: [destructive, rigging, pose]
     read_only: false
