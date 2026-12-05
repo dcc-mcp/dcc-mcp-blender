@@ -436,7 +436,7 @@ def verify(objects):
         checks.append((
             "applied_scale_" + name, "scale == (1,1,1) before export", [1.0, 1.0, 1.0],
             [round(s, 6) for s in obj.scale],
-            "PASS" if all(abs(abs(s) - 1.0) < 1e-6 for s in obj.scale) else "FAIL",
+            "PASS" if all(abs(s - 1.0) < 1e-6 for s in obj.scale) else "FAIL",
         ))
         checks.append((
             "modifiers_" + name, "modifier count == 0 before export", 0,
