@@ -569,3 +569,57 @@ def test_verify_core_wheel_authenticode_rejects_record_tamper_and_unsigned(tmp_p
 def test_release_workflow_verifies_core_authenticode_on_win64():
     release_yml = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "--verify-core-authenticode" in release_yml
+
+
+def _load_verify_addon_zip_module():
+    path = ROOT / "packaging" / "verify_addon_zip_core.py"
+    spec = importlib.util.spec_from_file_location("verify_addon_zip_core_for_tests", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _write_final_win64_zip(path: pathlib.Path, wheel_path: pathlib.Path) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("blender_manifest.toml", "")
+        with wheel_path.open("rb") as src:
+            archive.writestr("wheels/" + wheel_path.name, src.read())
+
+
+def test_final_zip_verifier_reuses_production_gate(tmp_path, monkeypatch):
+    mod = _load_verify_addon_zip_module()
+    wheel_path = tmp_path / "dcc_mcp_core-0.22.5-cp38-abi3-win_amd64.whl"
+    _write_wheel_with_record(wheel_path, {"dcc_mcp_core/_core.pyd": b"MZ-signed"})
+    zip_path = tmp_path / "dcc_mcp_blender_addon_win64_v0.2.31.zip"
+    _write_final_win64_zip(zip_path, wheel_path)
+
+    monkeypatch.setattr(
+        mod,
+        "verify_core_wheel_authenticode",
+        lambda wheel, expected_publisher=None: [{"Status": "Valid", "SignerSubject": "CN=DCC-MCP"}],
+    )
+    result = mod.verify_final_zip(zip_path)
+    assert result["wheel_entry"] == "wheels/" + wheel_path.name
+    assert result["core_member"] == mod.CORE_PYD
+    assert result["record_valid"] is True
+    assert result["authenticode_valid"] is True
+    assert result["signer_subject"] == "CN=DCC-MCP"
+
+
+def test_final_zip_verifier_rejects_missing_fixed_path(tmp_path):
+    mod = _load_verify_addon_zip_module()
+    wheel_path = tmp_path / "dcc_mcp_core-0.22.5-cp38-abi3-win_amd64.whl"
+    _write_wheel_with_record(wheel_path, {"dcc_mcp_core/other.pyd": b"MZ-signed"})
+    zip_path = tmp_path / "dcc_mcp_blender_addon_win64_v0.2.31.zip"
+    _write_final_win64_zip(zip_path, wheel_path)
+
+    with pytest.raises(RuntimeError, match="missing fixed-path member"):
+        mod.verify_final_zip(zip_path)
+
+
+def test_shadow_ci_workflow_is_windows_and_keyless():
+    workflow = (ROOT / ".github" / "workflows" / "shadow-core-authenticode.yml").read_text(encoding="utf-8")
+    assert "windows-latest" in workflow
+    assert "--expect unsigned" in workflow
+    assert "verify_addon_zip_core.py" in workflow
+    assert "secrets." not in workflow
