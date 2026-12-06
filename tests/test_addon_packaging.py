@@ -20,6 +20,17 @@ ROOT = pathlib.Path(__file__).parent.parent
 ADDON_ENTRY = ROOT / "packaging" / "addon_entry" / "__init__.py"
 
 
+def _load_unsigned_pe_fixture():
+    path = ROOT / "packaging" / "unsigned_pe_fixture.py"
+    spec = importlib.util.spec_from_file_location("unsigned_pe_fixture_for_tests", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+UNSIGNED_PE = _load_unsigned_pe_fixture().UNSIGNED_PE
+
+
 def _get_addon_version():
     """Extract the addon version from the __addon_version__ variable."""
     src = ADDON_ENTRY.read_text(encoding="utf-8")
@@ -530,6 +541,16 @@ def _write_wheel_with_record(path: pathlib.Path, members: dict[str, bytes]) -> N
             archive.writestr(name, payload)
 
 
+def _write_unsigned_sample_wheel(path: pathlib.Path) -> None:
+    """Write a fixed RECORD-valid wheel whose PE is deterministically unsigned.
+
+    The negative sample is stable: it never tracks the dynamically selected
+    upstream Core wheel, so the regression check stays green after upstream
+    starts shipping signed wheels.
+    """
+    _write_wheel_with_record(path, {"dcc_mcp_core/_core.pyd": UNSIGNED_PE})
+
+
 def test_verify_core_wheel_authenticode_accepts_valid_signed_wheel(tmp_path, monkeypatch):
     mod = _load_assemble_zip_module()
     wheel_path = tmp_path / "dcc_mcp_core-0.22.5-cp38-abi3-win_amd64.whl"
@@ -566,9 +587,14 @@ def test_verify_core_wheel_authenticode_rejects_record_tamper_and_unsigned(tmp_p
             mod.verify_core_wheel_authenticode(unsigned)
 
 
-def test_release_workflow_verifies_core_authenticode_on_win64():
+def test_release_workflow_gates_core_authenticode_behind_explicit_opt_in():
+    """The fail-closed gate stays available but is enabled only when upstream ships signed wheels (P1)."""
     release_yml = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "--verify-core-authenticode" in release_yml
+    assert "verify_core_authenticode" in release_yml
+    # The flag must gate the option; an unconditional win64 flag would block
+    # releases while upstream Core still ships unsigned wheels.
+    assert '"${{ inputs.verify_core_authenticode }}"' in release_yml
 
 
 def _load_verify_addon_zip_module():
@@ -617,9 +643,77 @@ def test_final_zip_verifier_rejects_missing_fixed_path(tmp_path):
         mod.verify_final_zip(zip_path)
 
 
-def test_shadow_ci_workflow_is_windows_and_keyless():
+def test_verify_final_zip_reports_unsigned_only_for_genuine_unsigned_verdict(tmp_path, monkeypatch):
+    """Tool failures must not be mislabeled as a green unsigned check (P2)."""
+    mod = _load_verify_addon_zip_module()
+    wheel_path = tmp_path / "dcc_mcp_core-0.22.5-cp38-abi3-win_amd64.whl"
+    _write_wheel_with_record(wheel_path, {"dcc_mcp_core/_core.pyd": b"MZ-signed"})
+    zip_path = tmp_path / "dcc_mcp_blender_addon_win64_v0.2.31.zip"
+    _write_final_win64_zip(zip_path, wheel_path)
+
+    def fail_tool(wheel, expected_publisher=None):
+        raise RuntimeError("Authenticode check failed for _core.pyd: pwsh not found")
+
+    monkeypatch.setattr(mod, "verify_core_wheel_authenticode", fail_tool)
+    with pytest.raises(RuntimeError, match="Authenticode check failed"):
+        mod.verify_final_zip(zip_path)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Authenticode is Windows-only")
+def test_fixed_unsigned_sample_is_rejected_by_real_gate(tmp_path):
+    """The fixed negative sample stays unsigned regardless of upstream releases."""
+    mod = _load_verify_addon_zip_module()
+    wheel_path = tmp_path / "dcc_mcp_core-0.22.5-cp38-abi3-win_amd64.whl"
+    _write_unsigned_sample_wheel(wheel_path)
+    zip_path = tmp_path / "dcc_mcp_blender_addon_win64_v0.2.31.zip"
+    _write_final_win64_zip(zip_path, wheel_path)
+
+    with pytest.raises(mod.UnsignedCoreWheelError, match="NotSigned"):
+        mod.verify_final_zip(zip_path)
+
+
+def test_verify_final_zip_unsigned_verdict_is_distinguishable(tmp_path, monkeypatch):
+    """A genuine unsigned verdict raises a typed error, not a tool failure."""
+    mod = _load_verify_addon_zip_module()
+    wheel_path = tmp_path / "dcc_mcp_core-0.22.5-cp38-abi3-win_amd64.whl"
+    _write_wheel_with_record(wheel_path, {"dcc_mcp_core/_core.pyd": b"MZ-unsigned"})
+    zip_path = tmp_path / "dcc_mcp_blender_addon_win64_v0.2.31.zip"
+    _write_final_win64_zip(zip_path, wheel_path)
+
+    def unsigned_verdict(wheel, expected_publisher=None):
+        raise RuntimeError("_core.pyd is not Authenticode-signed/valid: 'NotSigned'")
+
+    monkeypatch.setattr(mod, "verify_core_wheel_authenticode", unsigned_verdict)
+    with pytest.raises(mod.UnsignedCoreWheelError):
+        mod.verify_final_zip(zip_path)
+
+
+def test_record_failure_is_never_reported_as_unsigned(tmp_path, monkeypatch):
+    """A RECORD integrity failure must fail as an error, not as unsigned."""
+    mod = _load_verify_addon_zip_module()
+    wheel_path = tmp_path / "dcc_mcp_core-0.22.5-cp38-abi3-win_amd64.whl"
+    _write_wheel_with_record(wheel_path, {"dcc_mcp_core/_core.pyd": UNSIGNED_PE})
+    zip_path = tmp_path / "dcc_mcp_blender_addon_win64_v0.2.31.zip"
+    _write_final_win64_zip(zip_path, wheel_path)
+
+    def record_failure(wheel, expected_publisher=None):
+        raise RuntimeError("RECORD mismatch for 'dcc_mcp_core/_core.pyd'")
+
+    monkeypatch.setattr(mod, "verify_core_wheel_authenticode", record_failure)
+    with pytest.raises(RuntimeError, match="RECORD mismatch"):
+        mod.verify_final_zip(zip_path)
+
+
+def test_shadow_ci_uses_fixed_unsigned_sample_and_signed_candidate():
+    """CI must pin a fixed negative sample and allow an explicit signed check (P1/P2)."""
     workflow = (ROOT / ".github" / "workflows" / "shadow-core-authenticode.yml").read_text(encoding="utf-8")
     assert "windows-latest" in workflow
-    assert "--expect unsigned" in workflow
+    assert "build_fixture.py" in workflow
     assert "verify_addon_zip_core.py" in workflow
+    assert "--expect unsigned" in workflow  # fixed sample only
+    # The candidate check must accept both states explicitly rather than
+    # hard-coding unsigned for a dynamically selected wheel.
+    assert "candidate_expect" in workflow
+    assert "options: [unsigned, signed]" in workflow
+    assert "${{ inputs.candidate_expect || 'unsigned' }}" in workflow
     assert "secrets." not in workflow

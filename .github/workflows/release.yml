@@ -9,6 +9,11 @@ on:
         description: "Tag name for manual addon ZIP build (for example v0.1.2). Leave empty to only run release-please."
         required: false
         default: ""
+      verify_core_authenticode:
+        description: "Fail closed unless the bundled win64 Core wheel is Authenticode-signed. Enable only after upstream ships signed Windows wheels."
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ inputs.tag_name && format('-{0}', inputs.tag_name) || '' }}
@@ -126,7 +131,7 @@ jobs:
         shell: bash
         run: |
           extra_args=()
-          if [ "${{ matrix.platform }}" = "win64" ]; then
+          if [ "${{ matrix.platform }}" = "win64" ] && [ "${{ inputs.verify_core_authenticode }}" = "true" ]; then
             extra_args+=(--verify-core-authenticode)
           fi
           python packaging/assemble_zip.py \

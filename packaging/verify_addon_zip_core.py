@@ -1,4 +1,4 @@
-"""Shadow verification of the fixed-path Core wheel/PE inside a final win64 add-on ZIP.
+"""Verification of the fixed-path Core wheel/PE inside a final win64 add-on ZIP.
 
 QA/review helper only: it does not sign, publish, or modify any artifact. It
 reuses the exact RECORD and Authenticode gates from ``assemble_zip.py`` and
@@ -10,10 +10,17 @@ Fixed layout asserted (no globbing inside unknown prefixes)::
       wheels/dcc_mcp_core-<version>-cp38-abi3-win_amd64.whl
         dcc_mcp_core/_core.pyd
 
+Verification outcomes are kept distinct so that a broken verification tool is
+never reported as a successful "unsigned" regression check:
+
+* ``signed`` - Authenticode signature and RECORD verified successfully.
+* ``unsigned`` - the gate ran to completion and rejected a PE as unsigned.
+* error - the gate could not run (PowerShell missing, malformed output, etc.).
+
 Usage::
 
-    python packaging/verify_addon_zip_core.py --zip-dir dist_addon/ --expect unsigned
-    python packaging/verify_addon_zip_core.py --zip path/to/addon.zip --expect signed
+    python packaging/verify_addon_zip_core.py --zip-dir dist_addon/ --expect signed
+    python packaging/verify_addon_zip_core.py --zip path/to/addon.zip --expect unsigned
 """
 
 from __future__ import annotations
@@ -34,6 +41,30 @@ CORE_PYD = "dcc_mcp_core/_core.pyd"
 ZIP_GLOB = "dcc_mcp_blender_addon_win64_v*.zip"
 
 
+class UnsignedCoreWheelError(RuntimeError):
+    """The production gate ran to completion and rejected a PE as unsigned."""
+
+
+def _is_unsigned_verdict(message: str) -> bool:
+    """Return True only for an explicit unsigned/invalid-signature verdict.
+
+    PowerShell/tool failures (missing PowerShell, non-zero exit, malformed
+    JSON) and RECORD failures are *not* unsigned verdicts. A fail-closed gate
+    must never be reported as a green "unsigned" regression check on those.
+    """
+    lowered = message.lower()
+    if "authenticode check failed" in lowered:  # PowerShell invocation error (P2)
+        return False
+    return any(
+        marker in lowered
+        for marker in (
+            "is not authenticode-signed/valid",
+            "notsigned",
+            "not signed",
+        )
+    )
+
+
 def _find_zip(zip_path: str | None, zip_dir: str | None) -> pathlib.Path:
     if bool(zip_path) == bool(zip_dir):
         raise SystemExit("pass exactly one of --zip or --zip-dir")
@@ -49,7 +80,12 @@ def _find_zip(zip_path: str | None, zip_dir: str | None) -> pathlib.Path:
 
 
 def verify_final_zip(zip_path: pathlib.Path) -> dict[str, object]:
-    """Apply the production RECORD + Authenticode gate to the shipped Core PE."""
+    """Apply the production RECORD + Authenticode gate to the shipped Core PE.
+
+    Returns a result dict with an ``authenticode_valid`` boolean. A genuine
+    unsigned verdict raises ``UnsignedCoreWheelError`` so callers can tell it
+    apart from a broken verification tool (which raises a different error).
+    """
     with zipfile.ZipFile(zip_path, "r") as zf:
         wheel_entries = [
             name
@@ -81,7 +117,10 @@ def verify_final_zip(zip_path: pathlib.Path) -> dict[str, object]:
                 message = str(exc)
                 if "RECORD" in message:
                     raise  # RECORD must stay valid — only a PE signature may fail closed here
-                print("  Production Authenticode gate failed closed: {}".format(message))
+                if _is_unsigned_verdict(message):
+                    raise UnsignedCoreWheelError(message) from exc
+                # Any other failure is a broken tool, not an unsigned verdict.
+                raise
             else:
                 return {
                     "zip": zip_path.name,
@@ -92,14 +131,7 @@ def verify_final_zip(zip_path: pathlib.Path) -> dict[str, object]:
                     "signer_subject": results[0].get("SignerSubject"),
                 }
 
-    return {
-        "zip": zip_path.name,
-        "wheel_entry": wheel_entry,
-        "core_member": CORE_PYD,
-        "record_valid": True,
-        "authenticode_valid": False,
-        "signer_subject": None,
-    }
+    raise AssertionError("unreachable: verify_core_wheel_authenticode must return or raise")
 
 
 def main() -> int:
@@ -111,7 +143,16 @@ def main() -> int:
 
     zip_path = _find_zip(args.zip, args.zip_dir)
     print("Verifying final ZIP: {}".format(zip_path))
-    result = verify_final_zip(zip_path)
+    try:
+        result = verify_final_zip(zip_path)
+    except UnsignedCoreWheelError as exc:
+        print("  Production Authenticode gate rejected the Core PE as unsigned: {}".format(exc))
+        result = {
+            "zip": zip_path.name,
+            "record_valid": True,
+            "authenticode_valid": False,
+            "signer_subject": None,
+        }
     for key, value in result.items():
         print("  {}: {}".format(key, value))
 
@@ -123,7 +164,11 @@ def main() -> int:
             )
         )
         return 1
-    print("Observed state matches --expect {} (regression check only, not acceptance).".format(args.expect))
+    if expected_signed:
+        print("Observed signed Core wheel, matching --expect signed.")
+    else:
+        # A green unsigned check is a regression fixture result, never release acceptance.
+        print("Observed unsigned Core wheel; this is a regression fixture, not a release acceptance.")
     return 0
 
 

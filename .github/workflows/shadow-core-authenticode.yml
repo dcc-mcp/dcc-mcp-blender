@@ -1,31 +1,46 @@
-# Shadow CI for the Windows unsigned Core report — REVIEW ONLY, NEVER PUBLISHES.
+# Shadow CI for the Windows Core Authenticode gates — REVIEW ONLY, NEVER PUBLISHES.
 #
-# Goal: evidence-only check of the exact nested Core wheel and fixed-path
-# dcc_mcp_core/_core.pyd inside the FINAL Windows add-on ZIP, using the same
-# RECORD + Authenticode gates as production. This workflow never signs, never
+# Goal: evidence-only check of both sides of the production gate using the same
+# RECORD + Authenticode code path as release. This workflow never signs, never
 # publishes, uses no credential/secret, and does not change any policy.
+#
+# Two independent samples are checked:
+#   * a FIXED unsigned sample built locally from a deterministic unsigned PE
+#     fixture. It never tracks the dynamically selected upstream Core wheel,
+#     so the negative check stays valid after upstream starts signing.
+#   * the current release candidate ZIP. Its expected signature state is
+#     selected explicitly by --expect; the check fails loudly if reality does
+#     not match, so a tooling error can never be mistaken for a green result.
 #
 # Why no Release Rampart step here: that tool's source lives in a private repo
 # in a different account, so downstream Actions cannot read it without a
 # long-lived token or a visibility/permission change — both explicitly out of
-# scope. Its signed-control / unsigned-negative regression is instead captured
-# at a pinned commit in its own trusted CI and recorded in the issue handoff.
-# This workflow deliberately verifies the shipped bytes with this repo's own
-# production gates so the check is reproducible without any private access.
+# scope. The signed-control / unsigned-negative regression is instead captured
+# by this repo's own production gates and recorded in the issue handoff.
 #
-# The current expectation is "unsigned" because upstream Core still ships
-# unsigned Windows wheels; the check still proves the fixed paths and that the
-# RECORD + Authenticode gates run correctly on the archive that would ship.
+# P1 release blocker status: upstream Core still ships unsigned Windows wheels
+# (core#3066 is unmerged). The release gate itself is correct and stays
+# fail-closed; it is enabled only through the release workflow's
+# verify_core_authenticode input once a signed wheel is published.
 
 name: shadow core authenticode (review only)
 
 on:
   workflow_dispatch:
+    inputs:
+      candidate_expect:
+        description: "Expected signature state of the release candidate (unsigned today; signed after core#3066 ships)"
+        required: false
+        default: "unsigned"
+        type: choice
+        options: [unsigned, signed]
   pull_request:
     branches: ["main"]
     paths:
       - "packaging/assemble_zip.py"
       - "packaging/verify_addon_zip_core.py"
+      - "packaging/unsigned_pe_fixture.py"
+      - "packaging/build_fixture.py"
       - "tests/test_addon_packaging.py"
       - ".github/workflows/shadow-core-authenticode.yml"
 
@@ -57,10 +72,22 @@ jobs:
       - name: Run packaging gate unit tests
         run: python -m pytest tests/test_addon_packaging.py -q
 
+      - name: Build fixed unsigned regression sample (no upstream wheel involved)
+        shell: bash
+        run: python packaging/build_fixture.py --output-dir dist_fixture/
+
+      - name: Verify fixed unsigned sample is rejected by the production gate
+        shell: bash
+        run: python packaging/verify_addon_zip_core.py --zip-dir dist_fixture/ --expect unsigned
+
       - name: Assemble current win64 add-on ZIP (no verification, no publish)
         shell: bash
         run: python packaging/assemble_zip.py --platform win64 --output-dir dist_shadow/
 
-      - name: Verify fixed paths in final ZIP against production gates
+      - name: Verify current release candidate against explicitly selected expectation
         shell: bash
-        run: python packaging/verify_addon_zip_core.py --zip-dir dist_shadow/ --expect unsigned
+        # Fixed sample above is always unsigned; this candidate check is
+        # explicit so a signed upstream wheel cannot silently invert it.
+        # Dispatch with candidate_expect=signed to verify a published signed
+        # Core wheel; the command below then runs with `--expect signed`.
+        run: python packaging/verify_addon_zip_core.py --zip-dir dist_shadow/ --expect ${{ inputs.candidate_expect || 'unsigned' }}
