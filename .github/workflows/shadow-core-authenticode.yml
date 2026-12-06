@@ -1,0 +1,66 @@
+# Shadow CI for the Windows unsigned Core report — REVIEW ONLY, NEVER PUBLISHES.
+#
+# Goal: evidence-only check of the exact nested Core wheel and fixed-path
+# dcc_mcp_core/_core.pyd inside the FINAL Windows add-on ZIP, using the same
+# RECORD + Authenticode gates as production. This workflow never signs, never
+# publishes, uses no credential/secret, and does not change any policy.
+#
+# Why no Release Rampart step here: that tool's source lives in a private repo
+# in a different account, so downstream Actions cannot read it without a
+# long-lived token or a visibility/permission change — both explicitly out of
+# scope. Its signed-control / unsigned-negative regression is instead captured
+# at a pinned commit in its own trusted CI and recorded in the issue handoff.
+# This workflow deliberately verifies the shipped bytes with this repo's own
+# production gates so the check is reproducible without any private access.
+#
+# The current expectation is "unsigned" because upstream Core still ships
+# unsigned Windows wheels; the check still proves the fixed paths and that the
+# RECORD + Authenticode gates run correctly on the archive that would ship.
+
+name: shadow core authenticode (review only)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "packaging/assemble_zip.py"
+      - "packaging/verify_addon_zip_core.py"
+      - "tests/test_addon_packaging.py"
+      - ".github/workflows/shadow-core-authenticode.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shadow-core-authenticode-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shadow-win64-core:
+    name: Windows shadow Core verification (non-publishing)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: "3.11"
+
+      - name: Install package, Core dependency, and test deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" requests packaging
+
+      - name: Run packaging gate unit tests
+        run: python -m pytest tests/test_addon_packaging.py -q
+
+      - name: Assemble current win64 add-on ZIP (no verification, no publish)
+        shell: bash
+        run: python packaging/assemble_zip.py --platform win64 --output-dir dist_shadow/
+
+      - name: Verify fixed paths in final ZIP against production gates
+        shell: bash
+        run: python packaging/verify_addon_zip_core.py --zip-dir dist_shadow/ --expect unsigned
