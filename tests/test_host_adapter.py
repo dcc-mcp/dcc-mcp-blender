@@ -58,6 +58,28 @@ def test_blender_host_uses_bpy_background_flag():
         assert BlenderHost(_Dispatcher()).is_background() is True
 
 
+def test_blender_host_run_headless_drives_dispatcher_on_calling_thread():
+    """Background hosts must use run_headless(), which Core 0.22.5+ requires.
+
+    Core's ``start()`` now fails closed in background mode because a daemon
+    thread must not drive DCC APIs. The adapter's documented headless path
+    drives the dispatcher on the calling thread and stops via the stop event.
+    """
+    from dcc_mcp_blender.host import BlenderHost
+
+    bpy, registered = _mock_bpy(background=True)
+    dispatcher = _Dispatcher()
+    host = BlenderHost(dispatcher)
+    stop_event = threading.Event()
+
+    with patch.dict(sys.modules, {"bpy": bpy}):
+        stop_event.set()  # run_headless checks the event before the first tick
+        host.run_headless(stop_event=stop_event)
+        assert dispatcher.tick_calls == 0
+        assert host.is_running is False
+        assert registered == []
+
+
 def test_blender_host_attaches_and_detaches_timer():
     from dcc_mcp_blender.host import BlenderHost
 
