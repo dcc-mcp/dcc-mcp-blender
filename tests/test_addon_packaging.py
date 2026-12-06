@@ -513,3 +513,59 @@ def test_addon_register_skips_server_autostart_in_background_render_worker(monke
     assert registered_classes == list(mod._CLASSES)
     mod.unregister()
     assert registered_classes == []
+
+
+def _write_wheel_with_record(path: pathlib.Path, members: dict[str, bytes]) -> None:
+    import base64
+
+    rows = []
+    for name, payload in sorted(members.items()):
+        digest = base64.urlsafe_b64encode(hashlib.sha256(payload).digest()).rstrip(b"=").decode("ascii")
+        rows.append(f"{name},sha256={digest},{len(payload)}")
+    rows.append("dcc_mcp_core-0.22.5.dist-info/RECORD,,")
+    all_files = dict(members)
+    all_files["dcc_mcp_core-0.22.5.dist-info/RECORD"] = ("\n".join(rows) + "\n").encode("utf-8")
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, payload in all_files.items():
+            archive.writestr(name, payload)
+
+
+def test_verify_core_wheel_authenticode_accepts_valid_signed_wheel(tmp_path, monkeypatch):
+    mod = _load_assemble_zip_module()
+    wheel_path = tmp_path / "dcc_mcp_core-0.22.5-cp38-abi3-win_amd64.whl"
+    _write_wheel_with_record(wheel_path, {"dcc_mcp_core/_core.pyd": b"MZ-signed"})
+
+    monkeypatch.setattr(
+        mod,
+        "_verify_pe_authenticode",
+        lambda pe_path, expected_publisher=None: {
+            "Status": "Valid",
+            "SignerSubject": "CN=DCC-MCP",
+            "HasTimestamp": True,
+        },
+    )
+    results = mod.verify_core_wheel_authenticode(wheel_path)
+    assert len(results) == 1
+    assert results[0]["Status"] == "Valid"
+
+
+def test_verify_core_wheel_authenticode_rejects_record_tamper_and_unsigned(tmp_path):
+    mod = _load_assemble_zip_module()
+    tampered = tmp_path / "tampered.whl"
+    _write_wheel_with_record(tampered, {"dcc_mcp_core/_core.pyd": b"MZ-signed"})
+    with zipfile.ZipFile(tampered, "a") as archive:
+        archive.writestr("dcc_mcp_core/extra.dll", b"MZ-unlisted")
+
+    with pytest.raises(RuntimeError, match="missing from RECORD"):
+        mod.verify_core_wheel_authenticode(tampered)
+
+    if sys.platform == "win32":
+        unsigned = tmp_path / "unsigned.whl"
+        _write_wheel_with_record(unsigned, {"dcc_mcp_core/_core.pyd": b"MZ-unsigned"})
+        with pytest.raises(RuntimeError, match="Authenticode"):
+            mod.verify_core_wheel_authenticode(unsigned)
+
+
+def test_release_workflow_verifies_core_authenticode_on_win64():
+    release_yml = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "--verify-core-authenticode" in release_yml
