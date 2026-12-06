@@ -213,6 +213,11 @@ def download_core_wheel(version: str, platform: str, dest_dir: pathlib.Path) -> 
         urllib.request.urlretrieve(url, dest)  # noqa: S310
     else:
         print(f"  Cached: {filename}")
+    expected_sha256 = (pick.get("digests") or {}).get("sha256")
+    if expected_sha256:
+        actual_sha256 = hashlib.sha256(dest.read_bytes()).hexdigest()
+        if actual_sha256 != expected_sha256:
+            raise RuntimeError(f"Downloaded {filename} SHA-256 mismatch: {actual_sha256} != {expected_sha256}")
     return dest
 
 
@@ -289,7 +294,97 @@ def assert_release_please_versions_aligned() -> None:
     )
 
 
-def assemble(platform: str, output_dir: pathlib.Path) -> pathlib.Path:
+def _verify_wheel_record(wheel_path: pathlib.Path) -> None:
+    """Verify every member hash and byte size in ``*.dist-info/RECORD``."""
+    import base64
+    import csv
+
+    with zipfile.ZipFile(wheel_path, "r") as zf:
+        names = [info.filename for info in zf.infolist() if not info.is_dir()]
+        record_names = [name for name in names if name.endswith(".dist-info/RECORD")]
+        if len(record_names) != 1:
+            raise RuntimeError(f"{wheel_path.name}: expected 1 RECORD file, found {len(record_names)}")
+        record_name = record_names[0]
+        recorded: dict[str, tuple[str, str]] = {}
+        for row in csv.reader(zf.read(record_name).decode("utf-8").splitlines()):
+            if row:
+                recorded[row[0]] = (row[1], row[2])
+        for member in names:
+            if member not in recorded:
+                raise RuntimeError(f"{wheel_path.name}: {member!r} missing from RECORD")
+            if member == record_name:
+                continue
+            payload = zf.read(member)
+            digest = base64.urlsafe_b64encode(hashlib.sha256(payload).digest()).rstrip(b"=").decode("ascii")
+            exp_digest, exp_size = recorded[member]
+            if exp_digest != f"sha256={digest}" or exp_size != str(len(payload)):
+                raise RuntimeError(f"{wheel_path.name}: RECORD mismatch for {member!r}")
+
+
+def _verify_pe_authenticode(pe_path: pathlib.Path, *, expected_publisher: str | None = None) -> dict[str, object]:
+    """Verify a Windows PE file's Authenticode signature and timestamp."""
+    import json
+    import subprocess
+
+    pwsh = shutil.which("pwsh") or shutil.which("powershell")
+    if not pwsh:
+        raise RuntimeError("PowerShell is required to verify Windows Authenticode signatures")
+    escaped = str(pe_path.resolve()).replace("'", "''")
+    ps_script = (
+        f"$sig = Get-AuthenticodeSignature -LiteralPath '{escaped}'; "
+        "[PSCustomObject]@{"
+        "Status = [string]$sig.Status; "
+        "StatusMessage = [string]$sig.StatusMessage; "
+        "SignerSubject = if ($sig.SignerCertificate) { [string]$sig.SignerCertificate.Subject } else { $null }; "
+        "HasTimestamp = ($null -ne $sig.TimeStamperCertificate)"
+        "} | ConvertTo-Json -Compress"
+    )
+    proc = subprocess.run(
+        [pwsh, "-NoProfile", "-NonInteractive", "-Command", ps_script], capture_output=True, text=True
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"Authenticode check failed for {pe_path.name}: {proc.stderr.strip() or proc.stdout.strip()}"
+        )
+    data = json.loads(proc.stdout.strip())
+    if data.get("Status") != "Valid":
+        raise RuntimeError(
+            f"{pe_path.name} is not Authenticode-signed/valid: {data.get('Status')!r} ({data.get('StatusMessage')})"
+        )
+    if not data.get("HasTimestamp"):
+        raise RuntimeError(f"{pe_path.name} Authenticode signature is missing a timestamp")
+    if expected_publisher and expected_publisher not in (data.get("SignerSubject") or ""):
+        raise RuntimeError(f"{pe_path.name} signer {data.get('SignerSubject')!r} does not match {expected_publisher!r}")
+    return data
+
+
+def verify_core_wheel_authenticode(
+    wheel_path: pathlib.Path, *, expected_publisher: str | None = None
+) -> list[dict[str, object]]:
+    """Consume-side verification of upstream signed ``dcc-mcp-core`` Windows wheel PEs."""
+    _verify_wheel_record(wheel_path)
+    verified: list[dict[str, object]] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        unpack_dir = pathlib.Path(tmp) / "core_wheel"
+        with zipfile.ZipFile(wheel_path, "r") as zf:
+            zf.extractall(unpack_dir)
+        pe_files = sorted(
+            p for p in unpack_dir.rglob("*") if p.is_file() and p.name.lower().endswith((".pyd", ".dll", ".exe"))
+        )
+        if not pe_files:
+            raise RuntimeError(f"{wheel_path.name}: expected at least one Windows PE binary, found none")
+        for pe_file in pe_files:
+            verified.append(_verify_pe_authenticode(pe_file, expected_publisher=expected_publisher))
+    return verified
+
+
+def assemble(
+    platform: str,
+    output_dir: pathlib.Path,
+    *,
+    verify_core_authenticode: bool = False,
+    expected_publisher: str | None = None,
+) -> pathlib.Path:
     """Assemble the addon ZIP for the given platform.
 
     Returns the path to the created ZIP file.
@@ -316,6 +411,9 @@ def assemble(platform: str, output_dir: pathlib.Path) -> pathlib.Path:
         core_version = resolve_core_version()
         wheels_dir = tmp_dir / "wheels"
         wheel = download_core_wheel(core_version, platform, wheels_dir)
+        if platform == "win64" and verify_core_authenticode:
+            print(f"  Verifying upstream Authenticode signatures in {wheel.name}...")
+            verify_core_wheel_authenticode(wheel, expected_publisher=expected_publisher)
         wheels_out = addon_dir / "wheels"
         wheels_out.mkdir(parents=True, exist_ok=True)
         staged_wheel = wheels_out / wheel.name
@@ -418,10 +516,25 @@ def main() -> None:
         default="dist_addon",
         help="Output directory for the ZIP file (default: dist_addon/)",
     )
+    parser.add_argument(
+        "--verify-core-authenticode",
+        action="store_true",
+        help="Verify upstream Windows Authenticode signatures in the bundled dcc-mcp-core wheel (win64)",
+    )
+    parser.add_argument(
+        "--expected-publisher",
+        default=None,
+        help="Optional expected Authenticode signer Subject substring for upstream Core PEs",
+    )
     args = parser.parse_args()
 
     output_dir = pathlib.Path(args.output_dir)
-    zip_path = assemble(platform=args.platform, output_dir=output_dir)
+    zip_path = assemble(
+        platform=args.platform,
+        output_dir=output_dir,
+        verify_core_authenticode=args.verify_core_authenticode,
+        expected_publisher=args.expected_publisher,
+    )
     print(f"\nDone: {zip_path}")
 
 

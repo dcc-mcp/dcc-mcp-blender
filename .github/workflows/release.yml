@@ -125,9 +125,14 @@ jobs:
       - name: Assemble addon ZIP
         shell: bash
         run: |
+          extra_args=()
+          if [ "${{ matrix.platform }}" = "win64" ]; then
+            extra_args+=(--verify-core-authenticode)
+          fi
           python packaging/assemble_zip.py \
             --platform ${{ matrix.platform }} \
-            --output-dir dist_addon/
+            --output-dir dist_addon/ \
+            "${extra_args[@]}"
 
       - name: Upload addon ZIP artifact
         uses: actions/upload-artifact@v7
