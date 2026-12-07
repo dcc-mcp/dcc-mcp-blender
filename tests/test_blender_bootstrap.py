@@ -32,6 +32,8 @@ def test_blender_bootstrap_stops_preexisting_addon_server_before_starting_headle
         def run_headless(self):
             events.append("run_headless")
 
+    monkeypatch.setenv("DCC_MCP_BLENDER_INSTANCE_TYPE", "standalone")
+    monkeypatch.delenv("DCC_MCP_BLENDER_INSTANCE_TYPE", raising=False)
     monkeypatch.setattr(blender_bootstrap, "get_server", lambda: object())
     monkeypatch.setattr(blender_bootstrap, "stop_server", lambda: events.append("stop_addon_server"))
     monkeypatch.setattr(blender_bootstrap, "BlockingDispatcher", lambda: dispatcher)
