@@ -65,9 +65,7 @@ def _retire_addon_ui_server() -> None:
     try:
         stop_server()
     except Exception as exc:
-        raise RuntimeError(
-            "Cannot start headless Blender MCP server: failed to retire the existing server"
-        ) from exc
+        raise RuntimeError("Cannot start headless Blender MCP server: failed to retire the existing server") from exc
 
 
 def main(port: Optional[int] = None) -> None:
