@@ -49,13 +49,23 @@ if _helper is not None:
 from dcc_mcp_core.host import BlockingDispatcher  # noqa: E402
 
 from dcc_mcp_blender.host import BlenderHost  # noqa: E402
-from dcc_mcp_blender.server import BlenderMcpServer  # noqa: E402
+from dcc_mcp_blender.server import BlenderMcpServer, get_server, stop_server  # noqa: E402
+
+
+def _retire_addon_ui_server() -> None:
+    """Stop any add-on server started with a GUI timer before headless serving."""
+    if get_server() is not None:
+        try:
+            stop_server()
+        except Exception:
+            pass
 
 
 def main(port: Optional[int] = None) -> None:
     """Start the MCP server and block while Blender services dispatcher ticks."""
     if "DCC_MCP_INSTANCE_TYPE" not in os.environ:
         os.environ.setdefault("DCC_MCP_BLENDER_INSTANCE_TYPE", "standalone")
+    _retire_addon_ui_server()
     dispatcher = BlockingDispatcher()
     server = BlenderMcpServer(port=port, dispatcher=dispatcher)
     server.start()
