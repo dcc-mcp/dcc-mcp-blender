@@ -49,13 +49,30 @@ if _helper is not None:
 from dcc_mcp_core.host import BlockingDispatcher  # noqa: E402
 
 from dcc_mcp_blender.host import BlenderHost  # noqa: E402
-from dcc_mcp_blender.server import BlenderMcpServer  # noqa: E402
+from dcc_mcp_blender.server import BlenderMcpServer, stop_server  # noqa: E402
+
+
+def _retire_addon_ui_server() -> None:
+    """Stop any UI-mode server, or retry a retained failed cleanup, before headless serving.
+
+    ``stop_server`` is a no-op when no instance is managed, and retries teardown
+    of an instance retained in ``FAILED_CLEANUP``. It must not be gated on
+    ``get_server()``: that helper hides instances whose cleanup failed, so
+    skipping the call would leave a stale server that blocks later lifecycle
+    requests. A failed retirement aborts startup instead of publishing an
+    address for a server that may still be pending cleanup.
+    """
+    try:
+        stop_server()
+    except Exception as exc:
+        raise RuntimeError("Cannot start headless Blender MCP server: failed to retire the existing server") from exc
 
 
 def main(port: Optional[int] = None) -> None:
     """Start the MCP server and block while Blender services dispatcher ticks."""
     if "DCC_MCP_INSTANCE_TYPE" not in os.environ:
         os.environ.setdefault("DCC_MCP_BLENDER_INSTANCE_TYPE", "standalone")
+    _retire_addon_ui_server()
     dispatcher = BlockingDispatcher()
     server = BlenderMcpServer(port=port, dispatcher=dispatcher)
     server.start()
