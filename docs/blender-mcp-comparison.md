@@ -54,7 +54,7 @@ actually mean when they say "Blender MCP".
 | Arbitrary Python | **On by default** — the AI can run any Python in Blender | Typed tools are the intended path; `execute_python` and `execute_script_file` are escape hatches |
 | Execution guardrails | Opt-in `BLENDER_MCP_SAFE_MODE=1` — pre-checks scripts and blocks file, subprocess, network and persistence calls | Opt-out `DCC_MCP_BLENDER_DISABLE_ARBITRARY_SCRIPT` / `DCC_MCP_BLENDER_DISABLE_EXECUTE_PYTHON` — both escape hatches refuse to run while either is set |
 | Network exposure | Add-on socket has **no authentication or encryption**; anyone who can reach the port can run Python inside Blender | Loopback HTTP endpoint; see the Configuration section of the README for the execution opt-outs |
-| Cross-DCC scope | Blender only | Shares the `dcc-mcp` gateway and `dcc-mcp-cli` surface with Maya, Houdini, USD, 3ds Max and others |
+| Cross-DCC scope | Blender only | Shares the `dcc-mcp` gateway and `dccmcp` CLI surface with Maya, Houdini, USD, 3ds Max and others |
 | Generative 3D / assets | Bundled: Poly Haven, Sketchfab, Poly Pizza, Hyper3D Rodin, Hunyuan3D | Installed on demand from the marketplace — see [extending with marketplace skills](#extending-with-marketplace-skills) |
 
 ---
@@ -100,11 +100,11 @@ demand:
 
 ```bash
 # Discover what is available
-dcc-mcp-cli marketplace search
+dccmcp marketplace search
 
 # Install an integration
-dcc-mcp-cli marketplace install dcc-asset-polyhaven
-dcc-mcp-cli marketplace install dcc-ai-hunyuan3d
+dccmcp marketplace install dcc-asset-polyhaven
+dccmcp marketplace install dcc-ai-hunyuan3d
 ```
 
 Generative-3D and asset integrations that exist as marketplace skills include:
@@ -119,7 +119,7 @@ Generative-3D and asset integrations that exist as marketplace skills include:
 | `dcc-asset-ambientcg` | ambientCG PBR materials | Maya, Blender, Houdini, 3ds Max |
 
 Catalog contents on 2026-09-23: 41 entries, every one reporting
-`policy.installation: available`. Run `dcc-mcp-cli marketplace search` for the
+`policy.installation: available`. Run `dccmcp marketplace search` for the
 current list — the catalog is the source of truth, not this page.
 
 Because the same skill entries declare multiple DCCs, one install can serve a
@@ -139,4 +139,4 @@ Verified on 2026-09-23:
 - `blender/blender` and `blender/blender-addons` source trees — no MCP paths.
 - This repository's `README.md`, `llms.txt`, and
   [protocol compatibility](protocol-compatibility.md) — dcc-mcp-blender facts.
-- `dcc-mcp-cli marketplace search` — marketplace catalog contents.
+- `dccmcp marketplace search` — marketplace catalog contents.

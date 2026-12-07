@@ -24,27 +24,27 @@ vx just test file=tests/test_api.py   # run one test file
 ## Agent control path
 
 AI agent runtimes default to the shared gateway through the `dcc-mcp` skill and
-`dcc-mcp-cli` REST commands:
+`dccmcp` REST commands (`dcc-mcp-cli` remains a compatibility alias):
 
 ```bash
-dcc-mcp-cli search --query "<task>" --dcc-type blender
-dcc-mcp-cli describe <tool-slug>
-dcc-mcp-cli call <tool-slug> --json '{"key":"value"}'
+dccmcp search --query "<task>" --dcc-type blender
+# Follow the returned next_step before calling the selected tool.
+dccmcp call <tool-slug> --json '{"key":"value"}'
 ```
 
-Use `dcc-mcp-cli list` for live instances and `dcc-mcp-cli dcc-types` for
+Use `dccmcp list` for live instances and `dccmcp dcc-types` for
 release-catalog support. IDE users may continue to configure the gateway MCP
 endpoint; adapter-local Python start APIs are for host bootstrap and tests.
 
 ### CLI availability and updates
 
-If `dcc-mcp-cli` is missing, obtain user consent before using the official
+If `dccmcp` is missing, obtain user consent before using the official
 install commands in the README Agent workflow. Keep an official build current
 with:
 
 ```bash
-dcc-mcp-cli update check
-dcc-mcp-cli update apply
+dccmcp update check
+dccmcp update apply
 ```
 
 `update apply` stages the latest CLI for the next launch; it does not replace a
