@@ -443,6 +443,17 @@ def _default_user_scripts(version):
     return config_home / "blender" / major_minor / "scripts"
 
 
+def _venv_safe_python_path(value: str | Path) -> Path:
+    """Return an absolute interpreter path without following venv symlinks.
+
+    ``Path.resolve()`` follows the ``python`` symlink inside a virtual
+    environment (created by ``uv venv`` or a standard POSIX venv) to the base
+    interpreter and drops access to that venv's site-packages. Lexical
+    normalization with ``os.path.abspath`` keeps the path inside the venv.
+    """
+    return Path(os.path.normpath(os.path.abspath(os.path.expanduser(str(value)))))
+
+
 def _resolve_context(dcc_path, python_path, environ):
     # type: (Optional[str], Optional[str], Mapping[str, str]) -> InstallContext
     host_path = _resolve_host_path(dcc_path)
@@ -460,7 +471,7 @@ def _resolve_context(dcc_path, python_path, environ):
                 "Pass Blender's exact target interpreter with --python or DCC_MCP_INSTALL_PYTHON.",
             )
         python_selection_source = "DCC_MCP_INSTALL_PYTHON"
-    interpreter = Path(selected_python).expanduser().resolve()
+    interpreter = _venv_safe_python_path(selected_python)
     python = _probe_python(interpreter)
     profile = (
         Path(environ.get("DCC_MCP_BLENDER_USER_SCRIPTS") or _default_user_scripts(host_version)).expanduser().resolve()
@@ -496,7 +507,7 @@ def _resolve_context(dcc_path, python_path, environ):
                     state = "partial"
                     state_stage = "receipt"
                     state_reason = "receipt_invalid"
-                elif Path(recorded_python).expanduser().resolve() != interpreter:
+                elif _venv_safe_python_path(recorded_python) != interpreter:
                     raise LifecycleError(
                         INSTALL_EXIT_PREFLIGHT,
                         "python",
