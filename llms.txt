@@ -60,7 +60,14 @@ start_server(
 ) -> BlenderMcpServer
 
 stop_server() -> None
+get_current_instance_id() -> Optional[str]
 ```
+
+`get_current_instance_id` snapshots only this package's ready, registered
+Blender UUID without starting a service, waiting for a lifecycle lock, or
+acquiring a lease. It returns `None` if unavailable (including older Core
+wheels without the snapshot helper). Do not discover a substitute instance;
+the UUID is neither a lifetime guarantee nor an authorization token.
 
 ### BlenderMcpServer Constructor
 

@@ -464,7 +464,9 @@ dcc_mcp_blender.stop_server()
 
 For multiple UI views, use [`acquire_server` and explicit server leases](docs/server-leases.md)
 so borrowed services are never stopped by a view. A broker retains creator
-ownership and retries pending cleanup on the host main thread.
+ownership and retries pending cleanup on the host main thread. For a read-only
+identity check, `dcc_mcp_blender.get_current_instance_id()` returns this
+service's registered UUID or `None`; it never starts or borrows a server.
 
 ### Gateway compatibility
 
