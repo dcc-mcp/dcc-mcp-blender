@@ -74,7 +74,7 @@ mostly at the *workflow / decision* layer.
 | --- | --- | --- | --- |
 | Scene truth | Native `.blend` scene is the artefact; save tools verify by readback (`blender-scene` "Verified saves"). | Scene code/config is the source of truth; `.blend` is a disposable output. | No code-first rebuild contract; no notion of "render from code, never patch the saved scene". |
 | Validation | `blender-validation` exposes 11 tools, severity-coded reports and `strict_snapshot` drift gating (`SKILL.md`). `blender-pipeline` stores build contracts and baseline snapshots. | Per-stage acceptance criteria (e.g. "blocks stand on supports", "turntables show closed shapes") checked before the next stage. | Validation is *check-oriented* (is this mesh/export valid?) rather than *acceptance-oriented* (is this layer good enough to build on?). |
-| Visual comparison | Explicitly does not compose contact sheets or match images against visual references (`blender-render/SKILL.md:67`). Multiview jobs render bounded cameras of one frame. | Side-by-side plates, aligned crops, landmark offsets and contact sheets are first-class. | No image-vs-reference comparison, no crop/pair tool, no local-error evidence beyond colour-safety analysis of a still. |
+| Visual comparison | The OBJ tree diagnostic (`start_tree_diagnostic`) explicitly does not compose contact sheets or match images against visual references (`src/dcc_mcp_blender/skills/blender-render/SKILL.md`); multiview jobs render bounded cameras of one frame. | Side-by-side plates, aligned crops, landmark offsets and contact sheets are first-class. | No image-vs-reference comparison, no crop/pair tool, no local-error evidence beyond colour-safety analysis of a still. |
 | Unseen views | `start_multiview_render_job` (8 cameras x beauty/wire) and tree diagnostics (17 hashed PNGs) exist, but are inspection end-points. | Unseen views are a *mandatory gate* between layers, with turntable/orbit/wire/depth passes. | Multiview exists as capability, not as an acceptance gate wired into a workflow. |
 | Orchestration | `SKILLS_INDEX.md` chains skills into task flows via `next-tools` hints in `tools.yaml`. | Main-agent/reviewer delegates per-stage fresh sessions; round commits with log and diff; lessons folded back into the shared library. | No round/commit discipline, no stage report contract, no feedback loop from a task back into skill docs/tools. |
 | Library structure | 47 skills, each flat `SKILL.md` + `tools.yaml` + `scripts/`; metadata carries `layer`/`stage`/`intent`/`recall-context`. | Layered Python package (`core` <- geometry <- ... <- review/pipeline) with a tool index by stage. | Adapter has skill-level layering but no documented intra-skill module layering rule or a "library by stage" index that an agent reads to choose a tool. |
@@ -101,8 +101,11 @@ guidance or `SKILLS_INDEX.md` that names the layers (layout -> geometry ->
 materials/light -> camera effects -> delivery) and states, for each layer, what
 must be true before the next begins. Reuse existing tools as the evidence
 sources: `start_multiview_render_job` for unseen views, `validate_mesh` /
-`validate_materials` / `validate_photographic_shot` for structural checks, and
-readback after save/render. This adds *decision structure* without any new tool.
+`validate_materials` for general structural checks, and readback after
+save/render. `validate_photographic_shot` is reserved for scenes that match the
+real-toy shot contract (hero, focus, background, floor and wall objects plus a
+source name); it is not a general structural check for arbitrary reference
+scenes. This adds *decision structure* without any new tool.
 
 - Acceptance: docs render/lint clean; no tool surface change; py37 gate unaffected.
 - Evidence: a reviewable docs-only PR; existing validation tests stay green.
