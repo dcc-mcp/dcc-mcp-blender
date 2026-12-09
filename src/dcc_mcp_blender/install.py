@@ -459,6 +459,24 @@ def _venv_safe_python_path(value: str | Path) -> Path:
     return path.parent.resolve() / path.name
 
 
+def _receipt_python_matches(recorded_python, interpreter, receipt_version):
+    # type: (str, Path, object) -> bool
+    """Compare a receipt's interpreter with the selected one under its own contract.
+
+    v1 receipts recorded ``Path.resolve()`` of the interpreter, which follows a
+    venv's final ``python`` symlink to the base interpreter. Compare those with
+    resolved equality so an install made before the venv-safe change can still
+    be upgraded or uninstalled with the same ``--python`` path.
+
+    v2 receipts record the venv-safe path (final symlink preserved). They must
+    be compared venv-safely: resolved equality would let two different venvs
+    sharing one base interpreter masquerade as each other.
+    """
+    if receipt_version == 1:
+        return Path(recorded_python).expanduser().resolve() == interpreter.resolve()
+    return _venv_safe_python_path(recorded_python) == interpreter
+
+
 def _resolve_context(dcc_path, python_path, environ):
     # type: (Optional[str], Optional[str], Mapping[str, str]) -> InstallContext
     host_path = _resolve_host_path(dcc_path)
@@ -497,7 +515,7 @@ def _resolve_context(dcc_path, python_path, environ):
             receipt_host = receipt.get("host") if isinstance(receipt, dict) else None
             valid_receipt = (
                 isinstance(receipt, dict)
-                and receipt.get("receipt_version") == 1
+                and receipt.get("receipt_version") in (1, 2)
                 and receipt.get("dcc_type") == DCC_TYPE
                 and isinstance(receipt_python, dict)
                 and isinstance(receipt_host, dict)
@@ -512,7 +530,7 @@ def _resolve_context(dcc_path, python_path, environ):
                     state = "partial"
                     state_stage = "receipt"
                     state_reason = "receipt_invalid"
-                elif _venv_safe_python_path(recorded_python) != interpreter:
+                elif not _receipt_python_matches(recorded_python, interpreter, receipt.get("receipt_version")):
                     raise LifecycleError(
                         INSTALL_EXIT_PREFLIGHT,
                         "python",
@@ -698,7 +716,7 @@ def _read_receipt(path, required=False):
             "receipt_invalid",
             "The Blender install receipt is unreadable: %s" % exc,
         ) from exc
-    if not isinstance(value, dict) or value.get("receipt_version") != 1:
+    if not isinstance(value, dict) or value.get("receipt_version") not in (1, 2):
         raise LifecycleError(
             INSTALL_EXIT_PREFLIGHT,
             "receipt",
@@ -900,7 +918,7 @@ def _is_windows_lock(exc):
 def _receipt_payload(ctx, startup_path, installed_at, previous_version):
     # type: (InstallContext, Path, float, Optional[str]) -> Dict[str, Any]
     return {
-        "receipt_version": 1,
+        "receipt_version": 2,
         "schema_version": report_schema_version(),
         "dcc_type": DCC_TYPE,
         "adapter_version": __version__,
