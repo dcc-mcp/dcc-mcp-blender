@@ -122,30 +122,49 @@ existing "Verified saves" section rather than replacing it.
 ### P1-1 — Paired comparison and crop evidence tool
 
 Add a small, opt-in typed tool that accepts two already-rendered image file
-paths (reference plate and render plate) plus optional named crop boxes, and
-returns structured evidence: a side-by-side path, per-crop basic statistics and
-a clear "metrics are advisory" note. Keep Pillow/NumPy imports **lazy and
-optional**: when unavailable, return a structured `unavailable` status rather
-than failing import or breaking the py37 syntax gate. This directly addresses
-the documented "no contact sheets / no visual-reference matching" gap.
+paths (reference plate and render plate), a caller-supplied `output_directory`
+and optional named crop boxes, and returns structured evidence: the path of a
+newly written side-by-side plate, per-crop basic statistics and a clear
+"metrics are advisory" note. **Write behaviour:** the tool is a file producer,
+not a pure inspector — it writes a comparison image (and a small stats file)
+into a unique owned subdirectory it creates under `output_directory`, matching
+the existing multiview job's output convention and never overwriting a prior
+comparison. Because each call creates a new subdirectory and new files, the
+correct annotations are `read_only: false`, `destructive: false` (no-clobber,
+owned path) and `idempotent: false` (a repeat call produces new artifacts, not
+the same result). Keep Pillow/NumPy imports **lazy and optional**: when
+unavailable, return a structured `unavailable` status rather than failing
+import or breaking the py37 syntax gate. This directly addresses the documented
+"no contact sheets / no visual-reference matching" gap.
 
-- Acceptance: tool declares `source_file`, `execution`, `affinity: any`,
-  read-only/idempotent annotations and a bounded `input_schema`; importing the
-  script without image libraries works; unit tests cover argument validation,
-  path normalisation, missing-dependency degradation and the result envelope.
+- Acceptance: tool declares `source_file`, `execution`, `affinity: any` (pure
+  file work, no host API), a bounded `input_schema`, and file-writer annotations
+  `read_only: false` / `destructive: false` / `idempotent: false` consistent
+  with the per-call new-subdirectory behaviour above; importing the script
+  without image libraries works; unit tests cover argument validation, path
+  normalisation, missing-dependency degradation, no-clobber output and the
+  result envelope.
 - Evidence: lowest-layer unit tests plus one load/call path; no new hard dependency.
 
 ### P1-2 — Unseen-view acceptance preset
 
 Promote the existing multiview job into a named "unseen-view gate" preset used
-by the P0-1 workflow: a fixed camera set (front/back/left/right plus wire or
-depth) and a compact report that an agent must consult before accepting a
-geometry layer. This is a contract/preset over `start_multiview_render_job`, not
-a new render engine.
+by the P0-1 workflow: a fixed camera set (front/back/left/right) rendered with
+the job's `beauty` and `wire` passes, plus a compact report that an agent must
+consult before accepting a geometry layer. This is a contract/preset over
+`start_multiview_render_job`, not a new render engine. The preset is limited to
+the channels that job actually supports — its `passes` schema accepts only
+`beauty` and `wire`. **Depth is explicitly out of scope** for this preset; the
+existing job has no depth pass. Adding depth would require a separate capability
+(a new pass in the multiview job, or a dedicated depth-render tool with its own
+contract and tests) and is tracked as an independent future direction, not as
+part of this preset.
 
-- Acceptance: preset documented, reuses existing job tools, readback of PNG
-  dimensions and hashes preserved; `tests/test_multiview_jobs.py` stays green.
-- Evidence: contract test for the preset shape; no py37 syntax change.
+- Acceptance: preset documented, reuses `start_multiview_render_job` unchanged
+  with `passes` limited to `[beauty, wire]`; readback of PNG dimensions and
+  hashes preserved; `tests/test_multiview_jobs.py` stays green.
+- Evidence: contract test for the preset shape (camera set and channel set);
+  no py37 syntax change.
 
 ### P2-1 — Round discipline and lessons feedback loop (process, mostly docs)
 
