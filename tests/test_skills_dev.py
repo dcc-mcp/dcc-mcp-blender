@@ -149,6 +149,25 @@ class TestDevEntrypoints:
         assert "dev check" in result["context"]["stdout"]
         assert result["context"]["result"]["ok"] is True
 
+    def test_run_script_summarizes_opaque_handles_without_formatting_them(self, tmp_path):
+        script = tmp_path / "handles.py"
+        script.write_text(
+            "class Handle:\n"
+            "    def __repr__(self):\n"
+            "        raise AssertionError('formatted a native handle')\n"
+            "    __str__ = __repr__\n"
+            "first, second = Handle(), Handle()\n"
+            "result = {'nested': [first], 'keys': {first: 1, second: 2}, 'plain': (3, True)}\n",
+            encoding="utf-8",
+        )
+        reply = load_and_call("blender-dev/scripts/run_script.py", make_mock_bpy(), path=str(script))
+        assert reply["success"] is True
+        context = reply["context"]
+        assert context["globals"]["first"] == "<__main__.Handle>"
+        assert context["result"]["nested"] == ["<__main__.Handle>"]
+        assert sorted(context["result"]["keys"].values()) == [1, 2]
+        assert context["result"]["plain"] == [3, True]
+
 
 class TestAddonDiagnostics:
     def test_get_addon_status_returns_structured_state(self, monkeypatch):

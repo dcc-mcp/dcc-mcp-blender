@@ -21,15 +21,40 @@ from dcc_mcp_core.skill import skill_error, skill_exception, skill_success
 
 _DEBUG_SERVER: Dict[str, Any] = {}
 
+_SCALARS = (type(None), bool, int, float, str)
+
+
+def _type_name(value: Any) -> str:
+    cls = type(value)
+    return f"{cls.__module__}.{cls.__qualname__}"
+
 
 def _jsonable(value: Any) -> Any:
-    if value is None or isinstance(value, (bool, int, float, str)):
+    """Preserve plain data without formatting an expired Blender RNA handle."""
+    kind = type(value)
+    if value is None or issubclass(kind, (str, int, float)):
         return value
-    if isinstance(value, dict):
-        return {str(key): _jsonable(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple, set)):
-        return [_jsonable(item) for item in value]
-    return repr(value)
+    if issubclass(kind, dict):
+        names = {str(key) for key in dict.__iter__(value) if type(key) in _SCALARS}
+        output = {}
+        for index, (key, item) in enumerate(dict.items(value)):
+            if type(key) in _SCALARS:
+                name = str(key)
+            else:
+                name = f"<{_type_name(key)} key {index}>"
+                while name in names:
+                    name += "#"
+                names.add(name)
+            output[name] = _jsonable(item)
+        return output
+    for sequence_type in (list, tuple, set):
+        if issubclass(kind, sequence_type):
+            return [_jsonable(item) for item in sequence_type.__iter__(value)]
+    if kind in (bytes, bytearray, range):
+        return repr(value)
+    # Even repr() can enter Blender's native code after the script has freed
+    # its evaluated mesh. The Python wrapper's type remains safe to report.
+    return f"<{_type_name(value)}>"
 
 
 def _module_version(package_name: str) -> Optional[str]:
@@ -271,7 +296,7 @@ def run_entrypoint(module: str, function: str, args: Any = None) -> dict:
 
 
 def run_script(path: str, args: Any = None) -> dict:
-    """Execute a Python script file inside the Blender process."""
+    """Execute a script and return its plain globals, with type labels for opaque objects."""
     try:
         script_path = Path(path).expanduser().resolve()
         if not script_path.exists():
