@@ -559,7 +559,7 @@ def test_verify_core_wheel_authenticode_accepts_valid_signed_wheel(tmp_path, mon
     monkeypatch.setattr(
         mod,
         "_verify_pe_authenticode",
-        lambda pe_path, expected_publisher=None: {
+        lambda pe_path, expected_publisher=None, expected_thumbprint=None, require_identity=False: {
             "Status": "Valid",
             "SignerSubject": "CN=DCC-MCP",
             "HasTimestamp": True,
@@ -592,9 +592,12 @@ def test_release_workflow_gates_core_authenticode_behind_explicit_opt_in():
     release_yml = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "--verify-core-authenticode" in release_yml
     assert "verify_core_authenticode" in release_yml
-    # The flag must gate the option; an unconditional win64 flag would block
-    # releases while upstream Core still ships unsigned wheels.
-    assert '"${{ inputs.verify_core_authenticode }}"' in release_yml
+    # Both push-triggered and manual releases read the same enable/identity
+    # policy, so enabling verification after upstream signs a wheel cannot be
+    # silently skipped by the automatic release path.
+    assert "inputs.verify_core_authenticode || vars.VERIFY_CORE_AUTHENTICODE" in release_yml
+    assert "CORE_PUBLISHER" in release_yml
+    assert "CORE_THUMBPRINT" in release_yml
 
 
 def _load_verify_addon_zip_module():
@@ -622,7 +625,9 @@ def test_final_zip_verifier_reuses_production_gate(tmp_path, monkeypatch):
     monkeypatch.setattr(
         mod,
         "verify_core_wheel_authenticode",
-        lambda wheel, expected_publisher=None: [{"Status": "Valid", "SignerSubject": "CN=DCC-MCP"}],
+        lambda wheel, expected_publisher=None, expected_thumbprint=None, require_identity=False: [
+            {"Status": "Valid", "SignerSubject": "CN=DCC-MCP"}
+        ],
     )
     result = mod.verify_final_zip(zip_path)
     assert result["wheel_entry"] == "wheels/" + wheel_path.name
@@ -651,7 +656,7 @@ def test_verify_final_zip_reports_unsigned_only_for_genuine_unsigned_verdict(tmp
     zip_path = tmp_path / "dcc_mcp_blender_addon_win64_v0.2.31.zip"
     _write_final_win64_zip(zip_path, wheel_path)
 
-    def fail_tool(wheel, expected_publisher=None):
+    def fail_tool(wheel, expected_publisher=None, expected_thumbprint=None, require_identity=False):
         raise RuntimeError("Authenticode check failed for _core.pyd: pwsh not found")
 
     monkeypatch.setattr(mod, "verify_core_wheel_authenticode", fail_tool)
@@ -680,7 +685,7 @@ def test_verify_final_zip_unsigned_verdict_is_distinguishable(tmp_path, monkeypa
     zip_path = tmp_path / "dcc_mcp_blender_addon_win64_v0.2.31.zip"
     _write_final_win64_zip(zip_path, wheel_path)
 
-    def unsigned_verdict(wheel, expected_publisher=None):
+    def unsigned_verdict(wheel, expected_publisher=None, expected_thumbprint=None, require_identity=False):
         raise RuntimeError("_core.pyd is not Authenticode-signed/valid: 'NotSigned'")
 
     monkeypatch.setattr(mod, "verify_core_wheel_authenticode", unsigned_verdict)
@@ -696,7 +701,7 @@ def test_record_failure_is_never_reported_as_unsigned(tmp_path, monkeypatch):
     zip_path = tmp_path / "dcc_mcp_blender_addon_win64_v0.2.31.zip"
     _write_final_win64_zip(zip_path, wheel_path)
 
-    def record_failure(wheel, expected_publisher=None):
+    def record_failure(wheel, expected_publisher=None, expected_thumbprint=None, require_identity=False):
         raise RuntimeError("RECORD mismatch for 'dcc_mcp_core/_core.pyd'")
 
     monkeypatch.setattr(mod, "verify_core_wheel_authenticode", record_failure)
@@ -715,5 +720,155 @@ def test_shadow_ci_uses_fixed_unsigned_sample_and_signed_candidate():
     # hard-coding unsigned for a dynamically selected wheel.
     assert "candidate_expect" in workflow
     assert "options: [unsigned, signed]" in workflow
-    assert "${{ inputs.candidate_expect || 'unsigned' }}" in workflow
+    # The dynamic candidate follows the same release policy as push/manual
+    # releases: the repository enable variable selects signed vs unsigned, so
+    # an ordinary PR check cannot invert once upstream ships signed wheels.
+    assert "vars.VERIFY_CORE_AUTHENTICODE" in workflow
+    assert "CORE_EXPECT" in workflow
+    assert "--expect" in workflow
     assert "secrets." not in workflow
+
+
+# ── strict release verification policy (core#3066 contract) ───────────────────
+
+
+def _load_authenticode_policy_module():
+    path = ROOT / "packaging" / "authenticode_policy.py"
+    spec = importlib.util.spec_from_file_location("authenticode_policy_for_tests", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_signer_subject_matching_is_exact_not_substring():
+    """A look-alike subject must not pass by containing the expected string."""
+    policy = _load_authenticode_policy_module()
+    expected = "CN=Microsoft Corporation, O=Microsoft Corp, L=Redmond, S=WA, C=US"
+    assert policy.subject_matches(expected, expected) is True
+    # Same components, different order: still exact after normalization.
+    reordered = "O=Microsoft Corp, CN=Microsoft Corporation, C=US, S=WA, L=Redmond"
+    assert policy.subject_matches(reordered, expected) is True
+    # Attacker subject that merely embeds the expected name: rejected.
+    assert policy.subject_matches("CN=Evil " + expected, expected) is False
+    assert policy.subject_matches(None, expected) is False
+
+
+def test_timestamp_classification_requires_bound_nonempty_rfc3161():
+    """TimeStamperCertificate alone is not proof of an RFC 3161 stamp."""
+    policy = _load_authenticode_policy_module()
+    assert (
+        policy.classify_timestamp_evidence({"Protocol": "RFC3161", "TokenLength": 256, "Bound": True})
+        == policy.RFC3161_PROTOCOL
+    )
+    for evidence in (
+        {"Protocol": "RFC3161", "TokenLength": 0, "Bound": True},
+        {"Protocol": "RFC3161", "TokenLength": 256, "Bound": False},
+        {"Protocol": "Authenticode", "TokenLength": 256, "Bound": True},
+        {"Protocol": "RFC3161", "TokenLength": 256},
+        {},
+    ):
+        assert policy.classify_timestamp_evidence(evidence) != policy.RFC3161_PROTOCOL
+
+
+def test_release_verification_requires_both_identity_anchors(monkeypatch, tmp_path):
+    """Enabling the strict gate with a missing publisher/thumbprint fails closed."""
+    policy = _load_authenticode_policy_module()
+    fake_pe = tmp_path / "_core.pyd"
+    fake_pe.write_bytes(b"")
+    with pytest.raises(RuntimeError, match="requires an exact.*thumbprint"):
+        policy.verify_pe_signature(fake_pe, expected_publisher="CN=Only-Publisher", require_identity=True)
+    with pytest.raises(RuntimeError, match="requires an exact.*publisher"):
+        policy.verify_pe_signature(fake_pe, expected_thumbprint="A" * 40, require_identity=True)
+
+
+def test_pe_signature_rejects_wrong_thumbprint_and_legacy_timestamp(monkeypatch, tmp_path):
+    """Wrong identity and non-RFC3161 timestamps fail the strict release gate."""
+    policy = _load_authenticode_policy_module()
+    fake_pe = tmp_path / "_core.pyd"
+    fake_pe.write_bytes(b"not a real PE")
+
+    captured = {"script": ""}
+
+    def fake_run(script):
+        captured["script"] = script
+        return {
+            "Status": "Valid",
+            "SignerSubject": "CN=Expected Publisher",
+            "SignerThumbprint": "AA BB CC",
+            "HasTimestamp": True,
+        }
+
+    monkeypatch.setattr(policy, "_run_powershell_json", fake_run)
+    monkeypatch.setattr(policy, "pe_timestamp_protocol", lambda path, tp: policy.RFC3161_PROTOCOL)
+
+    with pytest.raises(RuntimeError, match="thumbprint"):
+        policy.verify_pe_signature(
+            fake_pe,
+            expected_publisher="CN=Expected Publisher",
+            expected_thumbprint="FF" * 20,
+            require_identity=True,
+        )
+
+    # With correct identity but a legacy (non RFC 3161) timestamp: rejected.
+    monkeypatch.setattr(policy, "pe_timestamp_protocol", lambda path, tp: "Authenticode")
+    with pytest.raises(RuntimeError, match="RFC 3161"):
+        policy.verify_pe_signature(
+            fake_pe,
+            expected_publisher="CN=Expected Publisher",
+            expected_thumbprint="AA BB CC",
+            require_identity=True,
+        )
+
+
+def test_download_core_wheel_rejects_missing_or_invalid_sha256(tmp_path, monkeypatch):
+    """PyPI must supply a well-formed SHA-256; absence is never silently accepted."""
+    mod = _load_assemble_zip_module()
+    fake_file = {
+        "filename": "dcc_mcp_core-0.22.5-cp38-abi3-win_amd64.whl",
+        "url": "https://example.invalid/wheel.whl",
+        "digests": {},
+    }
+    monkeypatch.setattr(mod, "_fetch_json", lambda url: {"releases": {"0.22.5": [fake_file]}})
+    monkeypatch.setattr(mod.urllib.request, "urlretrieve", lambda url, dest: pathlib.Path(dest).write_bytes(b"x"))
+    with pytest.raises(RuntimeError, match="no valid SHA-256"):
+        mod.download_core_wheel("0.22.5", "win64", tmp_path)
+
+    fake_file["digests"] = {"sha256": "not-a-digest"}
+    with pytest.raises(RuntimeError, match="no valid SHA-256"):
+        mod.download_core_wheel("0.22.5", "win64", tmp_path)
+
+
+def test_download_core_wheel_rejects_sha256_mismatch(tmp_path, monkeypatch):
+    """Downloaded bytes must match the published PyPI SHA-256."""
+    mod = _load_assemble_zip_module()
+    fake_file = {
+        "filename": "dcc_mcp_core-0.22.5-cp38-abi3-win_amd64.whl",
+        "url": "https://example.invalid/wheel.whl",
+        "digests": {"sha256": "0" * 64},
+    }
+    monkeypatch.setattr(mod, "_fetch_json", lambda url: {"releases": {"0.22.5": [fake_file]}})
+    monkeypatch.setattr(
+        mod.urllib.request,
+        "urlretrieve",
+        lambda url, dest: pathlib.Path(dest).write_bytes(b"tampered"),
+    )
+    with pytest.raises(RuntimeError, match="SHA-256 mismatch"):
+        mod.download_core_wheel("0.22.5", "win64", tmp_path)
+
+
+def test_final_zip_verifier_rejects_swapped_wheel(tmp_path):
+    """The wheel inside the final ZIP must be the one selected, not a substitute."""
+    mod = _load_verify_addon_zip_module()
+    # Two win64 wheels in one ZIP is ambiguous and must be rejected rather
+    # than picking an arbitrary one.
+    wheel_a = tmp_path / "dcc_mcp_core-0.22.5-cp38-abi3-win_amd64.whl"
+    wheel_b = tmp_path / "dcc_mcp_core-0.22.6-cp38-abi3-win_amd64.whl"
+    _write_wheel_with_record(wheel_a, {"dcc_mcp_core/_core.pyd": b"MZ-a"})
+    _write_wheel_with_record(wheel_b, {"dcc_mcp_core/_core.pyd": b"MZ-b"})
+    zip_path = tmp_path / "dcc_mcp_blender_addon_win64_v0.2.31.zip"
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr("blender_manifest.toml", "")
+        archive.writestr("wheels/" + wheel_a.name, wheel_a.read_bytes())
+        archive.writestr("wheels/" + wheel_b.name, wheel_b.read_bytes())
+    with pytest.raises(RuntimeError, match="expected exactly one"):
+        mod.verify_final_zip(zip_path)

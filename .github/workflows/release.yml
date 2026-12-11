@@ -14,6 +14,16 @@ on:
         required: false
         default: false
         type: boolean
+      core_publisher:
+        description: "Exact Authenticode signer Subject required when verification is enabled."
+        required: false
+        default: ""
+        type: string
+      core_thumbprint:
+        description: "Exact signer certificate SHA-1 thumbprint required when verification is enabled."
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}${{ inputs.tag_name && format('-{0}', inputs.tag_name) || '' }}
@@ -129,10 +139,18 @@ jobs:
 
       - name: Assemble addon ZIP
         shell: bash
+        env:
+          VERIFY_CORE_AUTHENTICODE: ${{ inputs.verify_core_authenticode || vars.VERIFY_CORE_AUTHENTICODE }}
+          CORE_PUBLISHER: ${{ inputs.core_publisher || vars.CORE_AUTHENTICODE_PUBLISHER }}
+          CORE_THUMBPRINT: ${{ inputs.core_thumbprint || vars.CORE_AUTHENTICODE_THUMBPRINT }}
         run: |
           extra_args=()
-          if [ "${{ matrix.platform }}" = "win64" ] && [ "${{ inputs.verify_core_authenticode }}" = "true" ]; then
-            extra_args+=(--verify-core-authenticode)
+          if [ "${{ matrix.platform }}" = "win64" ] && [ "$VERIFY_CORE_AUTHENTICODE" = "true" ]; then
+            if [ -z "$CORE_PUBLISHER" ] || [ -z "$CORE_THUMBPRINT" ]; then
+              echo "core_publisher and core_thumbprint are required when verification is enabled" >&2
+              exit 1
+            fi
+            extra_args+=(--verify-core-authenticode --expected-publisher "$CORE_PUBLISHER" --expected-thumbprint "$CORE_THUMBPRINT")
           fi
           python packaging/assemble_zip.py \
             --platform ${{ matrix.platform }} \

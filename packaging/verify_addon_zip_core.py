@@ -79,7 +79,13 @@ def _find_zip(zip_path: str | None, zip_dir: str | None) -> pathlib.Path:
     return matches[0]
 
 
-def verify_final_zip(zip_path: pathlib.Path) -> dict[str, object]:
+def verify_final_zip(
+    zip_path: pathlib.Path,
+    *,
+    expected_publisher: str | None = None,
+    expected_thumbprint: str | None = None,
+    require_identity: bool = False,
+) -> dict[str, object]:
     """Apply the production RECORD + Authenticode gate to the shipped Core PE.
 
     Returns a result dict with an ``authenticode_valid`` boolean. A genuine
@@ -112,7 +118,12 @@ def verify_final_zip(zip_path: pathlib.Path) -> dict[str, object]:
                     raise RuntimeError("{}: missing fixed-path member {}".format(wheel_path.name, CORE_PYD))
 
             try:
-                results = verify_core_wheel_authenticode(wheel_path)
+                results = verify_core_wheel_authenticode(
+                    wheel_path,
+                    expected_publisher=expected_publisher,
+                    expected_thumbprint=expected_thumbprint,
+                    require_identity=require_identity,
+                )
             except RuntimeError as exc:
                 message = str(exc)
                 if "RECORD" in message:
@@ -139,12 +150,26 @@ def main() -> int:
     parser.add_argument("--zip", help="Path to a final win64 add-on ZIP")
     parser.add_argument("--zip-dir", help="Directory containing one dcc_mcp_blender_addon_win64_v*.zip")
     parser.add_argument("--expect", choices=("signed", "unsigned"), required=True)
+    parser.add_argument("--expected-publisher", help="Exact signer Subject required for a signed candidate")
+    parser.add_argument(
+        "--expected-thumbprint", help="Exact signer certificate SHA-1 thumbprint for a signed candidate"
+    )
     args = parser.parse_args()
+
+    # A signed check pins identity exactly (mirroring the release gate); an
+    # unsigned fixture check only needs the genuine unsigned verdict.
+    if args.expect == "signed" and not (args.expected_publisher and args.expected_thumbprint):
+        parser.error("--expect signed requires --expected-publisher and --expected-thumbprint")
 
     zip_path = _find_zip(args.zip, args.zip_dir)
     print("Verifying final ZIP: {}".format(zip_path))
     try:
-        result = verify_final_zip(zip_path)
+        result = verify_final_zip(
+            zip_path,
+            expected_publisher=args.expected_publisher,
+            expected_thumbprint=args.expected_thumbprint,
+            require_identity=args.expect == "signed",
+        )
     except UnsignedCoreWheelError as exc:
         print("  Production Authenticode gate rejected the Core PE as unsigned: {}".format(exc))
         result = {

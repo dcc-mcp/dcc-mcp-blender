@@ -8,9 +8,13 @@
 #   * a FIXED unsigned sample built locally from a deterministic unsigned PE
 #     fixture. It never tracks the dynamically selected upstream Core wheel,
 #     so the negative check stays valid after upstream starts signing.
-#   * the current release candidate ZIP. Its expected signature state is
-#     selected explicitly by --expect; the check fails loudly if reality does
-#     not match, so a tooling error can never be mistaken for a green result.
+#   * the current release candidate ZIP. Its expected signature state follows
+#     the same policy as the release workflow (the repository variables that
+#     enable verification and pin the signer identity), so ordinary PR checks
+#     do not invert when upstream starts shipping signed wheels. An explicit
+#     workflow_dispatch input can override the expectation. The check fails
+#     loudly if reality does not match, so a tooling error can never be
+#     mistaken for a green result.
 #
 # Why no Release Rampart step here: that tool's source lives in a private repo
 # in a different account, so downstream Actions cannot read it without a
@@ -34,6 +38,16 @@ on:
         default: "unsigned"
         type: choice
         options: [unsigned, signed]
+      core_publisher:
+        description: "Exact signer Subject for a manual signed-candidate check (overrides repository variable)"
+        required: false
+        default: ""
+        type: string
+      core_thumbprint:
+        description: "Exact signer certificate thumbprint for a manual signed-candidate check (overrides repository variable)"
+        required: false
+        default: ""
+        type: string
   pull_request:
     branches: ["main"]
     paths:
@@ -84,10 +98,21 @@ jobs:
         shell: bash
         run: python packaging/assemble_zip.py --platform win64 --output-dir dist_shadow/
 
-      - name: Verify current release candidate against explicitly selected expectation
+      - name: Verify current release candidate against the release signature policy
         shell: bash
-        # Fixed sample above is always unsigned; this candidate check is
-        # explicit so a signed upstream wheel cannot silently invert it.
-        # Dispatch with candidate_expect=signed to verify a published signed
-        # Core wheel; the command below then runs with `--expect signed`.
-        run: python packaging/verify_addon_zip_core.py --zip-dir dist_shadow/ --expect ${{ inputs.candidate_expect || 'unsigned' }}
+        env:
+          # Same policy source as release.yml: repository variables are readable
+          # by both push and pull_request events; a manual dispatch can override.
+          CORE_EXPECT: ${{ inputs.candidate_expect || (vars.VERIFY_CORE_AUTHENTICODE == 'true' && 'signed' || 'unsigned') }}
+          CORE_PUBLISHER: ${{ inputs.core_publisher || vars.CORE_AUTHENTICODE_PUBLISHER }}
+          CORE_THUMBPRINT: ${{ inputs.core_thumbprint || vars.CORE_AUTHENTICODE_THUMBPRINT }}
+        run: |
+          extra_args=()
+          if [ "$CORE_EXPECT" = "signed" ]; then
+            if [ -z "$CORE_PUBLISHER" ] || [ -z "$CORE_THUMBPRINT" ]; then
+              echo "Signed candidate check requires a pinned publisher and thumbprint" >&2
+              exit 1
+            fi
+            extra_args+=(--expected-publisher "$CORE_PUBLISHER" --expected-thumbprint "$CORE_THUMBPRINT")
+          fi
+          python packaging/verify_addon_zip_core.py --zip-dir dist_shadow/ --expect "$CORE_EXPECT" "${extra_args[@]}"
