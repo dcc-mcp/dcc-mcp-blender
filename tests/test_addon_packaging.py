@@ -65,6 +65,18 @@ def test_addon_entry_bl_info_version_is_static_tuple_literal():
     assert ast.literal_eval(version_node) == _parse_version_tuple(_get_addon_version())
 
 
+def test_extension_and_legacy_addon_share_the_product_label_and_keep_the_extension_id():
+    tree = ast.parse(ADDON_ENTRY.read_text(encoding="utf-8"))
+    info = next(node for node in tree.body if isinstance(node, ast.Assign) and node.targets[0].id == "bl_info")
+    metadata = ast.literal_eval(info.value)
+    manifest = ADDON_ENTRY.with_name("blender_manifest.toml").read_text(encoding="utf-8")
+    assert 'id = "dcc_mcp_blender"' in manifest.splitlines()
+    assert metadata["name"] == "DCC Buddy for Blender"
+    assert metadata["location"] == "Top Bar > DCC Buddy"
+    for key in ("name", "location"):
+        assert f'{key} = "{metadata[key]}"' in manifest.splitlines()
+
+
 def test_manifest_tagline_meets_blender_extensions_limit():
     manifest = (ROOT / "packaging" / "addon_entry" / "blender_manifest.toml").read_text(encoding="utf-8")
     tagline = re.search(r'^tagline\s*=\s*"([^"]+)"', manifest, re.MULTILINE)

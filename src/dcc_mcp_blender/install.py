@@ -835,7 +835,7 @@ def _assert_expected_origin():
     expected = os.pathsep.join(_expected_roots())
     if not fatal:
         if advisory:
-            print("[DCC MCP Blender] NOTE: " + "; ".join(advisory) + " (expected root " + expected + ")")
+            print("[DCC Buddy for Blender] NOTE: " + "; ".join(advisory) + " (expected root " + expected + ")")
         return
     message = (
         "dcc-mcp-blender resolved outside " + expected + ": " + ", ".join(fatal)
@@ -843,7 +843,7 @@ def _assert_expected_origin():
         "(or the matching Blender user extension) and restart Blender."
     )
     if os.environ.get("DCC_MCP_BLENDER_STRICT_ORIGIN", "1").strip().lower() in ("0", "false", "no", "off"):
-        print("[DCC MCP Blender] WARNING: " + message)
+        print("[DCC Buddy for Blender] WARNING: " + message)
         return
     raise RuntimeError(message)
 

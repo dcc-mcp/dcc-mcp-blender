@@ -30,7 +30,7 @@ This checklist validates the GUI Extension install path for Blender 4.5+.
 - [ ] Open Blender with a clean profile
 - [ ] **Edit → Preferences → Extensions → Install from Disk…**
 - [ ] Select the release ZIP (`dcc_mcp_blender_addon_<platform>_vX.Y.Z.zip`)
-- [ ] Confirm the extension **"DCC MCP Blender"** appears in the Extensions list
+- [ ] Confirm the extension **"DCC Buddy for Blender"** appears in the Extensions list
 - [ ] **DO NOT** use **Edit → Preferences → Add-ons → Install** — the legacy
   add-on path is unsupported. Installing there will produce:
   > *"ZIP packaged incorrectly; `__init__.py` should be in a directory, not at top-level"*
@@ -38,10 +38,10 @@ This checklist validates the GUI Extension install path for Blender 4.5+.
 
 ## 2. Server Auto-Start
 
-- [ ] Enable the **DCC MCP Blender** extension
+- [ ] Enable the **DCC Buddy for Blender** extension
 - [ ] Check Blender console / Info area:
   ```
-  [DCC MCP Blender] Server started — http://127.0.0.1:<assigned-port>/mcp
+  [DCC Buddy for Blender] Server started — http://127.0.0.1:<assigned-port>/mcp
   ```
 - [ ] Record the exact URL from the log or `dcc-mcp-cli list`; do not assume a
   fixed instance port.
@@ -165,7 +165,7 @@ fail with `THREAD_AFFINITY_UNAVAILABLE`.
 
 ## 7. Graceful Shutdown & Restart
 
-- [ ] Disable the **DCC MCP Blender** extension in Preferences → Extensions
+- [ ] Disable the **DCC Buddy for Blender** extension in Preferences → Extensions
 - [ ] Confirm the recorded instance URL no longer responds.
 - [ ] Re-enable the extension and verify server restarts cleanly
 - [ ] Verify `/v1/readyz` goes through the green transition again

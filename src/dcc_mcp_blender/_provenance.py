@@ -50,7 +50,7 @@ MONITORED_PACKAGES: Tuple[str, ...] = ("dcc_mcp_blender", "dcc_mcp_core")
 USER_LEVEL_MARKERS: Tuple[str, ...] = ("bl_ext", "user_default", "extensions", "addons")
 
 _FALSEY = ("0", "false", "no", "off")
-_ECHO_PREFIX = "[DCC MCP Blender]"
+_ECHO_PREFIX = "[DCC Buddy for Blender]"
 
 
 class PackageProvenanceError(RuntimeError):

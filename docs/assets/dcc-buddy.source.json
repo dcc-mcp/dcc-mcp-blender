@@ -1,0 +1,42 @@
+{
+  "product": "DCC Buddy",
+  "host": "blender",
+  "source": "dcc-mcp/artwork",
+  "version": "0.2.0-rc.1",
+  "manifest": "studio/adapters/manifest.json",
+  "status": "candidate",
+  "assets": [
+    {
+      "path": "docs/assets/dcc-buddy-blender-compact-dark.svg",
+      "source": "studio/adapters/blender/compact-dark.svg",
+      "sha256": "4d5ae7bba5ff12a1a037cd0a6e6ce96fc59db50dd8dc2543dedce35a0790000e"
+    },
+    {
+      "path": "docs/assets/dcc-buddy-blender-compact.svg",
+      "source": "studio/adapters/blender/compact-light.svg",
+      "sha256": "59636431d0c1f0d2086858ddf1175e88c188f76799cadbbe157a02fd0216a8fa"
+    },
+    {
+      "path": "docs/assets/dcc-buddy-blender-dark.svg",
+      "source": "studio/adapters/blender/lockup-dark.svg",
+      "sha256": "e0351fd391e4793452a90de0105a5a7634268a02b185f54f48370b5ab25483f1"
+    },
+    {
+      "path": "docs/assets/dcc-buddy-blender-icon-dark.svg",
+      "source": "studio/adapters/blender/icon-dark.svg",
+      "sha256": "ef7e802d19aeb2d0b0c44cc98564229b82bd397337e8af4d0d8ffc3a12034532"
+    },
+    {
+      "path": "docs/assets/dcc-buddy-blender-icon.svg",
+      "source": "studio/adapters/blender/icon-light.svg",
+      "sha256": "5ab49d78614876d5466369ce11a5306cc5989f7c4562b6fd8eae23b33fdeedc2"
+    },
+    {
+      "path": "docs/assets/dcc-mcp-blender.svg",
+      "source": "studio/adapters/blender/lockup-light.svg",
+      "sha256": "91680d1957811f38bd5000630515f83cda87ace8df82017a6c544f6c624e3f0a"
+    }
+  ],
+  "revision": "93d5f7b55ddb6877c1e3857d3e64252e6b17d667",
+  "manifestSha256": "29e3a18cd433cdf2c53e8a2fc39cbd134d61b2cbda1989c59490e35a804f4e74"
+}

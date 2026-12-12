@@ -1,7 +1,7 @@
 # Install dcc-mcp-blender
 
 This runbook installs, verifies, upgrades, and removes the Blender adapter under
-[DCC-MCP Adapter Install SOP v1](https://dcc-mcp.github.io/dcc-mcp-core/guide/adapter-install-sop).
+[DCC Buddy Adapter Install SOP v1](https://dcc-mcp.github.io/dcc-mcp-core/guide/adapter-install-sop).
 The standard lifecycle host-enables a package that is already installed in the
 selected Blender interpreter. It never controls Blender's UI.
 
@@ -124,8 +124,7 @@ Re-running the same desired version converges without duplicating hooks.
 
 The release Extension ZIP is an alternative distribution for Blender 4.5+.
 Because Blender physically owns its Extension enablement UI, install it with
-`Edit > Preferences > Extensions > Install from Disk`, then enable **DCC MCP
-Blender**. Do not combine the ZIP and startup-hook paths, and do not automate
+`Edit > Preferences > Extensions > Install from Disk`, then enable **DCC Buddy for Blender**. Do not combine the ZIP and startup-hook paths, and do not automate
 that UI through a generic input fallback.
 
 ## Verify
@@ -184,7 +183,7 @@ host cleanup, remove the Python distribution explicitly if desired:
 <blender-python> -m pip uninstall dcc-mcp-blender
 ```
 
-For the Extension ZIP path, remove **DCC MCP Blender** through Blender's
+For the Extension ZIP path, remove **DCC Buddy for Blender** through Blender's
 Extensions preferences. The startup-hook lifecycle never deletes extension or
 scene data it does not own.
 
