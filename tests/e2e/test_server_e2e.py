@@ -259,15 +259,14 @@ class TestProgressiveLoadingE2E:
     def test_unload_and_reload_skill(self):
         """Unload a skill then reload it — verifies round-trip."""
         import dcc_mcp_blender
-        from dcc_mcp_blender.host import BlenderCallableDispatcher, BlenderHost
+        from dcc_mcp_blender.host import BlenderCallableDispatcher
 
+        # Skill catalog load/unload runs in-process on the calling thread; it
+        # does not need a dispatcher driver. Core 0.22.5+ refuses
+        # HostAdapter.start() in background mode (use run_headless() there), so
+        # starting a host here would only make this skill round-trip fail.
         dispatcher = BlenderCallableDispatcher()
-        host = BlenderHost(dispatcher)
         server = dcc_mcp_blender.start_server(port=0, dispatcher=dispatcher)
-        started_host = False
-        if not host.is_background():
-            host.start()
-            started_host = True
         try:
             skill_name = "blender-scene"
 
@@ -283,8 +282,7 @@ class TestProgressiveLoadingE2E:
             assert loaded_again is True
             assert server.is_skill_loaded(skill_name)
         finally:
-            if started_host:
-                host.stop()
+            dcc_mcp_blender.stop_server()
 
     def test_discover_extra_paths_no_crash(self):
         """Calling discover_skills() with no extra paths must not raise."""
