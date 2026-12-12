@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.32](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.31...v0.2.32) (2026-12-12)
+
+
+### Features
+
+* refresh DCC Buddy branding for Blender ([#399](https://github.com/dcc-mcp/dcc-mcp-blender/issues/399)) ([efa26fc](https://github.com/dcc-mcp/dcc-mcp-blender/commit/efa26fcf38e1d423a79fd3598bdfe652b69c52ef))
+
 ## [0.2.31](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.30...v0.2.31) (2026-12-11)
 
 
