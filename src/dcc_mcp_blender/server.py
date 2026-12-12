@@ -31,7 +31,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from dcc_mcp_core import DccServerOptions, HostExecutionBridge
+from dcc_mcp_core import DccServerOptions, HostExecutionBridge, factory
 from dcc_mcp_core.server_base import DccServerBase
 
 from . import (
@@ -915,6 +915,14 @@ def stop_server() -> None:
     retry; it cannot be replaced merely because its HTTP listener has stopped.
     """
     _server_manager.stop()
+
+
+def get_current_instance_id() -> Optional[str]:
+    """Snapshot this package's ready, registered Blender UUID without taking a lease."""
+    snapshot = getattr(factory, "snapshot_instance_id", None)
+    if snapshot is None:  # Older supported Core wheels have no snapshot contract.
+        return None
+    return _server_manager.snapshot_instance_id(snapshot)
 
 
 def get_server() -> Optional[BlenderMcpServer]:
