@@ -6,7 +6,7 @@
 
 ## Project
 
-**dcc-mcp-blender** — Embed a standards-compliant MCP Streamable HTTP server directly inside Blender.
+**DCC Buddy for Blender** (`dcc-mcp-blender`) — Embed a standards-compliant MCP Streamable HTTP server directly inside Blender.
 **Version:** 0.1.20 <!-- x-release-please-version -->
 **License:** MIT
 **Repo:** https://github.com/dcc-mcp/dcc-mcp-blender

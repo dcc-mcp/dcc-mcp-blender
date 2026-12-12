@@ -1520,7 +1520,7 @@ def add_fluid_modifier(
             prompt=(
                 "Use set_fluid_settings to tune domain options. "
                 "bake_simulation does not support FLUID; use Blender's fluid-specific bake "
-                "operators via blender-scripting through DCC-MCP."
+                "operators via blender-scripting through DCC Buddy."
             ),
         )
     except ImportError:
@@ -1606,7 +1606,7 @@ def set_fluid_settings(
             skipped=list(skipped),
             prompt=(
                 "bake_simulation does not support FLUID; use Blender's fluid-specific bake "
-                "operators via blender-scripting through DCC-MCP."
+                "operators via blender-scripting through DCC Buddy."
             ),
         )
     except ImportError:

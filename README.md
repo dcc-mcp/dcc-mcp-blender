@@ -1,14 +1,19 @@
-# dcc-mcp-blender
+# DCC Buddy for Blender
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 540px) and (prefers-color-scheme: dark)" srcset="docs/assets/dcc-buddy-blender-compact-dark.svg">
+    <source media="(max-width: 540px)" srcset="docs/assets/dcc-buddy-blender-compact.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dcc-buddy-blender-dark.svg">
+    <img src="docs/assets/dcc-mcp-blender.svg" alt="DCC Buddy for Blender — mirrored subdivision of a gamepad mesh" width="600">
+  </picture>
+</p>
+
+Use `dcc-mcp-blender` to edit meshes, set up materials and render scenes through the Model Context Protocol (MCP). The add-on runs inside Blender.
 
 [![MCP Toplist](https://mcptoplist.com/badge/glama%2Fdcc-mcp%2Fdcc-mcp-blender.svg)](https://mcptoplist.com/server/glama%2Fdcc-mcp%2Fdcc-mcp-blender)
 
-<p align="center">
-  <img src="docs/assets/dcc-mcp-blender.svg" alt="DCC-MCP · BLENDER" width="600">
-</p>
-
-**One MCP control plane for every DCC: an AI agent turns one prompt into a finished Blender material in 60 seconds.**
-
-**Try this →** [Blender material 60s Showcase](https://dcc-mcp.github.io/showcase/): the shortest path from one prompt to a rendered material in a live Blender session, powered by [`dcc-mcp-core`](https://github.com/dcc-mcp/dcc-mcp-core). Install the add-on from [Installation](#installation), then connect with [Quick Start](#quick-start).
+[Install the add-on](#installation) and [connect to Blender](#quick-start), or watch the [60-second material demo](https://dcc-mcp.github.io/showcase/).
 
 **Related:** [dcc-mcp-core](https://github.com/dcc-mcp/dcc-mcp-core) · [Showcase](https://dcc-mcp.github.io/showcase/) · [All host adapters](https://dcc-mcp.github.io/ecosystem)
 
@@ -17,7 +22,7 @@
 <!-- dcc-mcp-agent-quickstart:start -->
 ## Use Blender with AI agents
 
-Install the official DCC-MCP Agent Skill. Codex users can use the native plugin
+Install the official DCC Buddy Agent Skill. Codex users can use the native plugin
 marketplace:
 
 ```powershell
@@ -45,14 +50,14 @@ The list must include `dcc_type=blender`. If it does not, follow the
 
 <!-- dcc-mcp-coverage-pointer:start -->
 <!-- Generated from dcc-mcp-catalog.yml by scripts/generate_adapter_pointer.py in dcc-mcp/dcc-mcp-core. Do not edit by hand. -->
-## Part of the DCC-MCP host matrix
+## Part of the DCC Buddy host matrix
 
-**dcc-mcp-blender** — Core Blender adapter for DCC-MCP — Blender add-on with in-process
-MCP server.
+**dcc-mcp-blender** — Core Blender adapter for DCC Buddy — Blender add-on with
+in-process MCP server.
 
-It is one of **49 host adapters** in the DCC-MCP catalog. Every adapter speaks the same
-MCP protocol and builds on the same core runtime contract; each one exposes the tools
-its own host needs on top of that.
+It is one of **49 host adapters** in the DCC Buddy catalog. Every adapter speaks the
+same MCP protocol and builds on the same core runtime contract; each one exposes the
+tools its own host needs on top of that.
 
 - [All host adapters and install metadata](https://dcc-mcp.github.io/ecosystem)
 - [Host matrix on the core README](https://github.com/dcc-mcp/dcc-mcp-core#readme)
@@ -387,7 +392,7 @@ options below are for manual installation.
    `dcc_mcp_blender_addon_macos_vX.Y.Z.zip`
 2. In Blender 4.5+: **Edit → Preferences → Extensions → Install from Disk…** → select the ZIP.
    (Do **NOT** use **Edit → Preferences → Add-ons → Install** — that legacy path is unsupported.)
-3. Enable **DCC MCP Blender**
+3. Enable **DCC Buddy for Blender**
 4. The MCP server starts on an OS-assigned instance port and registers with the local gateway.
 
 Release ZIPs are Blender Extension packages for Blender 4.5+. They include `blender_manifest.toml` and the matching `dcc-mcp-core` wheel under `wheels/`, so Blender installs the Python dependency into the extension's isolated environment.
@@ -552,7 +557,7 @@ changing environment variables does not reconfigure it.
 | `DCC_MCP_BLENDER_PROJECT_TOOLS` | *(none)* | Set to `0` to opt out of the four `project_*` MCP tools. |
 | `DCC_MCP_BLENDER_RESOURCES` | *(none)* | Set to `0` to opt out of MCP resource publishing (e.g. `scene://current`). |
 | `DCC_MCP_BLENDER_SKILL_PATHS` | *(none)* | Additional `os.pathsep`-delimited skill search paths extending the bundled set. |
-| `DCC_MCP_SKILL_PATHS` | *(none)* | Shared across all DCC-MCP packages; skill-path search falls back here when the Blender-specific var is unset. |
+| `DCC_MCP_SKILL_PATHS` | *(none)* | Shared across all DCC Buddy packages; skill-path search falls back here when the Blender-specific var is unset. |
 | `DCC_MCP_BLENDER_PYTHONPATH_REPAIR` | `1` (on) | Restore launcher-injected `PYTHONPATH` entries inside hosts that ignore them (Blender 5.x). Set to `0` to opt out. |
 | `DCC_MCP_BLENDER_EXTRA_SITE_DIRS` | *(none)* | Extra `os.pathsep`-delimited directories to make visible on any host; useful when `PYTHONPATH` is stripped by the launcher. |
 

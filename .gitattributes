@@ -1,0 +1,3 @@
+# Preserve the reviewed SVG bytes across checkouts.
+/docs/assets/dcc-mcp-blender.svg text eol=lf
+/docs/assets/dcc-buddy-blender-*.svg text eol=lf
