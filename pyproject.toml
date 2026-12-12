@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dcc-mcp-blender"
-version = "0.2.30"
+version = "0.2.31"
 description = "DCC Buddy for Blender exposes modeling, shading and rendering tools through the Model Context Protocol (MCP)"
 authors = [{ name = "Long Hao", email = "hal.long@outlook.com" }]
 readme = "README.md"
