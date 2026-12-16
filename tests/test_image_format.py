@@ -14,9 +14,12 @@ from tests.test_skills_render_config import _bpy_with_scene, _default_scene
 
 
 class MediaImageSettings:
-    def __init__(self):
-        self._media_type = "IMAGE"
-        self._file_format = "PNG"
+    def __init__(self, media_type="IMAGE", file_format="PNG"):
+        # Set both states directly so a test can express Blender's readback
+        # where media_type and file_format disagree; the property setters below
+        # still model the coupled enum for set_image_format tests.
+        self._media_type = media_type
+        self._file_format = file_format
         self.events = []
         self.color_mode = "RGB"
         self.color_depth = "8"
@@ -63,6 +66,13 @@ def test_dynamic_media_type_is_set_before_file_format_in_both_directions(name):
         ("file_format", name),
     ]
     assert image_format(settings) == name
+
+
+def test_multilayer_media_type_overrides_stale_single_layer_file_format():
+    # Blender 5.x reports the container through media_type; a stale OPEN_EXR
+    # file_format must not make a multi-layer image read back as single-layer.
+    settings = MediaImageSettings(media_type="MULTI_LAYER_IMAGE", file_format="OPEN_EXR")
+    assert image_format(settings) == "OPEN_EXR_MULTILAYER"
 
 
 def test_legacy_host_has_no_media_type_added():
