@@ -105,7 +105,7 @@ def test_wheel_channel_publishes_the_library_surface():
 def test_wheel_and_extension_channels_expose_the_same_top_level_names(extension_addon):
     """Every public name must resolve in the extension channel too."""
     library_names = _library_public_names()
-    assert {"BlenderHost", "start_server", "build_manifest_payload"} <= library_names
+    assert {"BlenderHost", "start_server", "get_current_instance_id", "build_manifest_payload"} <= library_names
 
     extension_addon._install_runtime_import_aliases()
     extension_public = importlib.import_module("dcc_mcp_blender")
@@ -364,6 +364,7 @@ def test_canonical_extension_and_public_facades_share_lease_state(extension_addo
     borrow = canonical.acquire_server(register_builtins=False)
     assert owner.server is borrow.server
     assert public.get_server() is canonical.get_server()
+    assert public.get_current_instance_id is canonical.get_current_instance_id
     assert owner.release() is False
     assert borrow.release() is True
     assert owner.shutdown_ready

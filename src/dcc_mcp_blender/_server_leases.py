@@ -97,11 +97,19 @@ class _ServerLeaseManager:
         self._borrows: set = set()
         self._operation: Optional[_Operation] = None
 
+    def _ready_server_locked(self) -> Any:
+        if self._state == "READY" and _server_ready(self._server):
+            return self._server
+        return None
+
     def get_server(self) -> Any:
         with self._condition:
-            if self._state == "READY" and _server_ready(self._server):
-                return self._server
-            return None
+            return self._ready_server_locked()
+
+    def snapshot_instance_id(self, snapshot: Callable[..., Optional[str]]) -> Optional[str]:
+        # Core holds the condition's lock from generation selection through ID read,
+        # or returns None immediately if another lifecycle caller holds it.
+        return snapshot(self._ready_server_locked, lock=self._condition)
 
     def _wait(self, deadline: float) -> None:
         operation = self._operation

@@ -45,6 +45,16 @@ This checklist validates the GUI Extension install path for Blender 4.5+.
   ```
 - [ ] Record the exact URL from the log or `dcc-mcp-cli list`; do not assume a
   fixed instance port.
+- [ ] With registration enabled, run in this Blender's Python console and check
+  the exact registered UUID (not a prefix from another session):
+  ```python
+  import dcc_mcp_blender as adapter
+  from dcc_mcp_core.factory import snapshot_instance_id
+  own_id = adapter.get_current_instance_id()
+  assert own_id is not None and own_id == adapter.get_server().instance_id
+  ```
+  Verify against the published Core wheel at the declared minimum, including
+  the wheel bundled in the platform ZIP. A source-only pass is not release evidence.
 - [ ] Navigate to `<instance-url>/mcp` in a browser —
   expect `{"jsonrpc":"2.0","error":...}` (valid MCP endpoint, not a connection error)
 - [ ] Navigate to `<instance-url>/health` — expect HTTP 200
