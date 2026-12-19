@@ -56,7 +56,9 @@ tools:
     destructive: true
     idempotent: false
   - name: list_objects
-    description: "List all objects in the current Blender scene"
+    description: >-
+      List objects in the Blender file, optionally filtered by type. Each row includes
+      a selected boolean for the current context when available. Omission means unknown.
     source_file: scripts/list_objects.py
     execution: sync
     affinity: main
