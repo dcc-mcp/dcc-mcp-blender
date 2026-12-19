@@ -306,13 +306,15 @@ def test_failed_receipt_preserves_error_status_and_log_tails(worker):
     write_worker_status(directory, receipt)
     (directory / "stderr.log").write_text("material-library failure detail")
     (directory / "stdout.log").write_text("worker started")
-    process.finish(1)
     state = diagnostics.get_tree_diagnostic(jid)
+    # A worker publishes its failure receipt before its traceback and process exit.
+    assert process.poll() is None
     assert not state["success"]
     assert state["error"] == "Synthetic missing material library"
     assert state["context"]["status"] == "failed"
     assert state["context"]["stderr_tail"] == "material-library failure detail"
     assert state["context"]["stdout_tail"] == "worker started"
+    process.finish(1)
     jobs._JOBS.pop(jid)
     recovered = diagnostics.get_tree_diagnostic(jid, str(directory))
     assert not recovered["success"] and recovered["context"]["status"] == "failed"

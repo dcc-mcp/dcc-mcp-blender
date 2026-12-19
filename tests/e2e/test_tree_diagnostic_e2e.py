@@ -134,5 +134,7 @@ def test_real_blender_worker_generates_images(tmp_path, monkeypatch, tree_host):
         time.sleep(0.1)
     assert not state["success"]
     directory = Path(rejected["context"]["job_directory"])
-    assert "missing.mtl" in (directory / "stderr.log").read_text(encoding="utf-8", errors="replace")
+    # The failure receipt is available before the worker finishes writing its traceback.
+    assert state["context"]["status"] == "failed"
+    assert "missing.mtl" in state["error"]
     assert not list(directory.glob("*.png"))
