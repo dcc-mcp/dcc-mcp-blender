@@ -85,6 +85,15 @@ Substance 3D Designer.
 [Designer materials and full node workflow](https://github.com/dcc-mcp/dcc-mcp-substance3d-designer/tree/main/docs/showcase/crate-lookdev) ·
 [Website gallery](https://dcc-mcp.github.io/showcase)
 
+### Pure Computer-Use Showcase (No `bpy` / No Add-on API): Antigravity + Gemini Neon Extra High + DCC-CUA + StageCut
+
+Looking for **zero-plugin pure Computer Use** when a Blender add-on bridge is unavailable or intentionally bypassed? This standalone architectural modeling demo was recorded inside **Google Antigravity** using **Gemini Neon (Extra High)** invoking **[DCC-CUA](https://github.com/dcc-mcp/dcc-cua)** (native Windows WGC capture + guarded keyboard/pointer input) and **[StageCut](https://github.com/dcc-mcp/stagecut)** — building **126 beveled curved Edit-Mode meshes** (`157,330` vertices / `311,964` triangles, `0` errors) directly inside live **Blender 5.1.1** without calling `bpy` or `dcc-mcp-blender`:
+
+| Pure Computer-Use Modeling & 360° Verification | 360° Viewport & Detail Comparison vs Reference |
+| --- | --- |
+| ![Pure Computer-Use Blender 5.1.1 architectural modeling recorded in Antigravity with Gemini Neon Extra High, DCC-CUA, and StageCut](docs/showcase/blender-architecture-pure-cua.gif) | ![360-degree Blender viewport and detail comparison against architectural reference](docs/showcase/blender-architecture-pure-cua-360.webp) |
+| **100% pure GUI control** (Edit-Mode bevels, Auto-Smooth, Subdivision crown, wireframe check) · [Watch full StageCut MP4 (43 s)](docs/showcase/blender-architecture-pure-cua.mp4) | Complements `dcc-mcp-blender`'s typed `bpy` MCP tools with exact-window GUI automation · [DCC-CUA](https://github.com/dcc-mcp/dcc-cua) · [StageCut](https://github.com/dcc-mcp/stagecut) |
+
 ## Agent workflow
 
 AI agents can use `dccmcp` for discovery and calls; the default local
