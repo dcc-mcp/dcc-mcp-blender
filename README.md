@@ -20,6 +20,7 @@ Use `dcc-mcp-blender` to edit meshes, set up materials and render scenes through
 ---
 
 <!-- dcc-mcp-agent-quickstart:start -->
+
 ## Use Blender with AI agents
 
 Install the official DCC Buddy Agent Skill. Codex users can use the native plugin
@@ -50,6 +51,7 @@ The list must include `dcc_type=blender`. If it does not, follow the
 
 <!-- dcc-mcp-coverage-pointer:start -->
 <!-- Generated from dcc-mcp-catalog.yml by scripts/generate_adapter_pointer.py in dcc-mcp/dcc-mcp-core. Do not edit by hand. -->
+
 ## Part of the DCC Buddy host matrix
 
 **dcc-mcp-blender** — Core Blender adapter for DCC Buddy — Blender add-on with
@@ -68,7 +70,52 @@ This block is generated from the catalog entry in
 Re-run the generator after changing the catalog.
 <!-- dcc-mcp-coverage-pointer:end -->
 
-## Showcase: weathered crate and material reconstruction
+## Overview
+
+`dcc-mcp-blender` turns Blender into a first-class MCP server. Once the addon is enabled, any MCP client (Claude Desktop, custom agents, etc.) can call Blender tools over HTTP without any external gateway.
+
+See [MCP protocol compatibility](docs/protocol-compatibility.md) for the
+adapter-facing negotiation matrix and contract test command.
+See [capability enhancement](docs/capability-enhancement.md) for live RNA
+parameter discovery, bounded modifier readback, and the validation rubric.
+
+```
+┌─────────────────────────────────┐
+│  Blender (Python 3.10+)         │
+├─────────────────────────────────┤
+│  dcc_mcp_blender                │
+│  ├─ BlenderMcpServer            │
+│  ├─ SkillCatalog (200+ tools)   │
+│  ├─ ActionRegistry              │
+│  └─ HTTP Handlers               │
+├─────────────────────────────────┤
+│  dcc-mcp-core                   │
+│  ├─ McpHttpServer               │
+│  ├─ JSON-RPC 2.0                │
+│  └─ SSE Streaming               │
+└─────────────────────────────────┘
+         ↓ http://127.0.0.1:9765/mcp (stable gateway)
+┌─────────────────────────────────┐
+│  MCP Host (Claude / etc.)       │
+└─────────────────────────────────┘
+```
+
+---
+
+## Features
+
+- **Embedded MCP server** — no external gateway needed; the server runs inside Blender's Python interpreter
+- **200+ pre-built tools** — scene management, object manipulation, mesh/UV editing, rigging, pose libraries, interchange, materials, node graphs, rendering, physics, scripting, cross-DCC import and more
+- **Extensible skill system** — drop new skill folders alongside built-ins or point to them via env vars
+- **Main-thread host adapter** — GUI mode uses core `HostUiDispatcherBase` semantics through `BlenderUiDispatcher`; headless mode uses `BlenderHost` with a core `BlockingDispatcher`
+- **Streamable HTTP transport** — compatible with any MCP 2025-03-26 client
+- **Claude Desktop ready** — ship a one-line `mcpServers` config and you're done
+
+---
+
+## Showcase
+
+### weathered crate and material reconstruction
 
 ![Blender Cycles crate with Designer materials](docs/showcase/crate-lookdev/render.png)
 
@@ -85,7 +132,7 @@ Substance 3D Designer.
 [Designer materials and full node workflow](https://github.com/dcc-mcp/dcc-mcp-substance3d-designer/tree/main/docs/showcase/crate-lookdev) ·
 [Website gallery](https://dcc-mcp.github.io/showcase)
 
-### Pure Computer-Use Showcase (No `bpy` / No Add-on API): Antigravity + Gemini Neon Extra High + DCC-CUA + StageCut
+#### Pure Computer-Use Showcase (No `bpy` / No Add-on API): Antigravity + Gemini Neon Extra High + DCC-CUA + StageCut
 
 Looking for **zero-plugin pure Computer Use** when a Blender add-on bridge is unavailable or intentionally bypassed? This standalone architectural modeling demo was recorded inside **Google Antigravity** using **Gemini Neon (Extra High)** invoking **[DCC-CUA](https://github.com/dcc-mcp/dcc-cua)** (native Windows WGC capture + guarded keyboard/pointer input) and **[StageCut](https://github.com/dcc-mcp/stagecut)** — building **126 beveled curved Edit-Mode meshes** (`157,330` vertices / `311,964` triangles, `0` errors) directly inside live **Blender 5.1.1** without calling `bpy` or `dcc-mcp-blender`:
 
@@ -93,6 +140,53 @@ Looking for **zero-plugin pure Computer Use** when a Blender add-on bridge is un
 | --- | --- |
 | ![Pure Computer-Use Blender 5.1.1 architectural modeling recorded in Antigravity with Gemini Neon Extra High, DCC-CUA, and StageCut](docs/showcase/blender-architecture-pure-cua.gif) | ![360-degree Blender viewport and detail comparison against architectural reference](docs/showcase/blender-architecture-pure-cua-360.webp) |
 | **100% pure GUI control** (Edit-Mode bevels, Auto-Smooth, Subdivision crown, wireframe check) · [Watch full StageCut MP4 (43 s)](docs/showcase/blender-architecture-pure-cua.mp4) | Complements `dcc-mcp-blender`'s typed `bpy` MCP tools with exact-window GUI automation · [DCC-CUA](https://github.com/dcc-mcp/dcc-cua) · [StageCut](https://github.com/dcc-mcp/stagecut) |
+
+
+### stylized reference reconstruction
+
+![Blender MCP stylized red swings beauty and mesh evidence](docs/showcase/stylized-red-swings-reference-reconstruction.png)
+
+This reference-guided Blender scene was refined through a long render-and-compare
+loop rather than replaced with a painted image. The final frame preserves editable
+seat, suspension, chain, and tiled-floor geometry while matching the reference's
+flattened red materials, projected support shadow, restrained floor gradient,
+subtle bloom, and cinematic letterboxing. The split view pairs the finished render
+with a same-camera wireframe generated from the evaluated scene geometry.
+
+Reusable prompt: Use the dcc-mcp Skill to connect to Blender and reconstruct the
+supplied stylized swing reference as a fully editable 3D scene. Match the two
+parallel seats, suspension arcs and flattened chain links, overhead support and
+its continuous projected shadow, tiled floor, orthographic composition, red
+material treatment, directional lower-right seat gradient, distant overexposure,
+subtle bloom, and cinematic letterboxing. Work in an iterative render-reference
+comparison loop: after every preview, measure silhouette, screen-space alignment,
+shadow angle and continuity, tile visibility, highlight falloff, and material
+flatness; correct geometry, lighting, materials, and compositor settings without
+replacing the scene with a painted image. Preserve a real mesh scene, save the
+`.blend`, render the final 16:9 frame, and report validation evidence and output
+paths.
+
+---
+
+
+### rain-soaked PBR LookDev
+
+![Blender MCP rain sports car LookDev](docs/showcase/rain-sports-car-lookdev.gif)
+
+This live Blender 4.5 test moves from the imported mesh wireframe to a Cycles
+PBR beauty render, then rotates an HDRI and three-point light rig through 360°
+while a heavy particle rain simulation interacts with the sports car and wet
+ground. It exercises asset import, clearcoat and transmission materials,
+particle instancing and collision, depth of field, atmosphere, color
+management, lighting, animation, and final rendering through MCP.
+
+Showcase assets: [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept)
+by Darmstadt Graphics Group GmbH / Eric Chadwick (CC BY 4.0; Khronos logo
+trademark terms apply), [Beach Parking](https://polyhaven.com/a/beach_parking)
+HDRI by Poly Haven (CC0), and
+[Easy Clouds](https://extensions.blender.org/add-ons/easy-clouds/) (GPL-3.0-or-later).
+
+---
 
 ## Agent workflow
 
@@ -179,94 +273,6 @@ nebula, Geometry Nodes particles, native PBR materials, four Cycles view layers,
 and Blender Compositor finishing. The subtle Crab Nebula-derived point pass uses
 [NASA 3D Resources](https://github.com/nasa/NASA-3D-Resources/tree/master/3D%20Printing/Crab%20Nebula);
 observe [NASA media usage guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/).*
-
----
-
-## Overview
-
-`dcc-mcp-blender` turns Blender into a first-class MCP server. Once the addon is enabled, any MCP client (Claude Desktop, custom agents, etc.) can call Blender tools over HTTP without any external gateway.
-
-See [MCP protocol compatibility](docs/protocol-compatibility.md) for the
-adapter-facing negotiation matrix and contract test command.
-See [capability enhancement](docs/capability-enhancement.md) for live RNA
-parameter discovery, bounded modifier readback, and the validation rubric.
-
-```
-┌─────────────────────────────────┐
-│  Blender (Python 3.10+)         │
-├─────────────────────────────────┤
-│  dcc_mcp_blender                │
-│  ├─ BlenderMcpServer            │
-│  ├─ SkillCatalog (200+ tools)   │
-│  ├─ ActionRegistry              │
-│  └─ HTTP Handlers               │
-├─────────────────────────────────┤
-│  dcc-mcp-core                   │
-│  ├─ McpHttpServer               │
-│  ├─ JSON-RPC 2.0                │
-│  └─ SSE Streaming               │
-└─────────────────────────────────┘
-         ↓ http://127.0.0.1:9765/mcp (stable gateway)
-┌─────────────────────────────────┐
-│  MCP Host (Claude / etc.)       │
-└─────────────────────────────────┘
-```
-
----
-
-## Showcase: stylized reference reconstruction
-
-![Blender MCP stylized red swings beauty and mesh evidence](docs/showcase/stylized-red-swings-reference-reconstruction.png)
-
-This reference-guided Blender scene was refined through a long render-and-compare
-loop rather than replaced with a painted image. The final frame preserves editable
-seat, suspension, chain, and tiled-floor geometry while matching the reference's
-flattened red materials, projected support shadow, restrained floor gradient,
-subtle bloom, and cinematic letterboxing. The split view pairs the finished render
-with a same-camera wireframe generated from the evaluated scene geometry.
-
-Reusable prompt: Use the dcc-mcp Skill to connect to Blender and reconstruct the
-supplied stylized swing reference as a fully editable 3D scene. Match the two
-parallel seats, suspension arcs and flattened chain links, overhead support and
-its continuous projected shadow, tiled floor, orthographic composition, red
-material treatment, directional lower-right seat gradient, distant overexposure,
-subtle bloom, and cinematic letterboxing. Work in an iterative render-reference
-comparison loop: after every preview, measure silhouette, screen-space alignment,
-shadow angle and continuity, tile visibility, highlight falloff, and material
-flatness; correct geometry, lighting, materials, and compositor settings without
-replacing the scene with a painted image. Preserve a real mesh scene, save the
-`.blend`, render the final 16:9 frame, and report validation evidence and output
-paths.
-
----
-
-## Showcase: rain-soaked PBR LookDev
-
-![Blender MCP rain sports car LookDev](docs/showcase/rain-sports-car-lookdev.gif)
-
-This live Blender 4.5 test moves from the imported mesh wireframe to a Cycles
-PBR beauty render, then rotates an HDRI and three-point light rig through 360°
-while a heavy particle rain simulation interacts with the sports car and wet
-ground. It exercises asset import, clearcoat and transmission materials,
-particle instancing and collision, depth of field, atmosphere, color
-management, lighting, animation, and final rendering through MCP.
-
-Showcase assets: [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept)
-by Darmstadt Graphics Group GmbH / Eric Chadwick (CC BY 4.0; Khronos logo
-trademark terms apply), [Beach Parking](https://polyhaven.com/a/beach_parking)
-HDRI by Poly Haven (CC0), and
-[Easy Clouds](https://extensions.blender.org/add-ons/easy-clouds/) (GPL-3.0-or-later).
-
----
-
-## Features
-
-- **Embedded MCP server** — no external gateway needed; the server runs inside Blender's Python interpreter
-- **200+ pre-built tools** — scene management, object manipulation, mesh/UV editing, rigging, pose libraries, interchange, materials, node graphs, rendering, physics, scripting, cross-DCC import and more
-- **Extensible skill system** — drop new skill folders alongside built-ins or point to them via env vars
-- **Main-thread host adapter** — GUI mode uses core `HostUiDispatcherBase` semantics through `BlenderUiDispatcher`; headless mode uses `BlenderHost` with a core `BlockingDispatcher`
-- **Streamable HTTP transport** — compatible with any MCP 2025-03-26 client
-- **Claude Desktop ready** — ship a one-line `mcpServers` config and you're done
 
 ---
 
