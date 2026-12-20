@@ -20,7 +20,6 @@ Use `dcc-mcp-blender` to edit meshes, set up materials and render scenes through
 ---
 
 <!-- dcc-mcp-agent-quickstart:start -->
-
 ## Use Blender with AI agents
 
 Install the official DCC Buddy Agent Skill. Codex users can use the native plugin
@@ -51,7 +50,6 @@ The list must include `dcc_type=blender`. If it does not, follow the
 
 <!-- dcc-mcp-coverage-pointer:start -->
 <!-- Generated from dcc-mcp-catalog.yml by scripts/generate_adapter_pointer.py in dcc-mcp/dcc-mcp-core. Do not edit by hand. -->
-
 ## Part of the DCC Buddy host matrix
 
 **dcc-mcp-blender** — Core Blender adapter for DCC Buddy — Blender add-on with
