@@ -28,6 +28,7 @@ except ImportError:
     )
 
 from .__version__ import __version__
+from ._core_compat import is_compatible_core
 
 try:
     from dcc_mcp_core.deployment import install_sop_report_schema_version
@@ -414,7 +415,7 @@ def _probe_python(python_path):
             "adapter_version_mismatch",
             "Target Python has adapter %r; expected %r." % (payload.get("adapter_version"), __version__),
         )
-    if _version_tuple(str(payload.get("core_version", ""))) < _version_tuple(MIN_CORE_VERSION):
+    if not is_compatible_core(str(payload.get("core_version", "")), MIN_CORE_VERSION):
         raise LifecycleError(
             INSTALL_EXIT_PREFLIGHT,
             "core_version",

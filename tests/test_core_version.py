@@ -129,6 +129,75 @@ def test_preloaded_core_at_floor_is_accepted():
     require_compatible_core("0.22.6", module_path="/extension/site-packages/dcc_mcp_core")
 
 
+@pytest.mark.parametrize("version", ["0.22.6a1", "0.22.6b1", "0.22.6rc1", "0.22.6-rc1", "0.22.6.dev1"])
+def test_preloaded_core_prerelease_below_floor_is_rejected(version):
+    from dcc_mcp_blender._core_compat import require_compatible_core
+
+    with pytest.raises(RuntimeError, match="preloaded dcc-mcp-core"):
+        require_compatible_core(version, module_path="/host/site-packages/dcc_mcp_core")
+
+
+@pytest.mark.parametrize("version", ["0.22.6.0", "0.22.6.post1", "0.22.6+local", "0.22.7rc1", "0.22.7.dev1"])
+def test_preloaded_core_versions_above_floor_are_accepted(version):
+    from dcc_mcp_blender._core_compat import require_compatible_core
+
+    require_compatible_core(version, module_path="/extension/site-packages/dcc_mcp_core")
+
+
+@pytest.mark.parametrize("version", ["0.22.6a1", "0.22.6rc1", "0.22.6.dev1", "0.22.5", "not-a-version", ""])
+def test_installer_rejects_core_prerelease_or_invalid_below_floor(monkeypatch, version):
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from dcc_mcp_blender import __version__, install
+
+    payload = json.dumps(
+        {
+            "python_version": "3.11.0",
+            "site_packages": "/site-packages",
+            "adapter_version": __version__,
+            "core_version": version,
+        }
+    )
+    monkeypatch.setattr(
+        install.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, stdout=payload, stderr=""),
+    )
+
+    with pytest.raises(install.LifecycleError) as exc_info:
+        install._probe_python(Path(sys.executable))
+    assert exc_info.value.reason == "core_version_unsupported"
+
+
+@pytest.mark.parametrize("version", ["0.22.6", "0.22.6.0", "0.22.6.post1", "0.22.6+local", "0.22.7rc1"])
+def test_installer_accepts_core_at_or_above_floor(monkeypatch, version):
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from dcc_mcp_blender import __version__, install
+
+    payload = json.dumps(
+        {
+            "python_version": "3.11.0",
+            "site_packages": "/site-packages",
+            "adapter_version": __version__,
+            "core_version": version,
+        }
+    )
+    monkeypatch.setattr(
+        install.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, stdout=payload, stderr=""),
+    )
+
+    assert install._probe_python(Path(sys.executable))["core_version"] == version
+
+
 def test_ci_exposes_a_core_latest_compatibility_job():
     """The early-warning job must stay in ci.yml.
 
