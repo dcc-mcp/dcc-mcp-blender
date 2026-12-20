@@ -57,15 +57,75 @@ tools:
     idempotent: false
   - name: list_objects
     description: >-
-      List objects in the Blender file, optionally filtered by type. For the active
-      scene use rows with in_current_scene true. The selected boolean reflects
-      the current context. A missing field means that information is unavailable.
+      List file objects with optional scene membership and context selection.
+      With outliner enabled, inspect the first 80 current scene objects before
+      filtering by type. Each row then carries the current view layer selection
+      and an opaque selection_ref for guarded set_selection.
     source_file: scripts/list_objects.py
     execution: sync
     affinity: main
+    enforce_thread_affinity: true
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        object_type:
+          type: [string, 'null']
+          description: Optional Blender object type, for example MESH.
+        outliner:
+          type: boolean
+          default: false
+          description: Read at most the first 80 scene objects and issue selection references.
+    output_schema:
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success: {type: boolean}
+        message: {type: string}
+        error: {type: [string, 'null']}
+        prompt: {type: string}
+        context:
+          type: object
+          properties:
+            count: {type: integer, minimum: 0}
+            objects:
+              type: array
+              items:
+                type: object
+                required: [name, type]
+                properties:
+                  name: {type: string}
+                  type: {type: string}
+                  location: {type: array, items: {type: number}}
+                  visible: {type: boolean}
+                  in_current_scene: {type: boolean}
+                  selected:
+                    type: boolean
+                    description: Native view layer selection in outliner mode, otherwise context selection when known.
+                  selection_ref:
+                    type: string
+                    minLength: 64
+                    maxLength: 64
+                    pattern: '^[0-9a-f]{64}$'
+                    description: Opaque to callers. Expires with the process, scene, view layer or object identity.
+              if:
+                contains: {required: [selection_ref]}
+              then:
+                maxItems: 80
+                items:
+                  required: [selected, in_current_scene, selection_ref]
+                  properties:
+                    in_current_scene: {const: true}
     read_only: true
     destructive: false
     idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
   - name: get_scene_info
     description: "Return a hierarchical description of the current scene"
     source_file: scripts/get_scene_info.py
