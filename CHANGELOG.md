@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.33](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.32...v0.2.33) (2026-12-20)
+
+
+### Features
+
+* expose current selection in Blender object listings ([#403](https://github.com/dcc-mcp/dcc-mcp-blender/issues/403)) ([cbe69ba](https://github.com/dcc-mcp/dcc-mcp-blender/commit/cbe69ba8a1d38919c7c8615a63f55b420c24bcb8))
+
+
+### Performance Improvements
+
+* keep the Blender UI dispatcher responsive between related requests ([#404](https://github.com/dcc-mcp/dcc-mcp-blender/issues/404)) ([c6586b4](https://github.com/dcc-mcp/dcc-mcp-blender/commit/c6586b42d02bce705fc1b3f03e1be0bee86ab7d7))
+
+
+### Documentation
+
+* **readme:** place Overview/Features up front and unify Showcase sections ([#407](https://github.com/dcc-mcp/dcc-mcp-blender/issues/407)) ([5d9f4bf](https://github.com/dcc-mcp/dcc-mcp-blender/commit/5d9f4bf5f448e6025ef6ce2f4362e35b6f78f393))
+* **showcase:** add Antigravity + Gemini Neon Extra High pure Computer-Use Blender architecture demo ([dc810f3](https://github.com/dcc-mcp/dcc-mcp-blender/commit/dc810f3cf3e818c0115d0aa69043f33e8efe8fa0))
+
 ## [0.2.32](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.31...v0.2.32) (2026-12-13)
 
 
