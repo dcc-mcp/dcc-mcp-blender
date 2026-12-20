@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-MIN_CORE_VERSION = "0.22.2"
+MIN_CORE_VERSION = "0.22.6"
 
 
 def _release_tuple(version: str) -> tuple[int, int, int]:

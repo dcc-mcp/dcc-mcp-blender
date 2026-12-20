@@ -35,7 +35,7 @@ def register():
 
     with capture_bootstrap_errors(
         "blender",
-        min_core_version="0.22.2",
+        min_core_version="0.22.6",
         phase="startup",
     ):
         from dcc_mcp_blender import get_server, start_server

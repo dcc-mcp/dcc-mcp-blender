@@ -75,8 +75,7 @@ def test_acquire_preserves_start_positionals_and_configuration(singleton):
 def snapshot_core():
     from dcc_mcp_core import factory
 
-    if not hasattr(factory, "snapshot_instance_id"):
-        pytest.skip("requires Core's public snapshot_instance_id contract")
+    assert hasattr(factory, "snapshot_instance_id"), "dcc-mcp-core>=0.22.6 must expose factory.snapshot_instance_id"
 
 
 def test_missing_core_snapshot_leaves_service_untouched(singleton, monkeypatch):

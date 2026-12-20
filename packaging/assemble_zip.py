@@ -48,7 +48,7 @@ ADDON_ENTRY_DIR = PACKAGE_ROOT / "packaging" / "addon_entry"
 PYPROJECT = PACKAGE_ROOT / "pyproject.toml"
 
 # Must stay in sync with the ``dcc-mcp-core`` constraint in ``pyproject.toml``.
-MIN_CORE_VERSION = "0.22.2"
+MIN_CORE_VERSION = "0.22.6"
 # Exclusive upper bound: bundling a Core release the adapter's own dependency
 # spec rejects would ship an addon ZIP that cannot satisfy its runtime.
 MAX_CORE_VERSION = "0.23.0"
