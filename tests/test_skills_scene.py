@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from types import SimpleNamespace
+from unittest.mock import MagicMock, PropertyMock
+
+import pytest
 
 from tests.conftest import load_and_call, make_mock_bpy
 
@@ -51,10 +54,43 @@ class TestListObjects:
         obj2.location = [0.0, 0.0, 3.0]
         obj2.hide_viewport = False
 
-        bpy = make_mock_bpy(data_attrs={"objects": [obj1, obj2]})
+        bpy = make_mock_bpy(data_attrs={"objects": [obj1, obj2]}, context_attrs={"selected_objects": [obj2]})
         result = load_and_call("blender-scene/scripts/list_objects.py", bpy)
         assert result["success"] is True
         assert result["context"]["count"] == 2
+        cube, light = result["context"]["objects"]
+        assert cube["selected"] is False
+        assert light["selected"] is True
+        obj1.select_set.assert_not_called()
+        obj2.select_set.assert_not_called()
+
+    def test_selection_uses_object_identity_across_wrappers_and_linked_names(self):
+        def linked(pointer):
+            return SimpleNamespace(
+                name="Shared", type="MESH", location=(0, 0, 0), hide_viewport=False, as_pointer=lambda: pointer
+            )
+
+        # Different libraries can expose the same name. The context may supply a
+        # different Python wrapper for the selected object in the current view.
+        first, other = linked(10), linked(20)
+        bpy = make_mock_bpy(data_attrs={"objects": [first, other]}, context_attrs={"selected_objects": [linked(10)]})
+        bpy.context.scene.objects = [first]
+        result = load_and_call("blender-scene/scripts/list_objects.py", bpy)
+        assert result["context"]["count"] == 2
+        assert [row["selected"] for row in result["context"]["objects"]] == [True, False]
+
+    @pytest.mark.parametrize("failure", [None, RuntimeError("no active context")])
+    def test_unavailable_selection_preserves_legacy_rows(self, failure):
+        obj = SimpleNamespace(name="Cube", type="MESH", location=(1, 2, 3), hide_viewport=True)
+        bpy = make_mock_bpy(data_attrs={"objects": [obj]})
+        selection = PropertyMock(return_value=None, side_effect=failure)
+        type(bpy.context).selected_objects = selection
+        result = load_and_call("blender-scene/scripts/list_objects.py", bpy)
+        assert result["success"] is True
+        assert result["context"]["objects"] == [
+            {"name": "Cube", "type": "MESH", "location": [1, 2, 3], "visible": False}
+        ]
+        selection.assert_called_once_with()
 
     def test_type_filter(self):
         obj1 = MagicMock()
@@ -69,8 +105,10 @@ class TestListObjects:
         obj2.location = [0, 0, 3]
         obj2.hide_viewport = False
 
-        bpy = make_mock_bpy(data_attrs={"objects": [obj1, obj2]})
-        result = load_and_call("blender-scene/scripts/list_objects.py", bpy, object_type="MESH")
+        bpy = make_mock_bpy(data_attrs={"objects": [obj1, obj2]}, context_attrs={"selected_objects": []})
+        result = load_and_call("blender-scene/scripts/list_objects.py", bpy, object_type="mesh")
+        assert result["context"]["count"] == 1
+        assert result["context"]["objects"][0]["selected"] is False
         assert result["success"] is True
         names = [o["name"] for o in result["context"]["objects"]]
         assert "Cube" in names
