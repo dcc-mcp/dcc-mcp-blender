@@ -65,6 +65,21 @@ class TestSceneSkillsE2E:
         for obj in result["context"]["objects"]:
             assert obj["type"] == "LIGHT"
 
+    def test_list_objects_distinguishes_the_current_scene_from_another_scene_in_the_file(self):
+        bpy.ops.mesh.primitive_cube_add()
+        cube = bpy.context.active_object
+        other = bpy.data.scenes.new("Other")
+        copy = bpy.data.objects.new("Linked", cube.data)
+        other.collection.objects.link(copy)
+        mod = load_skill("blender-scene", "list_objects")
+        result = mod.list_objects(object_type="MESH")
+        rows = {obj["name"]: obj for obj in result["context"]["objects"]}
+        assert result["context"]["count"] == 2
+        assert rows[cube.name]["in_current_scene"] is True
+        assert rows[copy.name]["in_current_scene"] is False
+        assert rows[cube.name]["selected"] is True
+        assert rows[copy.name]["selected"] is False
+
     def test_new_scene_clears_objects(self):
         # Add something first
         bpy.ops.mesh.primitive_cube_add()
