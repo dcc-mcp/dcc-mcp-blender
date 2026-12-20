@@ -1,21 +1,20 @@
-"""List Blender file objects and their current context selection."""
+"""List file objects with current-scene membership and context selection."""
 
 from __future__ import annotations
 
-from typing import Any, Optional, Set
+from typing import Any, Callable, Iterable, Optional, Set
 
 from dcc_mcp_core.skill import skill_entry, skill_error, skill_exception, skill_success
 
 from dcc_mcp_blender._modeling_common import object_identity
 
 
-def _selection_ids(bpy: Any) -> Optional[Set[int]]:
-    """Snapshot the same context as scene://current, without joining on names."""
+def _context_ids(read: Callable[[], Optional[Iterable[Any]]]) -> Optional[Set[int]]:
+    """Read one context collection by identity, distinguishing unavailable from empty."""
     try:
-        selected = bpy.context.selected_objects
-        return None if selected is None else {object_identity(obj) for obj in selected}
+        objects = read()
+        return None if objects is None else {object_identity(obj) for obj in objects}
     except (AttributeError, ReferenceError, RuntimeError, TypeError):
-        # A missing context must not turn unknown selection into an empty one.
         return None
 
 
@@ -27,13 +26,15 @@ def list_objects(object_type: Optional[str] = None) -> dict:
             ``"LIGHT"``, ``"CAMERA"``, ``"ARMATURE"``.
 
     Returns:
-        Each object in context.objects includes a boolean selected field when
-        the active context exposes its selection. Omission means unknown.
+        The count and rows cover the file. Each row reports in_current_scene
+        and selected independently when available. Omission means unknown.
     """
     try:
         import bpy
 
-        selected = _selection_ids(bpy)
+        # A scene may include objects excluded from the active view layer.
+        scene = _context_ids(lambda: bpy.context.scene.objects)
+        selected = _context_ids(lambda: bpy.context.selected_objects)
         type_filter = object_type.upper() if object_type else None
         result = []
         for obj in bpy.data.objects:
@@ -45,8 +46,12 @@ def list_objects(object_type: Optional[str] = None) -> dict:
                 "location": list(obj.location),
                 "visible": not obj.hide_viewport,
             }
-            if selected is not None:
-                row["selected"] = object_identity(obj) in selected
+            if scene is not None or selected is not None:
+                identity = object_identity(obj)
+                if scene is not None:
+                    row["in_current_scene"] = identity in scene
+                if selected is not None:
+                    row["selected"] = identity in selected
             result.append(row)
         return skill_success(
             f"Found {len(result)} objects",

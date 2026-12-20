@@ -57,8 +57,9 @@ tools:
     idempotent: false
   - name: list_objects
     description: >-
-      List objects in the Blender file, optionally filtered by type. Each row includes
-      a selected boolean for the current context when available. Omission means unknown.
+      List objects in the Blender file, optionally filtered by type. For the active
+      scene use rows with in_current_scene true. The selected boolean reflects
+      the current context. A missing field means that information is unavailable.
     source_file: scripts/list_objects.py
     execution: sync
     affinity: main

@@ -74,15 +74,51 @@ class TestListObjects:
         # different Python wrapper for the selected object in the current view.
         first, other = linked(10), linked(20)
         bpy = make_mock_bpy(data_attrs={"objects": [first, other]}, context_attrs={"selected_objects": [linked(10)]})
-        bpy.context.scene.objects = [first]
+        bpy.context.scene.objects = [linked(10)]
         result = load_and_call("blender-scene/scripts/list_objects.py", bpy)
         assert result["context"]["count"] == 2
         assert [row["selected"] for row in result["context"]["objects"]] == [True, False]
+        assert [row["in_current_scene"] for row in result["context"]["objects"]] == [True, False]
+
+    def test_scene_is_independent_of_selection_and_file_scope(self):
+        def obj(name, kind="MESH"):
+            return SimpleNamespace(name=name, type=kind, location=(0, 0, 0), hide_viewport=False)
+
+        chosen, hidden_layer, elsewhere, camera = obj("A"), obj("B"), obj("C"), obj("Camera", "CAMERA")
+        bpy = make_mock_bpy(
+            data_attrs={"objects": (chosen, elsewhere, camera, hidden_layer)},
+            context_attrs={"selected_objects": [chosen, camera]},
+        )
+        bpy.context.scene.objects = [chosen, camera, hidden_layer]
+        bpy.context.view_layer.objects = [chosen, camera]
+        result = load_and_call("blender-scene/scripts/list_objects.py", bpy, object_type="mesh")
+        assert result["context"]["count"] == 3
+        rows = result["context"]["objects"]
+        assert [(r["name"], r["in_current_scene"], r["selected"]) for r in rows] == [
+            ("A", True, True),
+            ("C", False, False),
+            ("B", True, False),
+        ]
+        bpy.context.scene.objects = [elsewhere]
+        bpy.context.selected_objects = None
+        rows = load_and_call("blender-scene/scripts/list_objects.py", bpy)["context"]["objects"]
+        assert [r["in_current_scene"] for r in rows] == [False, True, False, False]
+        assert all("selected" not in r for r in rows)
+
+    @pytest.mark.parametrize("missing", [None, ReferenceError("scene removed")])
+    def test_missing_scene_never_implies_no_membership(self, missing):
+        obj = SimpleNamespace(name="A", type="MESH", location=(0, 0, 0), hide_viewport=False)
+        bpy = make_mock_bpy(data_attrs={"objects": [obj]}, context_attrs={"selected_objects": [obj]})
+        type(bpy.context).scene = PropertyMock(return_value=None, side_effect=missing)
+        row = load_and_call("blender-scene/scripts/list_objects.py", bpy)["context"]["objects"][0]
+        assert row["selected"] is True
+        assert "in_current_scene" not in row
 
     @pytest.mark.parametrize("failure", [None, RuntimeError("no active context")])
     def test_unavailable_selection_preserves_legacy_rows(self, failure):
         obj = SimpleNamespace(name="Cube", type="MESH", location=(1, 2, 3), hide_viewport=True)
         bpy = make_mock_bpy(data_attrs={"objects": [obj]})
+        bpy.context.scene = None
         selection = PropertyMock(return_value=None, side_effect=failure)
         type(bpy.context).selected_objects = selection
         result = load_and_call("blender-scene/scripts/list_objects.py", bpy)
