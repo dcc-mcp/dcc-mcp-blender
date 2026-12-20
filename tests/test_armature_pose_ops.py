@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import struct
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,6 +43,7 @@ class PoseBone:
         self.is_property_readonly = lambda field: False
         self.fail_next_scale = False
         self.fail_all_scales = False
+        self.quantize_float32 = False
 
     def __setattr__(self, name, value):
         if name == "scale" and getattr(self, "fail_next_scale", False):
@@ -49,6 +51,10 @@ class PoseBone:
             raise RuntimeError("simulated native setter failure")
         if name == "scale" and getattr(self, "fail_all_scales", False):
             raise RuntimeError("simulated persistent setter failure")
+        if name in {"location", "rotation_euler", "rotation_quaternion", "rotation_axis_angle", "scale"} and getattr(
+            self, "quantize_float32", False
+        ):
+            value = [struct.unpack("f", struct.pack("f", component))[0] for component in value]
         object.__setattr__(self, name, value)
 
 
@@ -213,6 +219,18 @@ def test_small_driver_overwrite_cannot_hide_inside_a_tolerance(rig):
     assert snapshot(armature) == before
 
 
+def test_pose_readback_accepts_float32_quantized_channels(rig):
+    armature, _ = rig
+    armature.pose.bones["tip"].quantize_float32 = True
+
+    result = ops.set_pose_bone_transforms("Rig", [{"bone_name": "tip", "rotation_euler": [0, 0, 0.3]}])
+
+    assert result["success"] is True
+    assert result["context"]["transforms"][0]["readback"]["rotation_euler"][2] == struct.unpack(
+        "f", struct.pack("f", 0.3)
+    )[0]
+
+
 def test_inspection_is_bounded_and_preserves_native_hierarchy(rig):
     armature, bpy = rig
     before = snapshot(armature)
@@ -282,6 +300,37 @@ def test_weight_summary_marks_sample_coverage_and_uses_all_deform_bones(rig):
     assert weights["weight_sum_min"] == 0 and weights["weight_sum_max"] == 1
     mesh.modifiers.clear()
     assert ops.inspect_armature("Rig", mesh_names=["Body"])["success"] is False
+
+
+def test_weight_summary_excludes_non_deform_bone_groups(rig):
+    armature, bpy = rig
+    armature.data.bones["tip"].use_deform = False
+
+    def memberships(*pairs):
+        return [SimpleNamespace(group=group, weight=weight) for group, weight in pairs]
+
+    mesh = SimpleNamespace(
+        name="Body",
+        type="MESH",
+        mode="OBJECT",
+        modifiers=[SimpleNamespace(type="ARMATURE", object=armature)],
+        vertex_groups=[
+            SimpleNamespace(index=0, name="root"),
+            SimpleNamespace(index=1, name="tip"),
+        ],
+        data=SimpleNamespace(
+            vertices=[SimpleNamespace(groups=memberships((0, 0.25), (1, 0.75)))],
+        ),
+    )
+    bpy.data.objects.append(mesh)
+
+    result = ops.inspect_armature("Rig", mesh_names=["Body"])
+
+    assert result["success"] is True
+    weights = result["context"]["mesh_weight_summaries"][0]
+    assert weights["matched_bone_group_count"] == 1
+    assert weights["positive_assignment_count"] == 1
+    assert weights["weight_sum_min"] == 0.25 and weights["weight_sum_max"] == 0.25
 
 
 @pytest.mark.parametrize(
