@@ -226,9 +226,10 @@ def test_pose_readback_accepts_float32_quantized_channels(rig):
     result = ops.set_pose_bone_transforms("Rig", [{"bone_name": "tip", "rotation_euler": [0, 0, 0.3]}])
 
     assert result["success"] is True
-    assert result["context"]["transforms"][0]["readback"]["rotation_euler"][2] == struct.unpack(
-        "f", struct.pack("f", 0.3)
-    )[0]
+    assert (
+        result["context"]["transforms"][0]["readback"]["rotation_euler"][2]
+        == struct.unpack("f", struct.pack("f", 0.3))[0]
+    )
 
 
 def test_inspection_is_bounded_and_preserves_native_hierarchy(rig):
