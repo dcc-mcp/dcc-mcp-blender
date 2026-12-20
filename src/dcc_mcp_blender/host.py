@@ -8,7 +8,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from dcc_mcp_core import HostUiDispatcherBase
+from dcc_mcp_core import AdaptivePumpPolicy, HostUiDispatcherBase
 from dcc_mcp_core.host import BlockingDispatcher, HostAdapter, QueueDispatcher
 
 TickFn = Callable[[], Optional[float]]
@@ -171,6 +171,7 @@ class BlenderUiDispatcher(HostUiDispatcherBase):
         self.idle_interval_secs = float(idle_interval_secs)
         self._pump = pump or BlenderTimerPump(budget_ms=budget_ms)
         self._host_dispatcher = QueueDispatcher()
+        self._followups: Optional[AdaptivePumpPolicy] = None
         self._owner_thread_ident = threading.get_ident()
 
     @property
@@ -200,6 +201,8 @@ class BlenderUiDispatcher(HostUiDispatcherBase):
 
     def stop_pump(self) -> None:
         """Detach the Blender timer pump."""
+        self._require_owner_thread()
+        self._followups = None
         self._pump.uninstall()
 
     def poke_host_pump(self) -> None:
@@ -271,9 +274,24 @@ class BlenderUiDispatcher(HostUiDispatcherBase):
         self._require_owner_thread()
         if self.is_shutdown:
             return None
-        self._host_dispatcher.tick(16)
+        host = self._host_dispatcher.tick(16)
         _executed, remaining = self.drain_queue(self.budget_ms)
-        return self.active_interval_secs if remaining else self.idle_interval_secs
+        if host.jobs_executed:
+            # A serial client can capture the viewport before it submits the
+            # next readback. Keep the timer responsive for one second without
+            # using the zero-delay backlog interval on an empty queue.
+            if self._followups is None:
+                self._followups = AdaptivePumpPolicy(
+                    active_interval_secs=min(self.idle_interval_secs, max(self.active_interval_secs, 1 / 60)),
+                    idle_interval_secs=self.idle_interval_secs,
+                    idle_delay_secs=1.0,
+                    max_client_idle_secs=None,
+                    clock=time.monotonic,
+                )
+            self._followups.mark_work_done(host.jobs_executed)
+        if remaining or host.more_pending:
+            return self.active_interval_secs
+        return self._followups.next_interval() if self._followups else self.idle_interval_secs
 
     def drain_queue(self, budget_ms: float) -> tuple[int, int]:
         """Drain Core jobs only on the Blender owner thread."""

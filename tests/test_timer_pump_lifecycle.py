@@ -64,6 +64,71 @@ def _join(worker):
     assert not worker.is_alive()
 
 
+def test_native_readback_gets_a_short_followup_window_then_returns_to_idle(timers, monkeypatch):
+    import dcc_mcp_blender.host as host
+
+    now = 10.0
+    monkeypatch.setattr(host, "time", SimpleNamespace(monotonic=lambda: now))
+    dispatcher = BlenderUiDispatcher()
+    dispatcher.start()
+    tick = timers.registered[0]
+    assert tick() == 0.5
+    jobs = []
+    dispatcher.host_dispatcher.post(lambda: jobs.append("change"))
+    assert 0 < tick() <= 0.02
+    now += 0.35
+    assert 0 < tick() <= 0.02
+    dispatcher.host_dispatcher.post(lambda: jobs.append("readback"))
+    assert 0 < tick() <= 0.02
+    assert jobs == ["change", "readback"]
+    # A client can capture the viewport between two related requests.
+    now += 0.70
+    assert 0 < tick() <= 0.02
+    now += 0.31
+    assert tick() == dispatcher.idle_interval_secs
+    assert tick() == dispatcher.idle_interval_secs
+    dispatcher.stop()
+
+
+def test_native_backlog_keeps_the_active_interval_and_only_drains_one_batch(timers):
+    dispatcher = BlenderUiDispatcher(active_interval_secs=0.01)
+    dispatcher.start()
+    tick = timers.registered[0]
+    # The queue implementation owns batching. The Blender timer must honor
+    # its returned pending flag without trying to empty the backlog itself.
+    budgets = []
+
+    def drain(limit):
+        budgets.append(limit)
+        return SimpleNamespace(jobs_executed=1, more_pending=len(budgets) == 1)
+
+    dispatcher._host_dispatcher = SimpleNamespace(tick=drain, shutdown=lambda: None)
+    assert tick() == 0.01
+    assert budgets == [16]
+    assert 0.01 <= tick() <= 0.02
+    assert budgets == [16, 16]
+    dispatcher.stop()
+
+
+def test_native_followups_respect_configured_cadence_and_detach(timers):
+    dispatcher = BlenderUiDispatcher(active_interval_secs=0.08, idle_interval_secs=0.25)
+    dispatcher.start()
+    dispatcher.host_dispatcher.post(lambda: None)
+    assert timers.registered[0]() == 0.08
+    dispatcher.stop_pump()
+    dispatcher.start_pump()
+    assert timers.registered[0]() == 0.25
+    dispatcher.stop()
+
+
+def test_native_followups_never_slow_a_faster_custom_idle_timer(timers):
+    dispatcher = BlenderUiDispatcher(idle_interval_secs=0.005)
+    dispatcher.start()
+    dispatcher.host_dispatcher.post(lambda: None)
+    assert timers.registered[0]() == 0.005
+    dispatcher.stop()
+
+
 def test_prestart_worker_submission_waits_for_owner_timer(timers):
     owner_ident = threading.get_ident()
     dispatcher = BlenderUiDispatcher()
