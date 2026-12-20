@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import fnmatch
+import re
 from typing import Any, Iterable, Sequence
 
 from dcc_mcp_core.skill import skill_error, skill_exception, skill_success
 
+from ._guarded_selection import SelectionRestoreError, guarded_replacement
+
+_UNSET = object()
 _SELECTION_MODES = {"replace", "add", "remove", "toggle"}
 # Largest per-element drift accepted when checking that a re-parented object
 # kept its world transform.
@@ -118,17 +122,41 @@ def get_selection() -> dict:
         return skill_exception(exc, message="Failed to get Blender selection")
 
 
-def set_selection(object_names: Sequence[str], mode: str = "replace") -> dict:
-    """Set or adjust the selected object set."""
+def _selection_result(mode: str, names: Sequence[str], selected: list[str], active: str | None) -> dict:
+    return skill_success(
+        f"Selection updated: {len(selected)} object(s)",
+        mode=mode,
+        requested=list(names),
+        selected=selected,
+        active_object=active,
+        count=len(selected),
+        prompt="Use get_selection to inspect or object tools to act on the selection.",
+    )
+
+
+def set_selection(object_names: Sequence[str], mode: str = "replace", expected_selection_ref: object = _UNSET) -> dict:
+    """Require a valid single-target replacement whenever the caller supplies a reference."""
     names_error = _validate_object_names(object_names)
     if names_error:
         return names_error
+    guarded = expected_selection_ref is not _UNSET
+    if guarded and (
+        len(object_names) != 1
+        or mode != "replace"
+        or not isinstance(expected_selection_ref, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", expected_selection_ref)
+    ):
+        return skill_error("Invalid guarded selection", "Use one object, replace mode and its exact selection_ref.")
     mode_key = mode.lower()
     if mode_key not in _SELECTION_MODES:
         return skill_error("Invalid selection mode", f"Use one of: {', '.join(sorted(_SELECTION_MODES))}.")
 
     try:
         import bpy
+
+        if guarded:
+            with guarded_replacement(bpy, object_names[0], expected_selection_ref) as (selected_names, active):
+                return _selection_result(mode_key, object_names, selected_names, active)
 
         objects, missing = _objects_by_name(bpy, object_names)
         if missing:
@@ -145,19 +173,17 @@ def set_selection(object_names: Sequence[str], mode: str = "replace") -> dict:
         if objects:
             _set_active(bpy, objects[-1])
 
-        selected = _selected_objects(bpy)
-        return skill_success(
-            f"Selection updated: {len(selected)} object(s)",
-            mode=mode_key,
-            requested=list(object_names),
-            selected=[obj.name for obj in selected],
-            active_object=_active_object_name(bpy),
-            count=len(selected),
-            prompt="Use get_selection to inspect or object tools to act on the selection.",
-        )
+        selected_names = [obj.name for obj in _selected_objects(bpy)]
+        return _selection_result(mode_key, object_names, selected_names, _active_object_name(bpy))
+    except SelectionRestoreError:
+        return skill_error("Selection restoration unverified", "Check the active view layer before retrying.")
     except ImportError:
         return skill_error("Blender not available", "bpy could not be imported")
     except Exception as exc:
+        if guarded:
+            return skill_error(
+                "Guarded selection rejected", "Refresh the outliner and choose a selectable object in Object mode."
+            )
         return skill_exception(exc, message="Failed to set Blender selection")
 
 

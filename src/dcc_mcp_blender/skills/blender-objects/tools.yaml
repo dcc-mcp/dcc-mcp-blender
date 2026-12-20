@@ -139,10 +139,14 @@ tools:
       open_world_hint: false
 
   - name: set_selection
-    description: "Replace, add, remove, or toggle Blender object selection by object name."
+    description: >-
+      Replace, add, remove, or toggle selection by name. An expected_selection_ref
+      from list_objects with outliner enabled guards one exact replacement in
+      Object mode and verifies the selection and active object before success.
     source_file: scripts/set_selection.py
     execution: sync
     affinity: main
+    enforce_thread_affinity: true
     timeout_hint_secs: 0
     input_schema:
       type: object
@@ -161,7 +165,35 @@ tools:
           enum: [replace, add, remove, toggle]
           default: replace
           description: Selection update mode.
-    output_schema: *object_result_schema
+        expected_selection_ref:
+          type: string
+          minLength: 64
+          maxLength: 64
+          pattern: '^[0-9a-f]{64}$'
+          description: Use the selection_ref from the exact outliner row. Omit for ordinary name-based selection.
+      if:
+        required: [expected_selection_ref]
+      then:
+        properties:
+          object_names: {maxItems: 1}
+          mode: {const: replace}
+    output_schema:
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success: {type: boolean}
+        message: {type: string}
+        error: {type: [string, 'null']}
+        prompt: {type: string}
+        context:
+          type: object
+          properties:
+            mode: {type: string, enum: [replace, add, remove, toggle]}
+            requested: {type: array, items: {type: string}}
+            selected: {type: array, items: {type: string}}
+            active_object: {type: [string, 'null']}
+            count: {type: integer, minimum: 0}
     read_only: false
     destructive: false
     idempotent: false

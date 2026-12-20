@@ -80,6 +80,51 @@ class TestSceneSkillsE2E:
         assert rows[cube.name]["selected"] is True
         assert rows[copy.name]["selected"] is False
 
+    def test_outliner_selects_in_the_current_layer_without_touching_another_scene(self):
+        bpy.ops.mesh.primitive_cube_add()
+        cube = bpy.context.active_object
+        target = bpy.data.objects.new("Lamp / 支架", cube.data)
+        bpy.context.scene.collection.objects.link(target)
+        other = bpy.data.scenes.new("Other")
+        foreign = bpy.data.objects.new("Foreign", cube.data)
+        other.collection.objects.link(foreign)
+        other.view_layers[0].update()
+        foreign.select_set(True, view_layer=other.view_layers[0])
+        bpy.context.view_layer.update()
+
+        listing = load_skill("blender-scene", "list_objects")
+        rows = {row["name"]: row for row in listing.list_objects(outliner=True)["context"]["objects"]}
+        assert set(rows) == {cube.name, target.name}
+        assert rows[cube.name]["selected"] is True
+        assert rows[target.name]["selected"] is False
+
+        select = load_skill("blender-objects", "set_selection").set_selection
+        result = select([target.name], expected_selection_ref=rows[target.name]["selection_ref"])
+        assert result["success"] is True
+        assert result["context"]["selected"] == [target.name]
+        assert bpy.context.selected_objects == [target]
+        assert bpy.context.view_layer.objects.active == target
+        assert foreign.select_get(view_layer=other.view_layers[0])
+
+    def test_old_outliner_reference_cannot_select_a_same_name_replacement(self):
+        bpy.ops.mesh.primitive_cube_add()
+        active = bpy.context.active_object
+        original = bpy.data.objects.new("Handle", active.data)
+        bpy.context.scene.collection.objects.link(original)
+        bpy.context.view_layer.update()
+        listing = load_skill("blender-scene", "list_objects")
+        rows = listing.list_objects(outliner=True)["context"]["objects"]
+        ref = next(row["selection_ref"] for row in rows if row["name"] == original.name)
+        original.name = "Previous"
+        replacement = bpy.data.objects.new("Handle", active.data)
+        bpy.context.scene.collection.objects.link(replacement)
+        bpy.context.view_layer.update()
+
+        select = load_skill("blender-objects", "set_selection").set_selection
+        assert select(["Handle"], expected_selection_ref=ref)["success"] is False
+        assert bpy.context.selected_objects == [active]
+        assert bpy.context.view_layer.objects.active == active
+
     def test_new_scene_clears_objects(self):
         # Add something first
         bpy.ops.mesh.primitive_cube_add()
