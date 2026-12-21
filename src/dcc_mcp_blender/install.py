@@ -28,6 +28,7 @@ except ImportError:
     )
 
 from .__version__ import __version__
+from ._core_compat import is_compatible_core
 
 try:
     from dcc_mcp_core.deployment import install_sop_report_schema_version
@@ -249,7 +250,7 @@ def loads_public_report(value):
 DCC_TYPE = "blender"
 COMMAND = "dcc-mcp-blender"
 MIN_BLENDER_VERSION = (4, 5)
-MIN_CORE_VERSION = "0.22.2"
+MIN_CORE_VERSION = "0.22.6"
 STARTUP_SCRIPT_NAME = "dcc_mcp_blender_startup.py"
 DEFAULT_RECEIPT_PATH = Path.home() / ".dcc-mcp" / "receipts" / "blender.json"
 LIFECYCLE_COMMANDS = ("install", "status", "verify", "uninstall", "upgrade")
@@ -414,7 +415,7 @@ def _probe_python(python_path):
             "adapter_version_mismatch",
             "Target Python has adapter %r; expected %r." % (payload.get("adapter_version"), __version__),
         )
-    if _version_tuple(str(payload.get("core_version", ""))) < _version_tuple(MIN_CORE_VERSION):
+    if not is_compatible_core(str(payload.get("core_version", "")), MIN_CORE_VERSION):
         raise LifecycleError(
             INSTALL_EXIT_PREFLIGHT,
             "core_version",

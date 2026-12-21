@@ -254,7 +254,7 @@ Download the platform-specific ZIP from the GitHub Release and install it with
 [![GitHub release downloads](https://img.shields.io/github/downloads/dcc-mcp/dcc-mcp-blender/total.svg?label=release%20downloads)](https://github.com/dcc-mcp/dcc-mcp-blender/releases)
 [![GitHub Release](https://img.shields.io/github/v/release/dcc-mcp/dcc-mcp-blender.svg)](https://github.com/dcc-mcp/dcc-mcp-blender/releases)
 [![Coverage](https://img.shields.io/badge/coverage-pytest--cov-blue.svg)](https://github.com/dcc-mcp/dcc-mcp-blender/blob/main/pyproject.toml)
-[![dcc-mcp-core](https://img.shields.io/badge/dcc--mcp--core-%3E%3D0.22.2-blue.svg)](https://github.com/dcc-mcp/dcc-mcp-core)
+[![dcc-mcp-core](https://img.shields.io/badge/dcc--mcp--core-%3E%3D0.22.6-blue.svg)](https://github.com/dcc-mcp/dcc-mcp-core)
 [![Blender CI targets](https://img.shields.io/badge/Blender%20CI-4.5%20LTS%20%7C%205.2-orange.svg)](https://www.blender.org/download/)
 [![MCP](https://img.shields.io/badge/MCP-2025--03--26-purple.svg)](https://modelcontextprotocol.io/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -482,7 +482,9 @@ dcc_mcp_blender.stop_server()
 
 For multiple UI views, use [`acquire_server` and explicit server leases](docs/server-leases.md)
 so borrowed services are never stopped by a view. A broker retains creator
-ownership and retries pending cleanup on the host main thread.
+ownership and retries pending cleanup on the host main thread. For a read-only
+identity check, `dcc_mcp_blender.get_current_instance_id()` returns this
+service's registered UUID or `None`; it never starts or borrows a server.
 
 ### Gateway compatibility
 

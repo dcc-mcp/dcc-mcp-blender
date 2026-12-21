@@ -41,6 +41,21 @@ Pending owner release uses `CLOSING`; failed teardown uses `FAILED_CLEANUP`.
 `get_server()` exposes only a running `READY` instance. Constructor, skill
 registration, start, and stop execute outside the coordination lock.
 
+### Identify the current service without borrowing it
+
+Call `dcc_mcp_blender.get_current_instance_id()` when a view needs the canonical
+UUID string for the service in **this Blender process** but does not need to
+own its lifetime. Both the wheel and extension expose the same getter. It
+reads the registered ID under the manager's lock without waiting for another
+thread, starting a server, acquiring a lease, or searching for another host.
+
+`None` means there is no usable snapshot: startup or teardown is underway,
+the lock is busy, the server is stopped or unregistered, the ID is invalid,
+or the installed Core lacks `dcc_mcp_core.factory.snapshot_instance_id`.
+Leave the view unbound in that case; do not substitute a saved ID or another
+open Blender instance. A successful read is a point-in-time identity, **not**
+proof of continued liveness, readiness for a command, or authorization.
+
 ### Pending shutdown is an obligation
 
 An owner release returns `False` while borrows remain. The owner is still valid,

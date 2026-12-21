@@ -77,7 +77,7 @@ def test_core_dependency_range_is_pinned_to_the_020x_series():
     """A future Core minor must fail at install time, not inside the matrix."""
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
-    assert '"dcc-mcp-core>=0.22.2,<0.23.0"' in pyproject
+    assert '"dcc-mcp-core>=0.22.6,<0.23.0"' in pyproject
 
 
 def _core_constraint():
@@ -110,10 +110,10 @@ def test_packaging_resolver_ignores_releases_above_the_ceiling(monkeypatch):
     own dependency spec refuses to install next to.
     """
     module = _load_assemble_zip_module()
-    releases = ["0.22.1", "0.22.2", "0.22.5", "0.23.0", "0.23.3", "1.0.0"]
+    releases = ["0.22.5", "0.22.6", "0.22.7", "0.23.0", "0.23.3", "1.0.0"]
     monkeypatch.setattr(module, "_fetch_json", lambda url: {"releases": {name: [] for name in releases}})
 
-    assert module.resolve_core_version() == "0.22.5"
+    assert module.resolve_core_version() == "0.22.7"
 
 
 def test_preloaded_core_below_floor_is_rejected():
@@ -126,7 +126,76 @@ def test_preloaded_core_below_floor_is_rejected():
 def test_preloaded_core_at_floor_is_accepted():
     from dcc_mcp_blender._core_compat import require_compatible_core
 
-    require_compatible_core("0.22.2", module_path="/extension/site-packages/dcc_mcp_core")
+    require_compatible_core("0.22.6", module_path="/extension/site-packages/dcc_mcp_core")
+
+
+@pytest.mark.parametrize("version", ["0.22.6a1", "0.22.6b1", "0.22.6rc1", "0.22.6-rc1", "0.22.6.dev1"])
+def test_preloaded_core_prerelease_below_floor_is_rejected(version):
+    from dcc_mcp_blender._core_compat import require_compatible_core
+
+    with pytest.raises(RuntimeError, match="preloaded dcc-mcp-core"):
+        require_compatible_core(version, module_path="/host/site-packages/dcc_mcp_core")
+
+
+@pytest.mark.parametrize("version", ["0.22.6.0", "0.22.6.post1", "0.22.6+local", "0.22.7rc1", "0.22.7.dev1"])
+def test_preloaded_core_versions_above_floor_are_accepted(version):
+    from dcc_mcp_blender._core_compat import require_compatible_core
+
+    require_compatible_core(version, module_path="/extension/site-packages/dcc_mcp_core")
+
+
+@pytest.mark.parametrize("version", ["0.22.6a1", "0.22.6rc1", "0.22.6.dev1", "0.22.5", "not-a-version", ""])
+def test_installer_rejects_core_prerelease_or_invalid_below_floor(monkeypatch, version):
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from dcc_mcp_blender import __version__, install
+
+    payload = json.dumps(
+        {
+            "python_version": "3.11.0",
+            "site_packages": "/site-packages",
+            "adapter_version": __version__,
+            "core_version": version,
+        }
+    )
+    monkeypatch.setattr(
+        install.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, stdout=payload, stderr=""),
+    )
+
+    with pytest.raises(install.LifecycleError) as exc_info:
+        install._probe_python(Path(sys.executable))
+    assert exc_info.value.reason == "core_version_unsupported"
+
+
+@pytest.mark.parametrize("version", ["0.22.6", "0.22.6.0", "0.22.6.post1", "0.22.6+local", "0.22.7rc1"])
+def test_installer_accepts_core_at_or_above_floor(monkeypatch, version):
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from dcc_mcp_blender import __version__, install
+
+    payload = json.dumps(
+        {
+            "python_version": "3.11.0",
+            "site_packages": "/site-packages",
+            "adapter_version": __version__,
+            "core_version": version,
+        }
+    )
+    monkeypatch.setattr(
+        install.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, stdout=payload, stderr=""),
+    )
+
+    assert install._probe_python(Path(sys.executable))["core_version"] == version
 
 
 def test_ci_exposes_a_core_latest_compatibility_job():
