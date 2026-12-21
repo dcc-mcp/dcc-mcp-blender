@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.34](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.33...v0.2.34) (2026-12-21)
+
+
+### Features
+
+* expose the current Blender service UUID without borrowing it ([#394](https://github.com/dcc-mcp/dcc-mcp-blender/issues/394)) ([f2c620c](https://github.com/dcc-mcp/dcc-mcp-blender/commit/f2c620c2054f4b6a9db720b450a1b8d0f930f8ad))
+* guard Blender selections with current scene object references ([#409](https://github.com/dcc-mcp/dcc-mcp-blender/issues/409)) ([68af3b8](https://github.com/dcc-mcp/dcc-mcp-blender/commit/68af3b8fbccbca6c4581c1d776b5a5cf414a31ba))
+
 ## [0.2.33](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.32...v0.2.33) (2026-12-20)
 
 
