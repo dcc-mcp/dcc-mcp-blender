@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 from dcc_mcp_core.skill import skill_error, skill_exception, skill_success
 
-from ._guarded_selection import outliner_rows
+from ._guarded_selection import _active_uid, _reference, _selected, _selection, _unique_object
 
 
 def _main_context(bpy: Any) -> Any:
@@ -19,10 +19,13 @@ def _main_context(bpy: Any) -> Any:
 
 
 def _view_area(context: Any) -> Optional[Any]:
+    area = getattr(context, "area", None)
+    if area is not None and getattr(area, "type", None) == "VIEW_3D":
+        return area
     window = getattr(context, "window", None)
     screen = getattr(window, "screen", None)
-    areas = [area for area in getattr(screen, "areas", ()) if area.type == "VIEW_3D"]
-    return max(areas, key=lambda area: area.width * area.height, default=None)
+    areas = [item for item in getattr(screen, "areas", ()) if getattr(item, "type", None) == "VIEW_3D"]
+    return max(areas, key=lambda item: item.width * item.height, default=None)
 
 
 def frame_selected(object_name: str, expected_selection_ref: str) -> dict:
@@ -33,22 +36,31 @@ def frame_selected(object_name: str, expected_selection_ref: str) -> dict:
         return skill_error("Invalid selection_ref", "Use the exact selection_ref from list_objects.")
     try:
         import bpy
+        from mathutils import Vector
 
         context = _main_context(bpy)
         if context.mode != "OBJECT":
             return skill_error("Viewport framing rejected", "Blender must be in Object mode.")
-        layer = context.view_layer
-        target = layer.objects.get(object_name)
-        if target is None or target.hide_viewport or target.hide_select:
+        scene, layer = context.scene, context.view_layer
+        # Bind the reference to the same unique native object the outliner lists.
+        try:
+            target = _unique_object(scene.objects, object_name)
+        except ValueError:
             return skill_error("Viewport framing rejected", "The object is unavailable in the active view layer.")
-        selected = [obj for obj in layer.objects if obj.select_get()]
-        if selected != [target] or layer.objects.active != target:
-            return skill_error("Viewport framing rejected", "Selection changed before viewport framing.")
-        rows = [row for row in outliner_rows(bpy, None) if row["name"] == object_name]
-        if len(rows) != 1 or not hmac.compare_digest(rows[0]["selection_ref"], expected_selection_ref):
+        if not hmac.compare_digest(_reference(scene, layer, target), expected_selection_ref):
             return skill_error("Stale object reference", "Refresh the Blender scene and select the object again.")
-
-        from mathutils import Vector
+        try:
+            member = _unique_object(layer.objects, object_name)
+        except ValueError:
+            return skill_error("Viewport framing rejected", "The object is unavailable in the active view layer.")
+        if member.session_uid != target.session_uid or target.mode != "OBJECT":
+            return skill_error("Viewport framing rejected", "The object is unavailable in the active view layer.")
+        if target.hide_viewport or target.hide_select or not target.visible_get(view_layer=layer):
+            return skill_error("Viewport framing rejected", "The object is unavailable in the active view layer.")
+        if _selection(layer).keys() != {target.session_uid} or _active_uid(layer.objects.active) != target.session_uid:
+            return skill_error("Viewport framing rejected", "Selection changed before viewport framing.")
+        if not _selected(target, layer):
+            return skill_error("Viewport framing rejected", "Selection changed before viewport framing.")
 
         area = _view_area(context)
         if area is None:
@@ -67,22 +79,44 @@ def frame_selected(object_name: str, expected_selection_ref: str) -> dict:
         ):
             return skill_error("Viewport framing unavailable", "The active 3D View cannot be framed safely.")
 
-        points = [target.matrix_world @ Vector(corner) for corner in target.bound_box]
+        box = getattr(target, "bound_box", None)
+        if not box:
+            return skill_error("Viewport framing unavailable", "The object has no bounding box.")
+        if not all(math.isfinite(float(value)) for corner in box for value in corner):
+            return skill_error("Viewport framing unavailable", "The object bounds are not finite.")
+        points = [target.matrix_world @ Vector(corner) for corner in box]
         center = sum(points, Vector()) / len(points)
         radius = max((point - center).length for point in points)
         if not radius:
             center = target.matrix_world.translation.copy()
         aspect = max(region.width, region.height) / max(1, min(region.width, region.height))
         distance = max(0.01, radius * 1.15 * math.hypot(1, aspect * space.lens / 18)) if radius else view.view_distance
-        if not all(math.isfinite(value) for value in (*center, distance)):
+        if not all(math.isfinite(value) for value in (*center, radius, distance)) or distance <= 0:
             return skill_error("Viewport framing unavailable", "The object bounds are not finite.")
 
+        clip_start, clip_end = float(space.clip_start), float(space.clip_end)
+        if not (math.isfinite(clip_start) and math.isfinite(clip_end) and 0 < clip_start < clip_end):
+            return skill_error("Viewport framing unavailable", "The active 3D View clip range is invalid.")
+        # Keep the whole bounding sphere between the near and far clip planes.
+        near_distance = max(0.01, distance - radius)
+        far_distance = distance + radius
+        if near_distance <= clip_start or far_distance >= clip_end:
+            return skill_error(
+                "Viewport framing unavailable",
+                "The object does not fit inside the active 3D View clip range.",
+            )
+
+        selection_before = set(_selection(layer))
+        active_before = _active_uid(layer.objects.active)
         view.view_location = center
         view.view_distance = distance
         actual_center = view.view_location.copy()
         actual_distance = float(view.view_distance)
-        if (actual_center - center).length > max(1e-5, radius * 1e-4) or not math.isclose(
-            actual_distance, distance, rel_tol=1e-4
+        if (
+            (actual_center - center).length > max(1e-5, radius * 1e-4)
+            or not math.isclose(actual_distance, distance, rel_tol=1e-4)
+            or set(_selection(layer)) != selection_before
+            or _active_uid(layer.objects.active) != active_before
         ):
             return skill_error("Viewport framing unconfirmed", "Blender did not confirm the new viewport state.")
         region.tag_redraw()
@@ -101,5 +135,5 @@ def frame_selected(object_name: str, expected_selection_ref: str) -> dict:
                 },
             },
         )
-    except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError) as exc:
+    except (AttributeError, ReferenceError, RuntimeError, TypeError, ValueError, ZeroDivisionError) as exc:
         return skill_exception(exc, message="Failed to frame Blender object")
