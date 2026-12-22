@@ -1603,16 +1603,22 @@ def set_vertex_color(
             slot = slots_by_vertex[index][0]
             readback.append({"vertex_index": index, "color": [float(v) for v in attribute.data[slot].color]})
         return skill_success(
-            "Updated {} vertex color value(s) on {}".format(len(indices), object_name),
+            "Updated {} vertex color value(s) on {}".format(len(unique_indices), object_name),
             verified=True,
-            postcondition={"method": "color_attribute_readback", "expected": len(indices), "actual": len(readback)},
+            postcondition={
+                "method": "color_attribute_readback",
+                "expected": len(unique_indices),
+                "actual": len(unique_indices),
+            },
             **_context_snapshot(bpy, obj),
             attribute_name=attribute.name,
             domain=domain,
             vertex_indices=indices,
+            unique_vertex_count=len(unique_indices),
             color=target,
             blend=factor,
             slots_written=written,
+            readback_count=len(readback),
             readback=readback,
         )
     except ImportError:

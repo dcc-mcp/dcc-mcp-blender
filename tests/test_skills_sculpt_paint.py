@@ -507,6 +507,18 @@ def test_bounded_paint_data_edits():
     assert color["success"] is True
     assert color["context"]["slots_written"] >= 2
     assert color["context"]["readback"][0]["color"] == pytest.approx([1, 0, 0, 1])
+    assert color["context"]["unique_vertex_count"] == 2
+    assert color["postcondition"]["expected"] == 2
+    assert color["postcondition"]["actual"] == 2
+
+    # Duplicated indices are processed once; counts follow unique vertices.
+    dedup = _call("set_vertex_color", bpy, object_name=obj.name, vertex_indices=[0, 0], color=[0, 1, 0, 1])
+    assert dedup["success"] is True
+    assert dedup["context"]["unique_vertex_count"] == 1
+    assert dedup["postcondition"]["expected"] == 1
+    assert dedup["postcondition"]["actual"] == 1
+    assert dedup["context"]["readback_count"] == 1
+    assert "Updated 1 vertex color value(s)" in dedup["message"]
 
     wrong = _call("set_vertex_weight", bpy, object_name=obj.name, vertex_indices=[0], group_name="Arm", weight=0.5)
     assert wrong["success"] is False
