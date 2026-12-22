@@ -51,11 +51,11 @@ def test_native_sculpt_capabilities_setup_masks_and_multires(mesh):
 
     clamped = _skill("set_sculpt_detail")(object_name=mesh.name, detail_size=0.05)
     assert clamped["success"] is False
-    assert "detail_size" in clamped["context"]["unsupported"]
+    assert clamped["context"]["errors"][0]["error"]["context"]["actual"] == pytest.approx(0.5)
 
-    detail = _skill("set_sculpt_detail")(object_name=mesh.name, detail_percent=35.0)
+    detail = _skill("set_sculpt_detail")(object_name=mesh.name, detail_percent=35.1)
     assert detail["success"] is True
-    assert detail["context"]["settings"]["detail_percent"]["value"] == pytest.approx(35.0)
+    assert detail["context"]["settings"]["detail_percent"]["value"] == pytest.approx(35.1, abs=1e-4)
 
     # Legacy dyntopo toggle reports an explicit capability failure on Blender 5.x.
     legacy = _skill("set_sculpt_detail")(object_name=mesh.name, use_dyntopo=True)
@@ -118,7 +118,7 @@ def test_native_remesh_and_paint_data(mesh):
 
     color = _skill("set_vertex_color")(object_name=mesh.name, vertex_indices=[0], color=[1, 0, 0, 1])
     assert color["success"] is True
-    assert color["context"]["loops_written"] >= 1
+    assert color["context"]["slots_written"] >= 1
     assert color["context"]["readback"][0]["color"] == pytest.approx([1.0, 0.0, 0.0, 1.0])
 
     state = _skill("get_paint_state")(object_name=mesh.name)
@@ -126,10 +126,6 @@ def test_native_remesh_and_paint_data(mesh):
     assert len(state["context"]["paint_data"]["color_attributes"]) >= 1
     assert state["context"]["active_mode"] == "VERTEX_PAINT"
     assert state["context"]["object_name"] == mesh.name
-
-    # Paint mask synchronization is version-gated; Blender 5.1 removed the toggle.
-    mask = _skill("set_paint_mask")(object_name=mesh.name, mask_sync="MASK")
-    assert mask["success"] is False
 
     assert _skill("enter_paint_mode")(object_name=mesh.name, paint_mode="WEIGHT_PAINT")["success"] is True
     weight = _skill("set_vertex_weight")(
@@ -150,3 +146,12 @@ def test_native_remesh_and_paint_data(mesh):
     assert pixel["context"]["color"] == pytest.approx([0.0, 1.0, 0.0, 1.0])
     x, y = pixel["context"]["pixel"]
     assert image.pixels[(y * image.size[0] + x) * 4 + 1] == pytest.approx(1.0)
+
+    # Paint mask synchronization is version-gated; check it in TEXTURE_PAINT.
+    mask = _skill("set_paint_mask")(object_name=mesh.name, mask_sync="MASK")
+    if bpy.app.version < (5, 0, 0):
+        assert mask["success"] is True
+        assert mask["context"]["applied"]["mask_sync"] == "MASK"
+    else:
+        assert mask["success"] is False
+        assert mask["message"] == "Paint mask synchronization unavailable"

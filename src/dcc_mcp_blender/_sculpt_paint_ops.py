@@ -8,6 +8,7 @@ discovered from live RNA and reported with capability information.
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,6 +20,14 @@ MODE_GROUPS = {
     "VERTEX_PAINT": "vertex_paint",
     "WEIGHT_PAINT": "weight_paint",
     "TEXTURE_PAINT": "image_paint",
+}
+# Paint visibility operators moved from bpy.ops.sculpt to bpy.ops.paint in
+# Blender 5.x. Action -> (namespace, operator name).
+VISIBILITY_OPERATORS = {
+    "hide": ("paint", "hide_show"),
+    "show": ("paint", "hide_show"),
+    "show_all": ("paint", "hide_show_all"),
+    "invert": ("paint", "visibility_invert"),
 }
 
 # Canonical names -> candidate live RNA property names (current to legacy).
@@ -60,6 +69,19 @@ def _resolve_property(container: Any, aliases: tuple[str, ...]) -> str | None:
     return next((name for name in aliases if hasattr(container, name)), None)
 
 
+def _has_operator(bpy: Any, namespace: str, name: str) -> bool:
+    """Check operator existence without bpy's permissive dynamic proxy."""
+    return name in dir(getattr(bpy.ops, namespace, None))
+
+
+def _property_writable(container: Any, prop: str) -> bool:
+    rna = getattr(getattr(container, "bl_rna", None), "properties", None)
+    if rna is None:
+        return True  # mocks without RNA: fall back to the legacy assumption
+    item = rna.get(prop)
+    return item is None or not item.is_readonly
+
+
 def _capabilities(bpy: Any) -> dict:
     """Report sculpt property support and available operators on this build."""
     sculpt = _sculpt_settings(bpy)
@@ -69,27 +91,27 @@ def _capabilities(bpy: Any) -> dict:
         properties[canonical] = {
             "available": prop is not None,
             "property": prop,
-            "writable": prop is not None and canonical not in SCULPT_READONLY_PROPERTIES,
+            "writable": prop is not None
+            and canonical not in SCULPT_READONLY_PROPERTIES
+            and _property_writable(sculpt, prop),
             "aliases": list(aliases),
         }
-    object_ops = getattr(bpy.ops, "object", None)
-    sculpt_ops = getattr(bpy.ops, "sculpt", None)
-    paint_ops = getattr(bpy.ops, "paint", None)
     image_paint = getattr(bpy.context.scene.tool_settings, "image_paint", None)
     return {
         "blender_version": _version_tuple(bpy),
         "properties": properties,
         "operators": {
-            "voxel_remesh": hasattr(object_ops, "voxel_remesh"),
-            "multires_subdivide": hasattr(object_ops, "multires_subdivide"),
-            "sculpt_mask_init": hasattr(sculpt_ops, "mask_init"),
-            "sculpt_face_sets_create": hasattr(sculpt_ops, "face_sets_create"),
-            "paint_mask_flood_fill": hasattr(paint_ops, "mask_flood_fill"),
+            "voxel_remesh": _has_operator(bpy, "object", "voxel_remesh"),
+            "multires_subdivide": _has_operator(bpy, "object", "multires_subdivide"),
+            "sculpt_mask_init": _has_operator(bpy, "sculpt", "mask_init"),
+            "sculpt_face_sets_create": _has_operator(bpy, "sculpt", "face_sets_create"),
+            "paint_mask_flood_fill": _has_operator(bpy, "paint", "mask_flood_fill"),
         },
         "image_paint_mask_sync": hasattr(image_paint, "masking"),
         "notes": [
             "Blender 5.x uses asset-backed brushes and sculpt masks via mesh attributes or paint operators; "
             "legacy toggles such as use_dyntopo and use_paint_mask are reported as unavailable when absent.",
+            "Active brush is read-only in Blender 5.x; selection uses the brush asset API when available.",
         ],
     }
 
@@ -157,26 +179,123 @@ def _brush_info(bpy: Any, mode: str = "SCULPT") -> dict:
     tool_settings = getattr(bpy.context.scene.tool_settings, group, None)
     brush = getattr(tool_settings, "brush", None) if tool_settings else None
     if brush is None:
-        return {"name": None, "sculpt_tool": getattr(brush, "sculpt_tool", None), "available": False}
+        return {"name": None, "sculpt_tool": None, "available": False, "selection": "read-only"}
     return {
         "name": brush.name,
-        "sculpt_tool": getattr(brush, "sculpt_tool", None),
+        "sculpt_tool": _brush_type(brush, mode),
         "size": getattr(brush, "size", None),
         "strength": getattr(brush, "strength", None),
         "available": True,
+        "selection": "read-only" if not _property_writable(tool_settings, "brush") else "writable",
     }
 
 
+def _brush_type(brush: Any, mode: str = "SCULPT") -> str | None:
+    """Return the brush's mode-specific tool type across Blender versions."""
+    candidates = {
+        "SCULPT": ("sculpt_brush_type", "sculpt_tool"),
+        "VERTEX_PAINT": ("vertex_brush_type", "sculpt_tool"),
+        "WEIGHT_PAINT": ("weight_brush_type", "sculpt_tool"),
+        "TEXTURE_PAINT": ("image_brush_type", "sculpt_tool"),
+    }.get(mode, ("sculpt_brush_type", "sculpt_tool"))
+    for name in candidates:
+        value = getattr(brush, name, None)
+        if value is not None:
+            return value
+    return None
+
+
 def _available_brushes(bpy: Any) -> list[dict]:
-    """List brushes in the current Blender file, including asset-backed ones."""
+    """List sculpt brushes in the current Blender file, including asset-backed ones."""
     brushes = getattr(bpy.data, "brushes", None)
     if brushes is None:
         return []
-    return [
-        {"name": brush.name, "sculpt_tool": getattr(brush, "sculpt_tool", None)}
-        for brush in brushes
-        if getattr(brush, "sculpt_tool", None) is not None
-    ]
+    result = []
+    for brush in brushes:
+        tool_type = _brush_type(brush)
+        if tool_type is None:
+            continue
+        asset_ref = getattr(brush, "library_weak_reference", None)
+        entry = {
+            "name": brush.name,
+            "sculpt_tool": tool_type,
+            "is_asset": bool(getattr(brush, "asset_data", None)),
+            "asset_library_type": getattr(asset_ref, "asset_library_type", None),
+            "asset_library_identifier": getattr(asset_ref, "asset_library_identifier", None),
+            "relative_asset_identifier": getattr(asset_ref, "relative_asset_identifier", None),
+        }
+        result.append(entry)
+    return result
+
+
+def _select_brush(bpy: Any, brush_name: str) -> tuple[dict | None, dict | None]:
+    """Select an active brush, supporting Blender 5.x read-only Paint.brush."""
+    sculpt = _sculpt_settings(bpy)
+    brush = bpy.data.brushes.get(brush_name)
+    if brush is None:
+        return None, skill_error(
+            "Sculpt brush not found",
+            "No brush named '{}' is loaded in this Blender session.".format(brush_name),
+            brush=brush_name,
+            available_brushes=_available_brushes(bpy),
+        )
+    actual = getattr(getattr(sculpt, "brush", None), "name", None)
+    if actual == brush_name:
+        return {"method": "already_active", "name": actual}, None
+    if _property_writable(sculpt, "brush"):
+        sculpt.brush = brush
+        actual = getattr(sculpt.brush, "name", None)
+        if actual != brush_name:
+            return None, skill_error(
+                "Brush selection failed",
+                "Requested '{}' but active brush is '{}'.".format(brush_name, actual),
+                brush=brush_name,
+            )
+        return {"method": "direct", "name": actual}, None
+    # Blender 5.x: Paint.brush is read-only; brush assets are activated via
+    # bpy.ops.brush.asset_activate using the brush's weak library reference.
+    ref = getattr(brush, "library_weak_reference", None)
+    if ref is None or not getattr(brush, "asset_data", None):
+        return None, skill_error(
+            "Brush selection unavailable",
+            "'{}' is not a usable brush asset in this Blender session.".format(brush_name),
+            brush=brush_name,
+            available_brushes=_available_brushes(bpy),
+        )
+    if not _has_operator(bpy, "brush", "asset_activate"):
+        return None, skill_error(
+            "Brush selection unavailable",
+            "This Blender build exposes neither a writable brush property nor brush.asset_activate.",
+            brush=brush_name,
+        )
+    result = bpy.ops.brush.asset_activate(
+        asset_library_type=ref.asset_library_type,
+        asset_library_identifier=ref.asset_library_identifier,
+        relative_asset_identifier=ref.relative_asset_identifier,
+    )
+    if "FINISHED" not in result:
+        return None, skill_error("Brush selection failed", "Blender returned {}.".format(result), brush=brush_name)
+    actual = getattr(sculpt.brush, "name", None)
+    if actual != brush_name:
+        return None, skill_error(
+            "Brush selection failed",
+            "Requested '{}' but active brush is '{}'.".format(brush_name, actual),
+            brush=brush_name,
+        )
+    return {"method": "asset_activate", "name": actual}, None
+
+
+def _values_close(actual: Any, expected: Any, prop_rna: Any = None) -> bool:
+    if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
+        # Blender RNA stores floats as 32-bit C floats; allow float precision
+        # error (near the bound or zero) while still catching real clamping.
+        tolerance = 1e-5 * max(1.0, abs(float(expected)))
+        if prop_rna is not None:
+            for bound in (getattr(prop_rna, "hard_min", None), getattr(prop_rna, "hard_max", None)):
+                if isinstance(bound, (int, float)) and abs(float(expected) - float(bound)) <= tolerance:
+                    return True
+        return math.isclose(float(actual), float(expected), rel_tol=1e-5, abs_tol=tolerance)
+    return actual == expected
 
 
 def _set_sculpt_property(bpy: Any, canonical: str, value: Any) -> tuple[str | None, dict | None]:
@@ -198,15 +317,18 @@ def _set_sculpt_property(bpy: Any, canonical: str, value: Any) -> tuple[str | No
             property=canonical,
             blender_version=_version_tuple(bpy),
         )
+    if not _property_writable(sculpt, prop):
+        return None, skill_error(
+            "Sculpt property is not writable",
+            "'{}' is read-only on tool_settings.sculpt in this Blender build.".format(prop),
+            property=canonical,
+            blender_version=_version_tuple(bpy),
+        )
     setattr(sculpt, prop, value)
     current = getattr(sculpt, prop)
-    expected = float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else value
-    if (
-        isinstance(current, (int, float))
-        and isinstance(expected, (int, float))
-        and abs(float(current) - expected) > 1e-6
-    ):
-        prop_rna = sculpt.bl_rna.properties.get(prop)
+    prop_rna = getattr(getattr(sculpt, "bl_rna", None), "properties", None)
+    prop_rna = prop_rna.get(prop) if prop_rna is not None else None
+    if not _values_close(current, value, prop_rna):
         bounds = ""
         if prop_rna is not None:
             bounds = " (allowed range [{}, {}])".format(prop_rna.hard_min, prop_rna.hard_max)
@@ -220,9 +342,31 @@ def _set_sculpt_property(bpy: Any, canonical: str, value: Any) -> tuple[str | No
     return prop, None
 
 
+def _apply_temp_modifier(bpy: Any, obj: Any, modifier: Any) -> tuple[dict | None, dict | None]:
+    """Apply a temporary modifier and always remove it on failure or exception."""
+    try:
+        result = bpy.ops.object.modifier_apply(modifier=modifier.name)
+        if "FINISHED" not in result:
+            obj.modifiers.remove(modifier)
+            return None, skill_error("Modifier apply failed", "Blender returned {}.".format(result))
+        return {"method": "modifier_apply", "modifier_name": modifier.name}, None
+    except Exception as exc:
+        if modifier.name in obj.modifiers:
+            obj.modifiers.remove(modifier)
+        return None, skill_exception(exc, message="Modifier apply failed on {}".format(obj.name))
+
+
+def _find_multires(obj: Any) -> Any | None:
+    """Find any MULTIRES modifier regardless of its user-assigned name."""
+    named = obj.modifiers.get(MULTIRES_MODIFIER)
+    if named is not None and getattr(named, "type", None) == "MULTIRES":
+        return named
+    return next((mod for mod in obj.modifiers if getattr(mod, "type", None) == "MULTIRES"), None)
+
+
 def _multires_modifier(obj: Any) -> tuple[Any, dict | None]:
-    modifier = obj.modifiers.get(MULTIRES_MODIFIER)
-    if modifier is None or modifier.type != "MULTIRES":
+    modifier = _find_multires(obj)
+    if modifier is None:
         return None, skill_error(
             "Multiresolution modifier not found",
             "'{}' has no MULTIRES modifier. Use add_multires first.".format(obj.name),
@@ -362,17 +506,9 @@ def enter_sculpt_mode(object_name: str, brush: str | None = None) -> dict:
             return error
         _activate_object(bpy, obj)
         _set_mode(bpy, obj, "SCULPT")
+        brush_selection = None
         if brush is not None:
-            brush_obj = bpy.data.brushes.get(brush)
-            if brush_obj is None:
-                return skill_error(
-                    "Sculpt brush not found",
-                    "No brush named '{}' is loaded in this Blender session.".format(brush),
-                    object_name=object_name,
-                    brush=brush,
-                    available_brushes=_available_brushes(bpy),
-                )
-            prop, error = _set_sculpt_property(bpy, "brush", brush_obj)
+            brush_selection, error = _select_brush(bpy, brush)
             if error:
                 return error
         return skill_success(
@@ -382,6 +518,7 @@ def enter_sculpt_mode(object_name: str, brush: str | None = None) -> dict:
             postcondition={"method": "object_mode_readback", "expected": "SCULPT", "actual": obj.mode},
             **_context_snapshot(bpy, obj),
             brush=_brush_info(bpy, "SCULPT"),
+            brush_selection=brush_selection,
             capabilities=_capabilities(bpy),
         )
     except ImportError:
@@ -449,7 +586,7 @@ def set_sculpt_settings(
     symmetry_x: bool | None = None,
     symmetry_y: bool | None = None,
     symmetry_z: bool | None = None,
-    symmetry_feather: float | None = None,
+    symmetry_feather: bool | None = None,
     use_cavity: bool | None = None,
     detail_size: float | None = None,
     detail_percent: float | None = None,
@@ -467,16 +604,11 @@ def set_sculpt_settings(
         if error:
             return error
         updates: dict[str, Any] = {}
+        brush_selection = None
         if brush is not None:
-            brush_obj = bpy.data.brushes.get(brush)
-            if brush_obj is None:
-                return skill_error(
-                    "Sculpt brush not found",
-                    "No brush named '{}' is loaded in this Blender session.".format(brush),
-                    brush=brush,
-                    available_brushes=_available_brushes(bpy),
-                )
-            updates["brush"] = brush_obj
+            brush_selection, error = _select_brush(bpy, brush)
+            if error:
+                return error
         for key, value in (
             ("use_symmetry_x", symmetry_x),
             ("use_symmetry_y", symmetry_y),
@@ -496,7 +628,11 @@ def set_sculpt_settings(
             if not isinstance(settings, dict):
                 return skill_error("Invalid settings", "settings must be an object of sculpt property names.")
             for key, value in settings.items():
-                if key in SCULPT_PROPERTY_ALIASES:
+                if key == "brush":
+                    brush_selection, error = _select_brush(bpy, value)
+                    if error:
+                        return error
+                elif key in SCULPT_PROPERTY_ALIASES:
                     updates[key] = value
                 else:
                     return skill_error(
@@ -505,27 +641,22 @@ def set_sculpt_settings(
                         property=key,
                         supported=sorted(SCULPT_PROPERTY_ALIASES),
                     )
-        if not updates:
+        if not updates and brush_selection is None:
             return skill_error("No settings provided", "Provide at least one sculpt setting to update.")
 
         applied: dict[str, dict] = {}
-        unsupported: list[str] = []
+        errors: list[dict] = []
         for key, value in updates.items():
             prop, error = _set_sculpt_property(bpy, key, value)
             if error:
-                unsupported.append(key)
+                errors.append({"property": key, "error": error})
                 continue
-            actual = getattr(_sculpt_settings(bpy), prop)
-            if key == "brush" and actual is not None:
-                actual = actual.name
-            applied[key] = {"property": prop, "value": actual}
-        if unsupported:
+            applied[key] = {"property": prop, "value": getattr(_sculpt_settings(bpy), prop)}
+        if errors:
             return skill_error(
                 "Sculpt properties unavailable",
-                "This Blender version does not expose writable properties for: {}.".format(
-                    ", ".join(sorted(unsupported))
-                ),
-                unsupported=unsupported,
+                "Could not apply: {}.".format(", ".join(sorted(item["property"] for item in errors))),
+                errors=errors,
                 applied=applied,
                 blender_version=_version_tuple(bpy),
             )
@@ -536,6 +667,7 @@ def set_sculpt_settings(
             **_context_snapshot(bpy, obj),
             settings=applied,
             brush=_brush_info(bpy, "SCULPT"),
+            brush_selection=brush_selection,
         )
     except ImportError:
         return skill_error("Blender not available", "bpy could not be imported")
@@ -581,9 +713,11 @@ def set_sculpt_mask(
                 for item in layer.data:
                     item.value = 0.0
             else:
-                result = getattr(bpy.ops.sculpt, "mask_init", None)
-                if result is None or "FINISHED" not in result():
-                    return skill_error("Mask clear failed", "No mask layer and mask_init is unavailable.")
+                # An absent mask is already clear; mask_init defaults to
+                # RANDOM_PER_VERTEX and would introduce random masking.
+                layer = _ensure_mask_layer(obj)
+                for item in layer.data:
+                    item.value = 0.0
         elif action == "invert":
             layer = _ensure_mask_layer(obj)
             for item in layer.data:
@@ -605,11 +739,13 @@ def set_sculpt_mask(
                 else:
                     layer.data[index].value = max(0.0, current - delta)
         elif action == "flood_fill":
-            operator = getattr(bpy.ops.paint, "mask_flood_fill", None)
-            if operator is None:
+            if not _has_operator(bpy, "paint", "mask_flood_fill"):
                 return skill_error("Mask flood fill unavailable", "bpy.ops.paint.mask_flood_fill is unavailable.")
-            kwargs = {"value": "SET" if value is not None and value >= 0.5 else "CLEAR"}
-            result = operator(mode="VALUE", **kwargs)
+            if not 0.0 <= float(value if value is not None else 1.0) <= 1.0:
+                return skill_error("Invalid value", "value must be in [0, 1].")
+            # Blender's mask_flood_fill.value is a FLOAT in [0, 1]; pass it
+            # through so fractional mask values are preserved.
+            result = bpy.ops.paint.mask_flood_fill(mode="VALUE", value=float(value if value is not None else 1.0))
             if "FINISHED" not in result:
                 return skill_error("Mask flood fill failed", "Blender returned {}.".format(result))
         else:
@@ -706,26 +842,52 @@ def set_sculpt_visibility(object_name: str, action: str) -> dict:
         obj, error = _require_mesh(bpy, object_name, expected_mode="SCULPT")
         if error:
             return error
-        op_name = {
-            "hide": "hide_area",
-            "show": "show_area",
-            "show_all": "show_all",
-            "invert": "visibility_invert",
-        }.get(action)
-        if op_name is None:
+        target = VISIBILITY_OPERATORS.get(action)
+        if target is None:
             return skill_error(
                 "Invalid visibility action",
                 "action must be one of: hide, show, show_all, invert.",
                 action=action,
             )
-        operator = getattr(bpy.ops.sculpt, op_name, None)
-        if operator is None:
+        namespace, op_name = target
+        if not _has_operator(bpy, namespace, op_name):
             return skill_error(
                 "Visibility operator unavailable",
-                "This Blender build does not expose bpy.ops.sculpt.{}.".format(op_name),
+                "This Blender build does not expose bpy.ops.{}.{}.".format(namespace, op_name),
                 blender_version=_version_tuple(bpy),
             )
-        result = operator()
+        # paint.hide_show / hide_show_all / visibility_invert require an
+        # interactive 3D view for their viewport gesture; background execution
+        # is unsafe, so report a precondition error instead of crashing Blender.
+        kwargs = {}
+        if op_name in ("hide_show", "hide_show_all"):
+            kwargs = {"action": "HIDE" if action == "hide" else "SHOW"}
+        if op_name == "hide_show":
+            kwargs.update(xmin=0, xmax=0, ymin=0, ymax=0, wait_for_input=False)
+        operator = getattr(getattr(bpy.ops, namespace), op_name)
+        if getattr(getattr(bpy, "app", None), "background", False):
+            return skill_error(
+                "Interactive viewport required",
+                "bpy.ops.{}.{} requires an interactive 3D viewport; "
+                "edit the .sculpt_hide attribute directly in background mode.".format(namespace, op_name),
+                blender_version=_version_tuple(bpy),
+            )
+        area = next((item for item in getattr(bpy.context.screen, "areas", []) if item.type == "VIEW_3D"), None)
+        region = next((item for item in area.regions if item.type == "WINDOW"), None) if area is not None else None
+        if area is None or region is None:
+            return skill_error(
+                "Visibility viewport unavailable",
+                "bpy.ops.{}.{} requires a VIEW_3D area and WINDOW region.".format(namespace, op_name),
+                blender_version=_version_tuple(bpy),
+            )
+        with bpy.context.temp_override(area=area, region=region):
+            if not operator.poll():
+                return skill_error(
+                    "Visibility precondition failed",
+                    "bpy.ops.{}.{} cannot run in the current context.".format(namespace, op_name),
+                    blender_version=_version_tuple(bpy),
+                )
+            result = operator(**kwargs)
         if "FINISHED" not in result:
             return skill_error("Visibility {} failed".format(action), "Blender returned {}.".format(result))
         hidden = 0
@@ -833,27 +995,42 @@ def add_multires(object_name: str, levels: int = 1, sculpt_levels: int | None = 
                 error = _validate_int(name, value, minimum=0, maximum=12)
                 if error:
                     return error
-        if obj.modifiers.get(MULTIRES_MODIFIER) is not None:
+        existing = _find_multires(obj)
+        if existing is not None:
             return skill_error(
                 "Multiresolution modifier already exists",
-                "'{}' already has a '{}' modifier.".format(object_name, MULTIRES_MODIFIER),
+                "'{}' already has a MULTIRES modifier named '{}'.".format(object_name, existing.name),
                 object_name=object_name,
+                modifier_name=existing.name,
             )
         modifier = obj.modifiers.new(name=MULTIRES_MODIFIER, type="MULTIRES")
         _activate_object(bpy, obj)
-        operator = getattr(bpy.ops.object, "multires_subdivide", None)
-        if operator is not None and levels > 0:
-            for _ in range(int(levels)):
-                result = operator(modifier=MULTIRES_MODIFIER)
-                if "FINISHED" not in result:
-                    obj.modifiers.remove(modifier)
-                    return skill_error("Multires subdivision failed", "Blender returned {}.".format(result))
-            if sculpt_levels is not None:
-                modifier.sculpt_levels = int(sculpt_levels)
-        else:
-            modifier.levels = int(levels)
-            modifier.sculpt_levels = int(levels if sculpt_levels is None else sculpt_levels)
-            modifier.render_levels = int(levels)
+        try:
+            if _has_operator(bpy, "object", "multires_subdivide") and levels > 0:
+                for _ in range(int(levels)):
+                    result = bpy.ops.object.multires_subdivide(modifier=modifier.name)
+                    if "FINISHED" not in result:
+                        obj.modifiers.remove(modifier)
+                        return skill_error("Multires subdivision failed", "Blender returned {}.".format(result))
+                if sculpt_levels is not None:
+                    if int(sculpt_levels) > int(modifier.total_levels):
+                        obj.modifiers.remove(modifier)
+                        return skill_error(
+                            "Multires level out of range",
+                            "sculpt_levels {} exceeds total_levels {}.".format(sculpt_levels, modifier.total_levels),
+                            property="sculpt_levels",
+                            requested=sculpt_levels,
+                            total_levels=int(modifier.total_levels),
+                        )
+                    modifier.sculpt_levels = int(sculpt_levels)
+            else:
+                modifier.levels = int(levels)
+                modifier.sculpt_levels = int(levels if sculpt_levels is None else sculpt_levels)
+                modifier.render_levels = int(levels)
+        except Exception as exc:
+            if _find_multires(obj) is modifier:
+                obj.modifiers.remove(modifier)
+            return skill_exception(exc, message="Failed to add MULTIRES on {}".format(object_name))
         info = _multires_info(modifier)
         return skill_success(
             "Added MULTIRES modifier on {}".format(object_name),
@@ -891,16 +1068,39 @@ def configure_multires(
         if error:
             return error
         updates = {"levels": levels, "sculpt_levels": sculpt_levels, "render_levels": render_levels}
+        total_levels = int(getattr(modifier, "total_levels", 0))
         for name, value in updates.items():
             if value is not None:
                 error = _validate_int(name, value, minimum=0, maximum=12)
                 if error:
                     return error
+                if int(value) > total_levels:
+                    return skill_error(
+                        "Multires level out of range",
+                        "{} {} exceeds total_levels {} on '{}'.".format(name, value, total_levels, modifier.name),
+                        object_name=object_name,
+                        modifier_name=modifier.name,
+                        property=name,
+                        requested=value,
+                        total_levels=total_levels,
+                    )
+        for name, value in updates.items():
+            if value is not None:
                 setattr(modifier, name, int(value))
         for name, value in (("use_creases", use_creases), ("use_custom_normals", use_custom_normals)):
             if value is not None:
                 setattr(modifier, name, bool(value))
         info = _multires_info(modifier)
+        mismatches = {name: value for name, value in updates.items() if value is not None and info[name] != int(value)}
+        if mismatches:
+            return skill_error(
+                "Multires level readback mismatch",
+                "Blender did not apply requested levels: {}.".format(mismatches),
+                object_name=object_name,
+                modifier_name=modifier.name,
+                expected=updates,
+                actual=info,
+            )
         return skill_success(
             "Configured MULTIRES modifier on {}".format(object_name),
             verified=True,
@@ -945,19 +1145,20 @@ def subdivide_multires(object_name: str) -> dict:
         obj, error = _require_mesh(bpy, object_name, expected_mode="OBJECT")
         if error:
             return error
-        _multires_modifier(obj)
-        operator = getattr(bpy.ops.object, "multires_subdivide", None)
-        if operator is None:
+        modifier, error = _multires_modifier(obj)
+        if error:
+            return error
+        if not _has_operator(bpy, "object", "multires_subdivide"):
             return skill_error(
                 "Multires subdivide unavailable",
                 "This Blender build does not expose bpy.ops.object.multires_subdivide.",
             )
         _activate_object(bpy, obj)
-        before = _multires_info(obj.modifiers[MULTIRES_MODIFIER])
-        result = operator(modifier=MULTIRES_MODIFIER)
+        before = _multires_info(modifier)
+        result = bpy.ops.object.multires_subdivide(modifier=modifier.name)
         if "FINISHED" not in result:
             return skill_error("Multires subdivide failed", "Blender returned {}.".format(result))
-        after = _multires_info(obj.modifiers[MULTIRES_MODIFIER])
+        after = _multires_info(_find_multires(obj))
         return skill_success(
             "Subdivided MULTIRES on {}".format(object_name),
             verified=True,
@@ -967,6 +1168,7 @@ def subdivide_multires(object_name: str) -> dict:
                 "actual": {"total_levels": after["total_levels"]},
             },
             **_context_snapshot(bpy, obj),
+            modifier_name=modifier.name,
             before=before,
             multires=after,
         )
@@ -988,7 +1190,7 @@ def remove_multires(object_name: str) -> dict:
         if error:
             return error
         obj.modifiers.remove(modifier)
-        exists = obj.modifiers.get(MULTIRES_MODIFIER) is not None
+        exists = _find_multires(obj) is not None
         return skill_success(
             "Removed MULTIRES modifier from {}".format(object_name),
             verified=not exists,
@@ -1028,15 +1230,14 @@ def voxel_remesh(object_name: str, voxel_size: float = 0.05, adaptivity: float =
         _activate_object(bpy, obj)
         settings = getattr(bpy.context.scene, "remesh_voxel", None)
         has_legacy_settings = settings is not None and hasattr(settings, "voxel_size")
-        if not hasattr(bpy.ops.object, "voxel_remesh") or not has_legacy_settings:
+        if not _has_operator(bpy, "object", "voxel_remesh") or not has_legacy_settings:
             modifier = obj.modifiers.new(name="VoxelRemesh", type="REMESH")
             modifier.mode = "VOXEL"
             modifier.voxel_size = float(voxel_size)
             modifier.adaptivity = float(adaptivity)
-            result = bpy.ops.object.modifier_apply(modifier=modifier.name)
-            if "FINISHED" not in result:
-                obj.modifiers.remove(modifier)
-                return skill_error("Voxel remesh failed", "Blender returned {}.".format(result))
+            result, error = _apply_temp_modifier(bpy, obj, modifier)
+            if error:
+                return skill_error("Voxel remesh failed", error["message"], modifier_name=modifier.name)
             method = "remesh_modifier"
         else:
             old_size = settings.voxel_size
@@ -1094,10 +1295,9 @@ def mesh_remesh(object_name: str, mode: str = "VOXEL", voxel_size: float = 0.05,
         if hasattr(modifier, "octree_depth"):
             modifier.octree_depth = int(octree_depth)
         _activate_object(bpy, obj)
-        result = bpy.ops.object.modifier_apply(modifier=modifier.name)
-        if "FINISHED" not in result:
-            obj.modifiers.remove(modifier)
-            return skill_error("Remesh apply failed", "Blender returned {}.".format(result))
+        result, error = _apply_temp_modifier(bpy, obj, modifier)
+        if error:
+            return skill_error("Remesh apply failed", error["message"], modifier_name=modifier.name)
         return skill_success(
             "Remeshed {} with mode {}".format(object_name, mode),
             **_context_snapshot(bpy, obj),
@@ -1149,18 +1349,19 @@ def set_sculpt_detail(
             if name in updates and updates[name] <= 0:
                 return skill_error("Invalid {}".format(name), "{} must be > 0.".format(name))
         applied = {}
-        unsupported = []
+        errors = []
         for key, value in updates.items():
             prop, error = _set_sculpt_property(bpy, key, value)
             if error:
-                unsupported.append(key)
+                errors.append({"property": key, "error": error})
                 continue
             applied[key] = {"property": prop, "value": getattr(_sculpt_settings(bpy), prop)}
-        if unsupported:
+        if errors:
             return skill_error(
                 "Sculpt detail properties unavailable",
-                "This Blender version does not expose or accept: {}.".format(", ".join(sorted(unsupported))),
-                unsupported=unsupported,
+                "Could not apply: {}.".format(", ".join(sorted(item["property"] for item in errors))),
+                unsupported=[item["property"] for item in errors],
+                errors=errors,
                 applied=applied,
                 blender_version=_version_tuple(bpy),
             )
@@ -1344,31 +1545,56 @@ def set_vertex_color(
                 )
         target = [float(v) for v in color]
         factor = float(blend)
-        index_set = set(indices)
+        domain = getattr(attribute, "domain", "CORNER")
+        if domain not in ("CORNER", "POINT"):
+            return skill_error(
+                "Unsupported color attribute domain",
+                "Color attribute '{}' has domain '{}'; only CORNER and POINT are supported.".format(
+                    attribute.name, domain
+                ),
+                attribute_name=attribute.name,
+                domain=domain,
+            )
+        # Resolve each selected vertex to the attribute data slot(s) by domain.
+        # CORNER attributes are indexed by loop; POINT attributes by vertex.
+        slots_by_vertex: dict[int, list[int]] = {}
+        if domain == "CORNER":
+            for loop in obj.data.loops:
+                if loop.vertex_index in indices:
+                    slots_by_vertex.setdefault(loop.vertex_index, []).append(loop.index)
+        else:
+            slots_by_vertex = {index: [index] for index in indices}
+        missing = [index for index in indices if index not in slots_by_vertex]
+        if missing:
+            return skill_error(
+                "Color attribute slot not found",
+                "No attribute slot for vertex index(es): {}.".format(missing),
+                vertex_indices=missing,
+                domain=domain,
+            )
         written = 0
-        for loop in obj.data.loops:
-            if loop.vertex_index not in index_set:
-                continue
-            current = attribute.data[loop.index].color
-            attribute.data[loop.index].color = [
-                current[channel] * (1.0 - factor) + target[channel] * factor for channel in range(4)
-            ]
-            written += 1
+        for index in indices:
+            for slot in slots_by_vertex[index]:
+                current = attribute.data[slot].color
+                attribute.data[slot].color = [
+                    current[channel] * (1.0 - factor) + target[channel] * factor for channel in range(4)
+                ]
+                written += 1
         readback = []
         for index in indices[: min(len(indices), 8)]:
-            loop = next((item for item in obj.data.loops if item.vertex_index == index), None)
-            if loop is not None:
-                readback.append({"vertex_index": index, "color": [float(v) for v in attribute.data[loop.index].color]})
+            slot = slots_by_vertex[index][0]
+            readback.append({"vertex_index": index, "color": [float(v) for v in attribute.data[slot].color]})
         return skill_success(
             "Updated {} vertex color value(s) on {}".format(len(indices), object_name),
             verified=True,
             postcondition={"method": "color_attribute_readback", "expected": len(indices), "actual": len(readback)},
             **_context_snapshot(bpy, obj),
             attribute_name=attribute.name,
+            domain=domain,
             vertex_indices=indices,
             color=target,
             blend=factor,
-            loops_written=written,
+            slots_written=written,
             readback=readback,
         )
     except ImportError:
@@ -1408,11 +1634,23 @@ def set_vertex_weight(
             group = obj.vertex_groups.new(name=group_name)
         group.add(indices, float(weight), "REPLACE")
         readback = []
+        unverified = []
         for index in indices[: min(len(indices), 8)]:
             vertices = obj.data.vertices
             vertex = vertices[index] if hasattr(vertices, "__len__") else SimpleNamespace(groups=[])
             values = [item.weight for item in vertex.groups if item.group == group.index]
-            readback.append({"vertex_index": index, "weight": values[0] if values else float(weight)})
+            if values:
+                readback.append({"vertex_index": index, "weight": values[0]})
+            else:
+                unverified.append(index)
+        if unverified:
+            return skill_error(
+                "Vertex weight readback failed",
+                "No weight member found for vertex index(es): {}.".format(unverified),
+                object_name=object_name,
+                group_name=group_name,
+                vertex_indices=unverified,
+            )
         return skill_success(
             "Updated {} vertex weight(s) in '{}' on {}".format(len(indices), group_name, object_name),
             verified=True,
@@ -1464,16 +1702,17 @@ def set_texture_paint_color(
             return skill_error("Image has no pixels", "'{}' has empty dimensions.".format(image_name))
         x = min(width - 1, max(0, int(u * width)))
         y = min(height - 1, max(0, int(v * height)))
-        pixels = list(image.pixels)
         offset = (y * width + x) * 4
+        pixels = image.pixels
         before = [float(pixels[offset + channel]) for channel in range(4)]
         target = [float(v) for v in color]
         factor = float(blend)
         after = [before[channel] * (1.0 - factor) + target[channel] * factor for channel in range(4)]
+        # Update just the four channels of the resolved pixel. Avoid copying
+        # the entire image buffer on every call (important for large images).
         for channel in range(4):
             pixels[offset + channel] = after[channel]
-        image.pixels.foreach_set(pixels)
-        actual = [float(image.pixels[offset + channel]) for channel in range(4)]
+        actual = [float(pixels[offset + channel]) for channel in range(4)]
         return skill_success(
             "Updated pixel ({}, {}) on '{}'".format(x, y, image_name),
             verified=True,

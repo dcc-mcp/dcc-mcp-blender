@@ -21,6 +21,7 @@ def _make_mesh(name="SculptTarget", mode="OBJECT", vertex_count=4, face_count=1)
     color_attr = MagicMock()
     color_attr.name = "Col"
     color_attr.data_type = "BYTE_COLOR"
+    color_attr.domain = "CORNER"
     color_attr.data = [SimpleNamespace(color=[0.0, 0.0, 0.0, 1.0]) for _ in mesh.loops]
     colors = MagicMock()
     colors.active = color_attr
@@ -52,9 +53,18 @@ def _make_mesh(name="SculptTarget", mode="OBJECT", vertex_count=4, face_count=1)
     obj.vertex_groups.__iter__ = MagicMock(return_value=iter([]))
     groups = {}
     obj.vertex_groups.get = lambda key: groups.get(key)
-    obj.vertex_groups.new = lambda name: groups.setdefault(
-        name, SimpleNamespace(name=name, index=len(groups), add=MagicMock())
-    )
+
+    def _new_group(name):
+        group = SimpleNamespace(name=name, index=len(groups))
+        group.add = lambda indices, weight, mode: [
+            mesh.vertices[i].groups.append(SimpleNamespace(group=group.index, weight=float(weight)))
+            for i in indices
+            if 0 <= i < len(mesh.vertices)
+        ]
+        groups[name] = group
+        return group
+
+    obj.vertex_groups.new = _new_group
     obj.select_set = MagicMock()
     obj.data.vertex_count = vertex_count
     return obj, attribute_map
@@ -94,10 +104,17 @@ def _make_bpy(obj, *, background=True, blender_version=(5, 1, 1)):
     bpy.ops.sculpt.mask_init = MagicMock(return_value={"FINISHED"})
     bpy.ops.sculpt.face_sets_init = MagicMock(return_value={"FINISHED"})
     bpy.ops.sculpt.face_sets_create = MagicMock(return_value={"FINISHED"})
-    bpy.ops.sculpt.hide_area = MagicMock(return_value={"FINISHED"})
-    bpy.ops.sculpt.show_area = MagicMock(return_value={"FINISHED"})
-    bpy.ops.sculpt.show_all = MagicMock(return_value={"FINISHED"})
-    bpy.ops.sculpt.visibility_invert = MagicMock(return_value={"FINISHED"})
+    bpy.ops.paint.hide_show = MagicMock(return_value={"FINISHED"})
+    bpy.ops.paint.hide_show.poll = MagicMock(return_value=True)
+    bpy.ops.paint.hide_show_all = MagicMock(return_value={"FINISHED"})
+    bpy.ops.paint.hide_show_all.poll = MagicMock(return_value=True)
+    bpy.ops.paint.visibility_invert = MagicMock(return_value={"FINISHED"})
+    bpy.ops.paint.visibility_invert.poll = MagicMock(return_value=True)
+    from contextlib import nullcontext
+
+    area = SimpleNamespace(type="VIEW_3D", regions=[SimpleNamespace(type="WINDOW")])
+    bpy.context.screen = SimpleNamespace(areas=[area])
+    bpy.context.temp_override = lambda **kwargs: nullcontext()
     bpy.ops.paint.mask_flood_fill = MagicMock(return_value={"FINISHED"})
     bpy.ops.object.voxel_remesh = MagicMock(return_value={"FINISHED"})
     bpy.ops.object.multires_subdivide = MagicMock(return_value={"FINISHED"})
@@ -190,7 +207,7 @@ def test_sculpt_settings_and_capability_guards():
 
     unsupported = _call("set_sculpt_settings", bpy, object_name=obj.name, settings={"use_dyntopo": True})
     assert unsupported["success"] is False
-    assert "use_dyntopo" in unsupported["context"]["unsupported"]
+    assert unsupported["context"]["errors"][0]["property"] == "use_dyntopo"
 
     detail = _call("set_sculpt_detail", bpy, object_name=obj.name, detail_size=0.8)
     assert detail["success"] is True
@@ -237,9 +254,16 @@ def test_sculpt_mask_face_sets_and_visibility():
     bad_face = _call("set_sculpt_face_sets", bpy, object_name=obj.name, action="set", face_indices=[1], face_set=0)
     assert bad_face["success"] is False
 
+    # Background sessions cannot execute viewport gestures safely.
+    visibility = _call("set_sculpt_visibility", bpy, object_name=obj.name, action="show_all")
+    assert visibility["success"] is False
+    assert visibility["message"] == "Interactive viewport required"
+    assert not bpy.ops.paint.hide_show_all.called
+
+    bpy.app.background = False
     visibility = _call("set_sculpt_visibility", bpy, object_name=obj.name, action="show_all")
     assert visibility["success"] is True
-    assert bpy.ops.sculpt.show_all.called
+    assert bpy.ops.paint.hide_show_all.called
 
 
 def test_sculpt_stroke_separated_from_setup():
@@ -297,14 +321,19 @@ def test_multires_lifecycle():
     duplicate = _call("add_multires", bpy, object_name=obj.name)
     assert duplicate["success"] is False
 
-    configured = _call("configure_multires", bpy, object_name=obj.name, levels=2, render_levels=3, use_creases=True)
+    # Levels above total_levels must be rejected rather than silently clamped.
+    too_high = _call("configure_multires", bpy, object_name=obj.name, levels=2)
+    assert too_high["success"] is False
+    assert too_high["message"] == "Multires level out of range"
+
+    configured = _call("configure_multires", bpy, object_name=obj.name, levels=0, render_levels=0, use_creases=True)
     assert configured["success"] is True
-    assert configured["context"]["multires"]["render_levels"] == 3
+    assert configured["context"]["multires"]["render_levels"] == 0
     assert configured["context"]["multires"]["use_creases"] is True
 
     read = _call("get_multires", bpy, object_name=obj.name)
     assert read["success"] is True
-    assert read["context"]["multires"]["levels"] == 2
+    assert read["context"]["multires"]["levels"] == 0
 
     bpy.ops.object.multires_subdivide = MagicMock(
         side_effect=lambda modifier: (
@@ -378,8 +407,10 @@ def test_paint_setup_and_preconditions():
     assert state["success"] is True
     assert state["context"]["paint_data"]["active_color_attribute"] == "Col"
 
+    assert _call("enter_paint_mode", bpy, object_name=obj.name, paint_mode="TEXTURE_PAINT")["success"] is True
     mask = _call("set_paint_mask", bpy, object_name=obj.name, mask_sync="MASK")
     assert mask["success"] is False  # Blender 5.1 removed image_paint.masking
+    assert mask["message"] == "Paint mask synchronization unavailable"
 
 
 def test_bounded_paint_data_edits():
@@ -388,7 +419,7 @@ def test_bounded_paint_data_edits():
 
     color = _call("set_vertex_color", bpy, object_name=obj.name, vertex_indices=[0, 1], color=[1, 0, 0, 1])
     assert color["success"] is True
-    assert color["context"]["loops_written"] >= 2
+    assert color["context"]["slots_written"] >= 2
     assert color["context"]["readback"][0]["color"] == pytest.approx([1, 0, 0, 1])
 
     wrong = _call("set_vertex_weight", bpy, object_name=obj.name, vertex_indices=[0], group_name="Arm", weight=0.5)
@@ -406,6 +437,9 @@ def test_bounded_paint_data_edits():
         create_group=True,
     )
     assert weight["success"] is True
+    stored = [item for item in obj.data.vertices[0].groups if item.group == 0]
+    assert len(stored) == 1
+    assert stored[0].weight == pytest.approx(0.75)
     assert weight["context"]["readback"][0]["weight"] == pytest.approx(0.75)
 
     obj.mode = "TEXTURE_PAINT"

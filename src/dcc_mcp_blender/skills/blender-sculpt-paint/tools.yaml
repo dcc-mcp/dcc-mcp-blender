@@ -113,8 +113,8 @@ tools:
         symmetry_z:
           type: boolean
         symmetry_feather:
-          type: number
-          minimum: 0
+          type: boolean
+          description: "Feather symmetry across the axis (RNA BOOLEAN in Blender 5.x)."
         use_cavity:
           type: boolean
         detail_size:
