@@ -147,11 +147,12 @@ def test_native_remesh_and_paint_data(mesh):
     x, y = pixel["context"]["pixel"]
     assert image.pixels[(y * image.size[0] + x) * 4 + 1] == pytest.approx(1.0)
 
-    # Paint mask synchronization is version-gated; check it in TEXTURE_PAINT.
+    # Paint mask synchronization is capability-gated; check it in TEXTURE_PAINT.
+    supports_mask_sync = _skill("get_sculpt_paint_capabilities")()["context"]["capabilities"]["image_paint_mask_sync"]
     mask = _skill("set_paint_mask")(object_name=mesh.name, mask_sync="MASK")
-    if bpy.app.version < (5, 0, 0):
-        assert mask["success"] is True
-        assert mask["context"]["applied"]["mask_sync"] == "MASK"
+    if supports_mask_sync:
+        assert mask["success"] is True, mask
+        assert mask["context"]["paint_mask"]["mask_sync"] == "MASK"
     else:
-        assert mask["success"] is False
+        assert mask["success"] is False, mask
         assert mask["message"] == "Paint mask synchronization unavailable"

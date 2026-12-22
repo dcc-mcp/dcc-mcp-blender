@@ -183,6 +183,36 @@ def test_enter_and_exit_sculpt_mode_readback():
     assert bad_brush["success"] is False
 
 
+def test_readonly_brush_uses_asset_weak_reference():
+    obj, _ = _make_mesh(mode="SCULPT")
+    bpy = _make_bpy(obj)
+    sculpt = bpy.context.scene.tool_settings.sculpt
+    sculpt.bl_rna = SimpleNamespace(properties={"brush": SimpleNamespace(is_readonly=True)})
+    sculpt.brush_asset_reference = SimpleNamespace(
+        asset_library_type="ESSENTIALS",
+        asset_library_identifier="",
+        relative_asset_identifier="brushes/essentials_brushes.blend/Brush/Draw",
+    )
+    bpy.ops.brush = MagicMock()
+    bpy.ops.brush.asset_activate = MagicMock(
+        side_effect=lambda **_kwargs: setattr(sculpt, "brush", SimpleNamespace(name="Clay")) or {"FINISHED"}
+    )
+    bpy.data.brushes.get = lambda name: sculpt.brush if name == "Draw" else None
+    bpy.data.brushes.__iter__ = MagicMock(return_value=iter([sculpt.brush]))
+
+    result = _call("set_sculpt_settings", bpy, object_name=obj.name, brush="Clay")
+    assert result["success"] is True
+    assert result["context"]["brush_selection"]["method"] == "asset_activate"
+    assert bpy.ops.brush.asset_activate.call_args.kwargs["relative_asset_identifier"] == (
+        "brushes/essentials_brushes.blend/Brush/Clay"
+    )
+
+    listed = _call("list_sculpt_brushes", bpy)
+    assert listed["success"] is True
+    assert listed["context"]["brushes"][0]["name"] == "Draw"
+    assert "asset_library_type" not in listed["context"]["brushes"][0]
+
+
 def test_sculpt_settings_and_capability_guards():
     obj, _ = _make_mesh(mode="SCULPT")
     bpy = _make_bpy(obj)
