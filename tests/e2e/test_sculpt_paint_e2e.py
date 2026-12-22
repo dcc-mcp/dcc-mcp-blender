@@ -98,7 +98,7 @@ def test_native_sculpt_capabilities_setup_masks_and_multires(mesh):
 
 def test_native_remesh_and_paint_data(mesh):
     voxel = _skill("voxel_remesh")(object_name=mesh.name, voxel_size=0.5)
-    assert voxel["success"] is True
+    assert voxel["success"] is True, voxel
     assert voxel["context"]["active_mode"] == "OBJECT"
 
     remeshed = _skill("mesh_remesh")(object_name=mesh.name, mode="VOXEL", voxel_size=0.5)

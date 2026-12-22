@@ -344,15 +344,18 @@ def _set_sculpt_property(bpy: Any, canonical: str, value: Any) -> tuple[str | No
 
 def _apply_temp_modifier(bpy: Any, obj: Any, modifier: Any) -> tuple[dict | None, dict | None]:
     """Apply a temporary modifier and always remove it on failure or exception."""
+    # Applying a modifier invalidates its StructRNA; cache the name up front.
+    modifier_name = modifier.name
     try:
-        result = bpy.ops.object.modifier_apply(modifier=modifier.name)
+        result = bpy.ops.object.modifier_apply(modifier=modifier_name)
         if "FINISHED" not in result:
-            obj.modifiers.remove(modifier)
+            if modifier_name in obj.modifiers:
+                obj.modifiers.remove(obj.modifiers[modifier_name])
             return None, skill_error("Modifier apply failed", "Blender returned {}.".format(result))
-        return {"method": "modifier_apply", "modifier_name": modifier.name}, None
+        return {"method": "modifier_apply", "modifier_name": modifier_name}, None
     except Exception as exc:
-        if modifier.name in obj.modifiers:
-            obj.modifiers.remove(modifier)
+        if modifier_name in obj.modifiers:
+            obj.modifiers.remove(obj.modifiers[modifier_name])
         return None, skill_exception(exc, message="Modifier apply failed on {}".format(obj.name))
 
 
@@ -1232,12 +1235,13 @@ def voxel_remesh(object_name: str, voxel_size: float = 0.05, adaptivity: float =
         has_legacy_settings = settings is not None and hasattr(settings, "voxel_size")
         if not _has_operator(bpy, "object", "voxel_remesh") or not has_legacy_settings:
             modifier = obj.modifiers.new(name="VoxelRemesh", type="REMESH")
+            modifier_name = modifier.name
             modifier.mode = "VOXEL"
             modifier.voxel_size = float(voxel_size)
             modifier.adaptivity = float(adaptivity)
             result, error = _apply_temp_modifier(bpy, obj, modifier)
             if error:
-                return skill_error("Voxel remesh failed", error["message"], modifier_name=modifier.name)
+                return skill_error("Voxel remesh failed", error["message"], modifier_name=modifier_name)
             method = "remesh_modifier"
         else:
             old_size = settings.voxel_size
@@ -1289,6 +1293,7 @@ def mesh_remesh(object_name: str, mode: str = "VOXEL", voxel_size: float = 0.05,
         if error:
             return error
         modifier = obj.modifiers.new(name="Remesh", type="REMESH")
+        modifier_name = modifier.name
         modifier.mode = mode
         if hasattr(modifier, "voxel_size"):
             modifier.voxel_size = float(voxel_size)
@@ -1297,7 +1302,7 @@ def mesh_remesh(object_name: str, mode: str = "VOXEL", voxel_size: float = 0.05,
         _activate_object(bpy, obj)
         result, error = _apply_temp_modifier(bpy, obj, modifier)
         if error:
-            return skill_error("Remesh apply failed", error["message"], modifier_name=modifier.name)
+            return skill_error("Remesh apply failed", error["message"], modifier_name=modifier_name)
         return skill_success(
             "Remeshed {} with mode {}".format(object_name, mode),
             **_context_snapshot(bpy, obj),

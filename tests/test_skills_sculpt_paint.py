@@ -385,6 +385,62 @@ def test_remesh_variants_and_guards():
     assert _call("mesh_remesh", bpy, object_name=obj.name)["success"] is False
 
 
+def test_temp_modifier_cleanup_with_invalidated_rna():
+    """Applying a modifier must not touch its StructRNA after invalidation."""
+
+    obj, _ = _make_mesh(mode="OBJECT")
+    bpy = _make_bpy(obj)
+    bpy.context.scene.remesh_voxel = None  # force the REMESH modifier path
+    modifiers = {}
+    obj.modifiers.get = lambda name: modifiers.get(name)
+    obj.modifiers.__class__.__contains__ = lambda _self, name: name in modifiers
+
+    class InvalidatingModifier:
+        def __init__(self, name, type):
+            self._name = name
+            self.type = type
+            self.mode = ""
+            self.voxel_size = 0.0
+            self.adaptivity = 0.0
+            self.invalidated = False
+
+        @property
+        def name(self):
+            if self.invalidated:
+                raise ReferenceError("StructRNA of this Modifier has been removed")
+            return self._name
+
+    def _new_modifier(name, type):
+        mod = InvalidatingModifier(name, type)
+        modifiers[name] = mod
+        return mod
+
+    obj.modifiers.new = _new_modifier
+    obj.modifiers.__getitem__ = lambda _self, name: modifiers[name]
+    obj.modifiers.remove = lambda mod: modifiers.pop(getattr(mod, "_name", None) or mod, None)
+
+    def _apply(modifier):
+        modifiers[modifier].invalidated = True
+        modifiers.pop(modifier, None)
+        return {"FINISHED"}
+
+    bpy.ops.object.modifier_apply = MagicMock(side_effect=_apply)
+    voxel = _call("voxel_remesh", bpy, object_name=obj.name, voxel_size=0.02)
+    assert voxel["success"] is True, voxel
+    assert voxel["context"]["method"] == "remesh_modifier"
+    assert not modifiers
+
+    def _raise(modifier):
+        modifiers[modifier].invalidated = True
+        raise RuntimeError("multi-user mesh")
+
+    bpy.ops.object.modifier_apply = MagicMock(side_effect=_raise)
+    failed = _call("voxel_remesh", bpy, object_name=obj.name, voxel_size=0.02)
+    assert failed["success"] is False
+    assert failed["context"]["modifier_name"] == "VoxelRemesh"
+    assert not modifiers
+
+
 def test_paint_setup_and_preconditions():
     obj, _ = _make_mesh(mode="OBJECT")
     bpy = _make_bpy(obj)
