@@ -1,0 +1,312 @@
+tools:
+  - name: create_sequence_editor
+    description: "Create or inspect a sequence editor on an explicitly named scene."
+    source_file: scripts/create_sequence_editor.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        scene_name: {type: string, minLength: 1}
+        frame_start: {type: integer}
+        frame_end: {type: integer}
+    output_schema: &vse_result_schema
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success: {type: boolean}
+        message: {type: string}
+        code: {type: string}
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: get_sequence_editor
+    description: "Inspect a named scene's sequence editor, sorted strips, and media dependencies."
+    source_file: scripts/get_sequence_editor.py
+    execution: sync
+    affinity: main
+    input_schema: &scene_target_schema
+      type: object
+      additionalProperties: false
+      properties:
+        scene_name: {type: string, minLength: 1}
+    output_schema: *vse_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: create_vse_strips
+    description: "Create typed VSE strips or effects atomically with explicit identifiers and overlap checks."
+    source_file: scripts/create_vse_strips.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [strips]
+      properties:
+        scene_name: {type: string, minLength: 1}
+        strips:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items: &strip_spec_schema
+            type: object
+            additionalProperties: false
+            required: [name, type, frame_start, frame_end]
+            properties:
+              name: {type: string, minLength: 1}
+              type:
+                type: string
+                enum: [MOVIE, IMAGE, SCENE, MOVIECLIP, SOUND, META, EFFECT]
+              frame_start: {type: integer}
+              frame_end: {type: integer}
+              channel: {type: integer, minimum: 1, default: 1}
+              filepath: {type: string, minLength: 1}
+              scene_name: {type: string, minLength: 1}
+              clip_name: {type: string, minLength: 1}
+              effect_type:
+                type: string
+                enum:
+                  - CROSS
+                  - ADD
+                  - SUBTRACT
+                  - ALPHA_OVER
+                  - ALPHA_UNDER
+                  - GAMMA_CROSS
+                  - MULTIPLY
+                  - WIPE
+                  - GLOW
+                  - COLOR
+                  - SPEED
+                  - MULTICAM
+                  - ADJUSTMENT
+                  - GAUSSIAN_BLUR
+                  - TEXT
+                  - COLORMIX
+              input1_name: {type: string, minLength: 1}
+              input2_name: {type: string, minLength: 1}
+              blend_type: {type: string, minLength: 1}
+              blend_alpha: {type: number, minimum: 0, maximum: 1}
+              mute: {type: boolean}
+              speed_factor: {type: number, exclusiveMinimum: 0}
+              volume: {type: number, minimum: 0}
+              pan: {type: number, minimum: -1, maximum: 1}
+              transform:
+                type: object
+                additionalProperties: false
+                properties:
+                  scale_x: {type: number}
+                  scale_y: {type: number}
+                  offset_x: {type: number}
+                  offset_y: {type: number}
+                  rotation: {type: number}
+    output_schema: *vse_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: update_vse_strip
+    description: "Update an explicitly named VSE strip's timing, channel, transform, blend, speed, or audio settings."
+    source_file: scripts/update_vse_strip.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [strip_name]
+      properties:
+        scene_name: {type: string, minLength: 1}
+        strip_name: {type: string, minLength: 1}
+        frame_start: {type: integer}
+        frame_end: {type: integer}
+        channel: {type: integer, minimum: 1}
+        blend_type: {type: string, minLength: 1}
+        blend_alpha: {type: number, minimum: 0, maximum: 1}
+        mute: {type: boolean}
+        speed_factor: {type: number, exclusiveMinimum: 0}
+        volume: {type: number, minimum: 0}
+        pan: {type: number, minimum: -1, maximum: 1}
+        transform:
+          type: object
+          additionalProperties: false
+          properties:
+            scale_x: {type: number}
+            scale_y: {type: number}
+            offset_x: {type: number}
+            offset_y: {type: number}
+            rotation: {type: number}
+    output_schema: *vse_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: remove_vse_strip
+    description: "Remove an explicitly named VSE strip, rejecting strips still used by effects."
+    source_file: scripts/remove_vse_strip.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [strip_name]
+      properties:
+        scene_name: {type: string, minLength: 1}
+        strip_name: {type: string, minLength: 1}
+    output_schema: *vse_result_schema
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: get_vse_timeline
+    description: "Return a deterministic VSE strip timeline, media dependency list, and missing media report."
+    source_file: scripts/get_vse_timeline.py
+    execution: sync
+    affinity: main
+    input_schema: *scene_target_schema
+    output_schema: *vse_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: set_vse_render_settings
+    description: "Configure bounded VSE render settings or audio-only output on a named scene without writing files."
+    source_file: scripts/set_vse_render_settings.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        scene_name: {type: string, minLength: 1}
+        start_frame: {type: integer}
+        end_frame: {type: integer}
+        output_format: {type: string, enum: [FFMPEG, PNG, JPEG, TIFF]}
+        use_sequencer: {type: boolean}
+        audio_only: {type: boolean, default: false}
+        ffmpeg_format: {type: string, enum: [MPEG4, MKV, AVI, QUICKTIME, WEBM]}
+        ffmpeg_codec: {type: string, enum: [NONE, H264, MPEG4, FFV1, WEBM]}
+        audio_codec: {type: string, enum: [NONE, AAC, FLAC, MP3, PCM, OPUS, VORBIS]}
+        audio_bitrate: {type: string, minLength: 1}
+        sample_rate: {type: integer, enum: [44100, 48000]}
+        audio_channels: {type: integer, enum: [1, 2]}
+        output_directory: {type: string, minLength: 1}
+        file_stem: {type: string, minLength: 1}
+    output_schema: *vse_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: start_vse_render_job
+    description: "Start an isolated Blender worker to render or export a bounded VSE range from a saved scene."
+    source_file: scripts/start_vse_render_job.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [job_directory]
+      properties:
+        job_directory: {type: string, minLength: 1}
+        scene_name: {type: string, minLength: 1}
+        start_frame: {type: integer}
+        end_frame: {type: integer}
+        output_format: {type: string, enum: [FFMPEG, PNG, JPEG, TIFF]}
+        audio_only: {type: boolean, default: false}
+        ffmpeg_format: {type: string, enum: [MPEG4, MKV, AVI, QUICKTIME, WEBM]}
+        ffmpeg_codec: {type: string, enum: [NONE, H264, MPEG4, FFV1, WEBM]}
+        audio_codec: {type: string, enum: [NONE, AAC, AC3, FLAC, MP2, MP3, OPUS, PCM, VORBIS]}
+        audio_bitrate: {type: string, minLength: 1}
+        sample_rate: {type: integer, enum: [44100, 48000], default: 48000}
+        audio_channels: {type: integer, enum: [1, 2], default: 2}
+        file_stem: {type: string, minLength: 1, default: sequence}
+        timeout_seconds: {type: integer, minimum: 1, maximum: 600, default: 120}
+    output_schema: *vse_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: true
+
+  - name: get_vse_render_job
+    description: "Get the status and output summary of an owned isolated VSE render job."
+    source_file: scripts/get_vse_render_job.py
+    execution: sync
+    affinity: any
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [job_id]
+      properties:
+        job_id: {type: string, minLength: 1}
+    output_schema: *vse_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: cancel_vse_render_job
+    description: "Cancel only an owned running isolated VSE render job."
+    source_file: scripts/cancel_vse_render_job.py
+    execution: sync
+    affinity: any
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [job_id]
+      properties:
+        job_id: {type: string, minLength: 1}
+    output_schema: *vse_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
