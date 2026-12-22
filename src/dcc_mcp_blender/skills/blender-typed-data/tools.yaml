@@ -1,0 +1,2106 @@
+{
+  "tools": [
+    {
+      "name": "create_curve",
+      "description": "Create a typed Bezier, NURBS, or poly curve with bounded splines and native readback.",
+      "source_file": "scripts/create_curve.py",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "splines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "type",
+                "points"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "BEZIER",
+                    "NURBS",
+                    "POLY"
+                  ]
+                },
+                "cyclic": {
+                  "type": "boolean"
+                },
+                "resolution_u": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 128
+                },
+                "order_u": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 4
+                },
+                "endpoint_u": {
+                  "type": "boolean"
+                },
+                "radius_interpolation": {
+                  "type": "string",
+                  "enum": [
+                    "LINEAR",
+                    "CARDINAL",
+                    "BSPLINE",
+                    "EASE"
+                  ]
+                },
+                "points": {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "co"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "co": {
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "minimum": -1000000,
+                              "maximum": 1000000
+                            },
+                            "minItems": 3,
+                            "maxItems": 3
+                          },
+                          "handle_left": {
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "minimum": -1000000,
+                              "maximum": 1000000
+                            },
+                            "minItems": 3,
+                            "maxItems": 3
+                          },
+                          "handle_right": {
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "minimum": -1000000,
+                              "maximum": 1000000
+                            },
+                            "minItems": 3,
+                            "maxItems": 3
+                          },
+                          "handle_left_type": {
+                            "type": "string",
+                            "enum": [
+                              "FREE",
+                              "VECTOR",
+                              "ALIGNED",
+                              "AUTO"
+                            ]
+                          },
+                          "handle_right_type": {
+                            "type": "string",
+                            "enum": [
+                              "FREE",
+                              "VECTOR",
+                              "ALIGNED",
+                              "AUTO"
+                            ]
+                          },
+                          "radius": {
+                            "type": "number",
+                            "minimum": 0.000001,
+                            "maximum": 1000000
+                          },
+                          "tilt": {
+                            "type": "number",
+                            "minimum": -1000000,
+                            "maximum": 1000000
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "co"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "co": {
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "minimum": -1000000,
+                              "maximum": 1000000
+                            },
+                            "minItems": 3,
+                            "maxItems": 3
+                          },
+                          "weight": {
+                            "type": "number",
+                            "minimum": 0.000001,
+                            "maximum": 1000000
+                          },
+                          "radius": {
+                            "type": "number",
+                            "minimum": 0.000001,
+                            "maximum": 1000000
+                          },
+                          "tilt": {
+                            "type": "number",
+                            "minimum": -1000000,
+                            "maximum": 1000000
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "co"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "co": {
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "minimum": -1000000,
+                              "maximum": 1000000
+                            },
+                            "minItems": 3,
+                            "maxItems": 3
+                          },
+                          "radius": {
+                            "type": "number",
+                            "minimum": 0.000001,
+                            "maximum": 1000000
+                          },
+                          "tilt": {
+                            "type": "number",
+                            "minimum": -1000000,
+                            "maximum": 1000000
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 4096
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "type": {
+                        "const": "BEZIER"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "points": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "co"
+                          ],
+                          "additionalProperties": false,
+                          "properties": {
+                            "co": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": -1000000,
+                                "maximum": 1000000
+                              },
+                              "minItems": 3,
+                              "maxItems": 3
+                            },
+                            "handle_left": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": -1000000,
+                                "maximum": 1000000
+                              },
+                              "minItems": 3,
+                              "maxItems": 3
+                            },
+                            "handle_right": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": -1000000,
+                                "maximum": 1000000
+                              },
+                              "minItems": 3,
+                              "maxItems": 3
+                            },
+                            "handle_left_type": {
+                              "type": "string",
+                              "enum": [
+                                "FREE",
+                                "VECTOR",
+                                "ALIGNED",
+                                "AUTO"
+                              ]
+                            },
+                            "handle_right_type": {
+                              "type": "string",
+                              "enum": [
+                                "FREE",
+                                "VECTOR",
+                                "ALIGNED",
+                                "AUTO"
+                              ]
+                            },
+                            "radius": {
+                              "type": "number",
+                              "minimum": 0.000001,
+                              "maximum": 1000000
+                            },
+                            "tilt": {
+                              "type": "number",
+                              "minimum": -1000000,
+                              "maximum": 1000000
+                            }
+                          }
+                        },
+                        "minItems": 2,
+                        "maxItems": 2048
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "type": {
+                        "const": "NURBS"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "points": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "co"
+                          ],
+                          "additionalProperties": false,
+                          "properties": {
+                            "co": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": -1000000,
+                                "maximum": 1000000
+                              },
+                              "minItems": 3,
+                              "maxItems": 3
+                            },
+                            "weight": {
+                              "type": "number",
+                              "minimum": 0.000001,
+                              "maximum": 1000000
+                            },
+                            "radius": {
+                              "type": "number",
+                              "minimum": 0.000001,
+                              "maximum": 1000000
+                            },
+                            "tilt": {
+                              "type": "number",
+                              "minimum": -1000000,
+                              "maximum": 1000000
+                            }
+                          }
+                        },
+                        "minItems": 2,
+                        "maxItems": 4096
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 256
+          },
+          "dimensions": {
+            "type": "string",
+            "enum": [
+              "2D",
+              "3D"
+            ]
+          },
+          "fill_mode": {
+            "type": "string",
+            "enum": [
+              "FULL",
+              "BACK",
+              "FRONT",
+              "HALF"
+            ]
+          },
+          "resolution_u": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 128
+          },
+          "render_resolution_u": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 128
+          },
+          "extrude": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "bevel_depth": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "bevel_resolution": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "bevel_mode": {
+            "type": "string",
+            "enum": [
+              "ROUND",
+              "OBJECT",
+              "PROFILE"
+            ]
+          },
+          "twist_mode": {
+            "type": "string",
+            "enum": [
+              "MINIMUM",
+              "TANGENT",
+              "Z_UP"
+            ]
+          },
+          "twist_smooth": {
+            "type": "number",
+            "minimum": -100,
+            "maximum": 100
+          },
+          "bevel_object": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "taper_object": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "use_fill_caps": {
+            "type": "boolean"
+          },
+          "use_map_taper": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "splines"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "execution": "sync",
+      "affinity": "main",
+      "enforce_thread_affinity": true,
+      "timeout_hint_secs": 60,
+      "tags": [
+        "authoring",
+        "curve",
+        "spline"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "idempotent": false,
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": true,
+        "idempotent_hint": false,
+        "open_world_hint": false
+      }
+    },
+    {
+      "name": "edit_curve_splines",
+      "description": "Atomically replace all splines on an existing curve with validated control point readback.",
+      "source_file": "scripts/edit_curve_splines.py",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "splines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "type",
+                "points"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "BEZIER",
+                    "NURBS",
+                    "POLY"
+                  ]
+                },
+                "cyclic": {
+                  "type": "boolean"
+                },
+                "resolution_u": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 128
+                },
+                "order_u": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "maximum": 4
+                },
+                "endpoint_u": {
+                  "type": "boolean"
+                },
+                "radius_interpolation": {
+                  "type": "string",
+                  "enum": [
+                    "LINEAR",
+                    "CARDINAL",
+                    "BSPLINE",
+                    "EASE"
+                  ]
+                },
+                "points": {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "co"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "co": {
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "minimum": -1000000,
+                              "maximum": 1000000
+                            },
+                            "minItems": 3,
+                            "maxItems": 3
+                          },
+                          "handle_left": {
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "minimum": -1000000,
+                              "maximum": 1000000
+                            },
+                            "minItems": 3,
+                            "maxItems": 3
+                          },
+                          "handle_right": {
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "minimum": -1000000,
+                              "maximum": 1000000
+                            },
+                            "minItems": 3,
+                            "maxItems": 3
+                          },
+                          "handle_left_type": {
+                            "type": "string",
+                            "enum": [
+                              "FREE",
+                              "VECTOR",
+                              "ALIGNED",
+                              "AUTO"
+                            ]
+                          },
+                          "handle_right_type": {
+                            "type": "string",
+                            "enum": [
+                              "FREE",
+                              "VECTOR",
+                              "ALIGNED",
+                              "AUTO"
+                            ]
+                          },
+                          "radius": {
+                            "type": "number",
+                            "minimum": 0.000001,
+                            "maximum": 1000000
+                          },
+                          "tilt": {
+                            "type": "number",
+                            "minimum": -1000000,
+                            "maximum": 1000000
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "co"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "co": {
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "minimum": -1000000,
+                              "maximum": 1000000
+                            },
+                            "minItems": 3,
+                            "maxItems": 3
+                          },
+                          "weight": {
+                            "type": "number",
+                            "minimum": 0.000001,
+                            "maximum": 1000000
+                          },
+                          "radius": {
+                            "type": "number",
+                            "minimum": 0.000001,
+                            "maximum": 1000000
+                          },
+                          "tilt": {
+                            "type": "number",
+                            "minimum": -1000000,
+                            "maximum": 1000000
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "co"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "co": {
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "minimum": -1000000,
+                              "maximum": 1000000
+                            },
+                            "minItems": 3,
+                            "maxItems": 3
+                          },
+                          "radius": {
+                            "type": "number",
+                            "minimum": 0.000001,
+                            "maximum": 1000000
+                          },
+                          "tilt": {
+                            "type": "number",
+                            "minimum": -1000000,
+                            "maximum": 1000000
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 4096
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "type": {
+                        "const": "BEZIER"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "points": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "co"
+                          ],
+                          "additionalProperties": false,
+                          "properties": {
+                            "co": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": -1000000,
+                                "maximum": 1000000
+                              },
+                              "minItems": 3,
+                              "maxItems": 3
+                            },
+                            "handle_left": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": -1000000,
+                                "maximum": 1000000
+                              },
+                              "minItems": 3,
+                              "maxItems": 3
+                            },
+                            "handle_right": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": -1000000,
+                                "maximum": 1000000
+                              },
+                              "minItems": 3,
+                              "maxItems": 3
+                            },
+                            "handle_left_type": {
+                              "type": "string",
+                              "enum": [
+                                "FREE",
+                                "VECTOR",
+                                "ALIGNED",
+                                "AUTO"
+                              ]
+                            },
+                            "handle_right_type": {
+                              "type": "string",
+                              "enum": [
+                                "FREE",
+                                "VECTOR",
+                                "ALIGNED",
+                                "AUTO"
+                              ]
+                            },
+                            "radius": {
+                              "type": "number",
+                              "minimum": 0.000001,
+                              "maximum": 1000000
+                            },
+                            "tilt": {
+                              "type": "number",
+                              "minimum": -1000000,
+                              "maximum": 1000000
+                            }
+                          }
+                        },
+                        "minItems": 2,
+                        "maxItems": 2048
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "type": {
+                        "const": "NURBS"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "points": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "co"
+                          ],
+                          "additionalProperties": false,
+                          "properties": {
+                            "co": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": -1000000,
+                                "maximum": 1000000
+                              },
+                              "minItems": 3,
+                              "maxItems": 3
+                            },
+                            "weight": {
+                              "type": "number",
+                              "minimum": 0.000001,
+                              "maximum": 1000000
+                            },
+                            "radius": {
+                              "type": "number",
+                              "minimum": 0.000001,
+                              "maximum": 1000000
+                            },
+                            "tilt": {
+                              "type": "number",
+                              "minimum": -1000000,
+                              "maximum": 1000000
+                            }
+                          }
+                        },
+                        "minItems": 2,
+                        "maxItems": 4096
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 256
+          },
+          "dimensions": {
+            "type": "string",
+            "enum": [
+              "2D",
+              "3D"
+            ]
+          },
+          "fill_mode": {
+            "type": "string",
+            "enum": [
+              "FULL",
+              "BACK",
+              "FRONT",
+              "HALF"
+            ]
+          },
+          "resolution_u": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 128
+          },
+          "render_resolution_u": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 128
+          },
+          "extrude": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "bevel_depth": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "bevel_resolution": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "bevel_mode": {
+            "type": "string",
+            "enum": [
+              "ROUND",
+              "OBJECT",
+              "PROFILE"
+            ]
+          },
+          "twist_mode": {
+            "type": "string",
+            "enum": [
+              "MINIMUM",
+              "TANGENT",
+              "Z_UP"
+            ]
+          },
+          "twist_smooth": {
+            "type": "number",
+            "minimum": -100,
+            "maximum": 100
+          },
+          "bevel_object": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "taper_object": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "use_fill_caps": {
+            "type": "boolean"
+          },
+          "use_map_taper": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "splines"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "execution": "sync",
+      "affinity": "main",
+      "enforce_thread_affinity": true,
+      "timeout_hint_secs": 60,
+      "tags": [
+        "authoring",
+        "curve",
+        "spline"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "idempotent": false,
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": true,
+        "idempotent_hint": false,
+        "open_world_hint": false
+      }
+    },
+    {
+      "name": "set_curve_properties",
+      "description": "Update bounded curve bevel, taper, extrusion, twist and fill properties with readback.",
+      "source_file": "scripts/set_curve_properties.py",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "dimensions": {
+            "type": "string",
+            "enum": [
+              "2D",
+              "3D"
+            ]
+          },
+          "fill_mode": {
+            "type": "string",
+            "enum": [
+              "FULL",
+              "BACK",
+              "FRONT",
+              "HALF"
+            ]
+          },
+          "resolution_u": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 128
+          },
+          "render_resolution_u": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 128
+          },
+          "extrude": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "bevel_depth": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "bevel_resolution": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "bevel_mode": {
+            "type": "string",
+            "enum": [
+              "ROUND",
+              "OBJECT",
+              "PROFILE"
+            ]
+          },
+          "twist_mode": {
+            "type": "string",
+            "enum": [
+              "MINIMUM",
+              "TANGENT",
+              "Z_UP"
+            ]
+          },
+          "twist_smooth": {
+            "type": "number",
+            "minimum": -100,
+            "maximum": 100
+          },
+          "bevel_object": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "taper_object": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "use_fill_caps": {
+            "type": "boolean"
+          },
+          "use_map_taper": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "execution": "sync",
+      "affinity": "main",
+      "enforce_thread_affinity": true,
+      "timeout_hint_secs": 60,
+      "tags": [
+        "authoring",
+        "curve",
+        "bevel",
+        "taper"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "idempotent": false,
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": true,
+        "idempotent_hint": false,
+        "open_world_hint": false
+      }
+    },
+    {
+      "name": "create_text_data",
+      "description": "Create a typed Blender text object with body, font, alignment, extrusion and bevel controls.",
+      "source_file": "scripts/create_text_data.py",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "size": {
+            "type": "number",
+            "minimum": 0.0001,
+            "maximum": 1000
+          },
+          "align_x": {
+            "type": "string",
+            "enum": [
+              "LEFT",
+              "CENTER",
+              "RIGHT",
+              "JUSTIFY",
+              "FLUSH"
+            ]
+          },
+          "align_y": {
+            "type": "string",
+            "enum": [
+              "TOP",
+              "TOP_BASELINE",
+              "CENTER",
+              "BOTTOM_BASELINE",
+              "BOTTOM"
+            ]
+          },
+          "extrude": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "bevel_depth": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "bevel_resolution": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "space_character": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10
+          },
+          "space_word": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10
+          },
+          "space_line": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10
+          },
+          "offset": {
+            "type": "number",
+            "minimum": -100,
+            "maximum": 100
+          },
+          "shear": {
+            "type": "number",
+            "minimum": -10,
+            "maximum": 10
+          },
+          "font_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "execution": "sync",
+      "affinity": "main",
+      "enforce_thread_affinity": true,
+      "timeout_hint_secs": 60,
+      "tags": [
+        "authoring",
+        "text",
+        "font"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "idempotent": false,
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": true,
+        "idempotent_hint": false,
+        "open_world_hint": false
+      }
+    },
+    {
+      "name": "set_text_properties",
+      "description": "Update an existing text object body, font, alignment, extrusion or bevel with readback.",
+      "source_file": "scripts/set_text_properties.py",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "size": {
+            "type": "number",
+            "minimum": 0.0001,
+            "maximum": 1000
+          },
+          "align_x": {
+            "type": "string",
+            "enum": [
+              "LEFT",
+              "CENTER",
+              "RIGHT",
+              "JUSTIFY",
+              "FLUSH"
+            ]
+          },
+          "align_y": {
+            "type": "string",
+            "enum": [
+              "TOP",
+              "TOP_BASELINE",
+              "CENTER",
+              "BOTTOM_BASELINE",
+              "BOTTOM"
+            ]
+          },
+          "extrude": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "bevel_depth": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "bevel_resolution": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32
+          },
+          "space_character": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10
+          },
+          "space_word": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10
+          },
+          "space_line": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 10
+          },
+          "offset": {
+            "type": "number",
+            "minimum": -100,
+            "maximum": 100
+          },
+          "shear": {
+            "type": "number",
+            "minimum": -10,
+            "maximum": 10
+          },
+          "font_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "execution": "sync",
+      "affinity": "main",
+      "enforce_thread_affinity": true,
+      "timeout_hint_secs": 60,
+      "tags": [
+        "authoring",
+        "text",
+        "font"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "idempotent": false,
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": true,
+        "idempotent_hint": false,
+        "open_world_hint": false
+      }
+    },
+    {
+      "name": "create_metaball",
+      "description": "Create a typed metaball object with bounded elements and resolution controls.",
+      "source_file": "scripts/create_metaball.py",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "elements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "BALL",
+                    "CAPSULE",
+                    "PLANE",
+                    "ELLIPSOID",
+                    "CUBE"
+                  ]
+                },
+                "co": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": -1000000,
+                    "maximum": 1000000
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "radius": {
+                  "type": "number",
+                  "minimum": 0.0001,
+                  "maximum": 1000
+                },
+                "stiffness": {
+                  "type": "number",
+                  "minimum": 0.01,
+                  "maximum": 100
+                },
+                "size_x": {
+                  "type": "number",
+                  "minimum": 0.0001,
+                  "maximum": 1000
+                },
+                "size_y": {
+                  "type": "number",
+                  "minimum": 0.0001,
+                  "maximum": 1000
+                },
+                "size_z": {
+                  "type": "number",
+                  "minimum": 0.0001,
+                  "maximum": 1000
+                },
+                "rotation": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": -1000000,
+                    "maximum": 1000000
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "use_negative": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 256
+          },
+          "resolution": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 100
+          },
+          "render_resolution": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 100
+          },
+          "threshold": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 10
+          },
+          "update_method": {
+            "type": "string",
+            "enum": [
+              "UPDATE_ALWAYS",
+              "HALFRES",
+              "FAST",
+              "NEVER"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "elements"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "execution": "sync",
+      "affinity": "main",
+      "enforce_thread_affinity": true,
+      "timeout_hint_secs": 60,
+      "tags": [
+        "authoring",
+        "metaball"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "idempotent": false,
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": true,
+        "idempotent_hint": false,
+        "open_world_hint": false
+      }
+    },
+    {
+      "name": "edit_metaball_elements",
+      "description": "Atomically replace all elements on an existing metaball with validated readback.",
+      "source_file": "scripts/edit_metaball_elements.py",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "elements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "BALL",
+                    "CAPSULE",
+                    "PLANE",
+                    "ELLIPSOID",
+                    "CUBE"
+                  ]
+                },
+                "co": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": -1000000,
+                    "maximum": 1000000
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "radius": {
+                  "type": "number",
+                  "minimum": 0.0001,
+                  "maximum": 1000
+                },
+                "stiffness": {
+                  "type": "number",
+                  "minimum": 0.01,
+                  "maximum": 100
+                },
+                "size_x": {
+                  "type": "number",
+                  "minimum": 0.0001,
+                  "maximum": 1000
+                },
+                "size_y": {
+                  "type": "number",
+                  "minimum": 0.0001,
+                  "maximum": 1000
+                },
+                "size_z": {
+                  "type": "number",
+                  "minimum": 0.0001,
+                  "maximum": 1000
+                },
+                "rotation": {
+                  "type": "array",
+                  "items": {
+                    "type": "number",
+                    "minimum": -1000000,
+                    "maximum": 1000000
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "use_negative": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 256
+          }
+        },
+        "required": [
+          "name",
+          "elements"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "execution": "sync",
+      "affinity": "main",
+      "enforce_thread_affinity": true,
+      "timeout_hint_secs": 60,
+      "tags": [
+        "authoring",
+        "metaball"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "idempotent": false,
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": true,
+        "idempotent_hint": false,
+        "open_world_hint": false
+      }
+    },
+    {
+      "name": "set_metaball_properties",
+      "description": "Update metaball resolution, render resolution, threshold or update method.",
+      "source_file": "scripts/set_metaball_properties.py",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "resolution": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 100
+          },
+          "render_resolution": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 100
+          },
+          "threshold": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 10
+          },
+          "update_method": {
+            "type": "string",
+            "enum": [
+              "UPDATE_ALWAYS",
+              "HALFRES",
+              "FAST",
+              "NEVER"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "execution": "sync",
+      "affinity": "main",
+      "enforce_thread_affinity": true,
+      "timeout_hint_secs": 60,
+      "tags": [
+        "authoring",
+        "metaball"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "idempotent": false,
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": true,
+        "idempotent_hint": false,
+        "open_world_hint": false
+      }
+    },
+    {
+      "name": "create_volume",
+      "description": "Create an OpenVDB volume object with filepath, display, and render controls.",
+      "source_file": "scripts/create_volume.py",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "filepath": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "is_sequence": {
+            "type": "boolean"
+          },
+          "frame_start": {
+            "type": "integer",
+            "minimum": -100000,
+            "maximum": 100000
+          },
+          "frame_offset": {
+            "type": "integer",
+            "minimum": -100000,
+            "maximum": 100000
+          },
+          "frame_duration": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "sequence_mode": {
+            "type": "string",
+            "enum": [
+              "CLIP",
+              "REPEAT",
+              "EXTEND"
+            ]
+          },
+          "display_density": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "display_interpolation_method": {
+            "type": "string",
+            "enum": [
+              "LINEAR",
+              "CUBIC",
+              "CLOSEST"
+            ]
+          },
+          "display_slice_axis": {
+            "type": "string",
+            "enum": [
+              "AUTO",
+              "X",
+              "Y",
+              "Z"
+            ]
+          },
+          "display_slice_depth": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "display_use_slice": {
+            "type": "boolean"
+          },
+          "display_wireframe_type": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "BOUNDS",
+              "BOXES",
+              "POINTS"
+            ]
+          },
+          "display_wireframe_detail": {
+            "type": "string",
+            "enum": [
+              "COARSE",
+              "FINE"
+            ]
+          },
+          "render_step_size": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "render_precision": {
+            "type": "string",
+            "enum": [
+              "FULL",
+              "HALF",
+              "VARIABLE"
+            ]
+          },
+          "render_space": {
+            "type": "string",
+            "enum": [
+              "OBJECT",
+              "WORLD"
+            ]
+          },
+          "render_clipping": {
+            "type": "number",
+            "minimum": 0.000001,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "execution": "sync",
+      "affinity": "main",
+      "enforce_thread_affinity": true,
+      "timeout_hint_secs": 60,
+      "tags": [
+        "authoring",
+        "volume",
+        "vdb"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "idempotent": false,
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": true,
+        "idempotent_hint": false,
+        "open_world_hint": false
+      }
+    },
+    {
+      "name": "set_volume_properties",
+      "description": "Update volume filepath, sequence, display, or render properties with readback.",
+      "source_file": "scripts/set_volume_properties.py",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "filepath": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "is_sequence": {
+            "type": "boolean"
+          },
+          "frame_start": {
+            "type": "integer",
+            "minimum": -100000,
+            "maximum": 100000
+          },
+          "frame_offset": {
+            "type": "integer",
+            "minimum": -100000,
+            "maximum": 100000
+          },
+          "frame_duration": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "sequence_mode": {
+            "type": "string",
+            "enum": [
+              "CLIP",
+              "REPEAT",
+              "EXTEND"
+            ]
+          },
+          "display_density": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "display_interpolation_method": {
+            "type": "string",
+            "enum": [
+              "LINEAR",
+              "CUBIC",
+              "CLOSEST"
+            ]
+          },
+          "display_slice_axis": {
+            "type": "string",
+            "enum": [
+              "AUTO",
+              "X",
+              "Y",
+              "Z"
+            ]
+          },
+          "display_slice_depth": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "display_use_slice": {
+            "type": "boolean"
+          },
+          "display_wireframe_type": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "BOUNDS",
+              "BOXES",
+              "POINTS"
+            ]
+          },
+          "display_wireframe_detail": {
+            "type": "string",
+            "enum": [
+              "COARSE",
+              "FINE"
+            ]
+          },
+          "render_step_size": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "render_precision": {
+            "type": "string",
+            "enum": [
+              "FULL",
+              "HALF",
+              "VARIABLE"
+            ]
+          },
+          "render_space": {
+            "type": "string",
+            "enum": [
+              "OBJECT",
+              "WORLD"
+            ]
+          },
+          "render_clipping": {
+            "type": "number",
+            "minimum": 0.000001,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "execution": "sync",
+      "affinity": "main",
+      "enforce_thread_affinity": true,
+      "timeout_hint_secs": 60,
+      "tags": [
+        "authoring",
+        "volume",
+        "vdb"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "idempotent": false,
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": true,
+        "idempotent_hint": false,
+        "open_world_hint": false
+      }
+    },
+    {
+      "name": "relink_volume",
+      "description": "Relink a volume object to a new OpenVDB filepath with grid-error rollback.",
+      "source_file": "scripts/relink_volume.py",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "filepath": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "name",
+          "filepath"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "execution": "sync",
+      "affinity": "main",
+      "enforce_thread_affinity": true,
+      "timeout_hint_secs": 60,
+      "tags": [
+        "authoring",
+        "volume",
+        "vdb"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "idempotent": false,
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": true,
+        "idempotent_hint": false,
+        "open_world_hint": false
+      }
+    },
+    {
+      "name": "inspect_typed_data",
+      "description": "Read curve, text, metaball, or volume object summaries, data-block ownership, and controls.",
+      "source_file": "scripts/inspect_typed_data.py",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "include_points": {
+            "type": "boolean",
+            "default": true
+          },
+          "max_grids": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64,
+            "default": 64
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "execution": "sync",
+      "affinity": "main",
+      "enforce_thread_affinity": true,
+      "timeout_hint_secs": 60,
+      "tags": [
+        "read-only",
+        "inspection",
+        "curve",
+        "text",
+        "metaball",
+        "volume"
+      ],
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "annotations": {
+        "read_only_hint": true,
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false
+      }
+    },
+    {
+      "name": "convert_typed_data",
+      "description": "Convert a curve, text, or metaball object to mesh while restoring selection.",
+      "source_file": "scripts/convert_typed_data.py",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "MESH"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "target"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "execution": "sync",
+      "affinity": "main",
+      "enforce_thread_affinity": true,
+      "timeout_hint_secs": 60,
+      "tags": [
+        "authoring",
+        "convert"
+      ],
+      "read_only": false,
+      "destructive": true,
+      "idempotent": false,
+      "annotations": {
+        "read_only_hint": false,
+        "destructive_hint": true,
+        "idempotent_hint": false,
+        "open_world_hint": false
+      }
+    }
+  ]
+}
