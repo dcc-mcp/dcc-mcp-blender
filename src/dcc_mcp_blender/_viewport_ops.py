@@ -33,6 +33,7 @@ def frame_selected(object_name: str, expected_selection_ref: str) -> dict:
         return skill_error("Invalid selection_ref", "Use the exact selection_ref from list_objects.")
     try:
         import bpy
+
         context = _main_context(bpy)
         if context.mode != "OBJECT":
             return skill_error("Viewport framing rejected", "Blender must be in Object mode.")
@@ -72,11 +73,7 @@ def frame_selected(object_name: str, expected_selection_ref: str) -> dict:
         if not radius:
             center = target.matrix_world.translation.copy()
         aspect = max(region.width, region.height) / max(1, min(region.width, region.height))
-        distance = (
-            max(0.01, radius * 1.15 * math.hypot(1, aspect * space.lens / 18))
-            if radius
-            else view.view_distance
-        )
+        distance = max(0.01, radius * 1.15 * math.hypot(1, aspect * space.lens / 18)) if radius else view.view_distance
         if not all(math.isfinite(value) for value in (*center, distance)):
             return skill_error("Viewport framing unavailable", "The object bounds are not finite.")
 
@@ -84,9 +81,8 @@ def frame_selected(object_name: str, expected_selection_ref: str) -> dict:
         view.view_distance = distance
         actual_center = view.view_location.copy()
         actual_distance = float(view.view_distance)
-        if (
-            (actual_center - center).length > max(1e-5, radius * 1e-4)
-            or not math.isclose(actual_distance, distance, rel_tol=1e-4)
+        if (actual_center - center).length > max(1e-5, radius * 1e-4) or not math.isclose(
+            actual_distance, distance, rel_tol=1e-4
         ):
             return skill_error("Viewport framing unconfirmed", "Blender did not confirm the new viewport state.")
         region.tag_redraw()
