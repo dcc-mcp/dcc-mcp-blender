@@ -339,3 +339,114 @@ def test_volume_openvdb_controls_grid_readback_and_safe_relink(tmp_path):
     _reject("relink_volume", name="Cloud", filepath="")
     assert "BadVolume" not in bpy.data.objects and "BadVolume" not in bpy.data.volumes
     assert bpy.data.objects["Cloud"].data.filepath == "//relinked.vdb"
+
+
+def test_float32_large_coordinate_readback_and_creation_failure_cleanup():
+    selected = _state()
+    created = _call(
+        "create_curve",
+        name="LargeCurve",
+        splines=[{"type": "POLY", "points": [[1000.1, 0.0, 0.0], [1000.2, 1.0, 0.0]]}],
+    )
+    assert _state() == selected
+    assert created["curve"]["splines"][0]["controls"][0]["co"][0] == pytest.approx(1000.1, rel=1e-5)
+    assert "LargeCurve" in bpy.data.objects and "LargeCurve" in bpy.data.curves
+    _reject("create_curve", name="LargeCurve", splines=[POLY])
+    assert _state() == selected
+
+
+def test_curve_fill_mode_dimensions_and_native_range_validation():
+    selected = _state()
+    flat = _call(
+        "create_curve",
+        name="FlatCurve",
+        dimensions="2D",
+        fill_mode="BOTH",
+        splines=[{"type": "POLY", "points": [[0, 0, 0], [1, 0, 0]]}],
+    )
+    assert flat["curve"]["dimensions"] == "2D" and flat["curve"]["fill_mode"] == "BOTH"
+    _reject(
+        "create_curve",
+        name="BadFill",
+        dimensions="2D",
+        fill_mode="FULL",
+        splines=[{"type": "POLY", "points": [[0, 0, 0], [1, 0, 0]]}],
+    )
+    _reject(
+        "create_curve",
+        name="BadFill",
+        fill_mode="BOTH",
+        splines=[{"type": "POLY", "points": [[0, 0, 0], [1, 0, 0]]}],
+    )
+    _reject(
+        "create_curve",
+        name="BadTilt",
+        splines=[{"type": "POLY", "points": [{"co": [0, 0, 0], "tilt": 1000}, [1, 0, 0]]}],
+    )
+    assert "BadFill" not in bpy.data.objects and "BadFill" not in bpy.data.curves
+    assert "BadTilt" not in bpy.data.objects and "BadTilt" not in bpy.data.curves
+    assert _state() == selected
+
+
+def test_metaball_rotation_hide_rollback_and_active_conversion():
+    selected = _state()
+    created = _call(
+        "create_metaball",
+        name="RotatedBlob",
+        elements=[{"type": "BALL", "co": [0.0, 0.0, 0.0], "rotation": [0.1, 0.2, 0.3]}],
+    )
+    rotation = created["metaball"]["elements"][0]["rotation"]
+    assert len(rotation) == 4 and rotation[0] == pytest.approx(0.983347535, rel=1e-5)
+    _reject(
+        "create_metaball",
+        name="BadStiffness",
+        elements=[{"type": "BALL", "co": [0, 0, 0], "stiffness": 100}],
+    )
+    assert "BadStiffness" not in bpy.data.objects and "BadStiffness" not in bpy.data.metaballs
+    assert _state() == selected
+
+    bpy.data.objects["RotatedBlob"].data.elements[0].hide = True
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.data.objects["RotatedBlob"].select_set(True)
+    bpy.context.view_layer.objects.active = bpy.data.objects["RotatedBlob"]
+    converted = _call("convert_typed_data", name="RotatedBlob", target="MESH")
+    assert converted["object"]["type"] == "MESH"
+    assert bpy.data.objects["RotatedBlob"].type == "MESH"
+    assert (
+        bpy.context.view_layer.objects.active is None or bpy.context.view_layer.objects.active.name in bpy.data.objects
+    )
+
+
+def test_curve_spline_rollback_restores_full_state():
+    from dcc_mcp_blender import _typed_data_ops as ops
+
+    selected = _state()
+    profile = _call("create_curve", name="RollbackProfile", splines=[POLY])
+    _call(
+        "create_curve",
+        name="RollbackCurve",
+        splines=[
+            {
+                "type": "NURBS",
+                "order_u": 3,
+                "endpoint_u": False,
+                "resolution_u": 7,
+                "radius_interpolation": "EASE",
+                "points": [
+                    {"co": [0, 0, 0], "weight": 1},
+                    {"co": [1, 0, 0], "weight": 1},
+                    {"co": [2, 0, 0], "weight": 1},
+                ],
+            }
+        ],
+    )
+    _call("set_curve_properties", name="RollbackCurve", bevel_object=profile["object"]["name"])
+    before = ops._curve_summary(bpy.data.objects["RollbackCurve"].data)
+    original = ops._verify_spline
+    ops._verify_spline = lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("injected readback failure"))
+    try:
+        _reject("edit_curve_splines", name="RollbackCurve", splines=[POLY])
+    finally:
+        ops._verify_spline = original
+    assert ops._curve_summary(bpy.data.objects["RollbackCurve"].data) == before
+    assert _state() == selected

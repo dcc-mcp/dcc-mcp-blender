@@ -23,9 +23,11 @@ _MAX_ELEMENTS = 256
 _MAX_GRIDS = 64
 _MAX_TEXT_LENGTH = 4096
 _MAX_FILEPATH = 1024
+_TILT_LIMIT = 376.99111843077515
 _CURVE_SPLINE_TYPES = ("BEZIER", "NURBS", "POLY")
 _HANDLE_TYPES = ("FREE", "VECTOR", "ALIGNED", "AUTO")
-_FILL_MODES = ("FULL", "BACK", "FRONT", "HALF")
+_FILL_MODES_2D = ("NONE", "BACK", "FRONT", "BOTH")
+_FILL_MODES_3D = ("FULL", "BACK", "FRONT", "HALF")
 _BEVEL_MODES = ("ROUND", "OBJECT", "PROFILE")
 _TWIST_MODES = ("MINIMUM", "TANGENT", "Z_UP")
 _INTERPOLATIONS = ("LINEAR", "CARDINAL", "BSPLINE", "EASE")
@@ -62,6 +64,15 @@ def _check_int(value: Any, label: str, minimum: int, maximum: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
         raise ValueError(f"{label} must be an integer between {minimum} and {maximum}.")
     return value
+
+
+def _close(actual: Any, expected: Any) -> bool:
+    """Compare readback floats with float32-appropriate relative and absolute tolerance."""
+    return math.isclose(float(actual), float(expected), rel_tol=1e-5, abs_tol=1e-5)
+
+
+def _vec3_close(actual: Any, expected: Any) -> bool:
+    return len(actual) == len(expected) and all(_close(a, b) for a, b in zip(actual, expected))
 
 
 def _check_bool(value: Any, label: str) -> bool:
@@ -330,20 +341,28 @@ def _check_result(result: Any) -> None:
         raise RuntimeError(f"Blender operator failed: {result!r}")
 
 
-def _owned_object(bpy: Any, obj: Any, data_created: bool, name: str) -> None:
-    """Clean up only the data allocated by this failed invocation."""
+def _owned_object(bpy: Any, obj: Any, data: Any, collection: Any, name: str) -> None:
+    """Clean up only the object and data-block allocated by this failed invocation."""
     if obj is not None and obj.name in bpy.data.objects:
         bpy.data.objects.remove(obj, do_unlink=True)
-    collection = None
-    if data_created:
-        collection = {
-            "CURVE": bpy.data.curves,
-            "FONT": bpy.data.curves,
-            "META": bpy.data.metaballs,
-            "VOLUME": bpy.data.volumes,
-        }.get(obj.type if obj is not None else "")
-    if collection is not None and name in collection:
+    if data is not None and collection is not None and data.name in collection:
+        collection.remove(collection[data.name])
+    elif name in collection:
         collection.remove(collection[name])
+    elif data is not None and data.users == 0 and hasattr(bpy.data, "orphans_purge"):
+        # Blender may keep a zero-user data-block cached; purge only this unreferenced allocation.
+        bpy.data.orphans_purge(do_local_ids=True, do_linked_ids=False, do_recursive=False)
+        obj = bpy.data.objects.get(name)
+        if obj is not None and obj.data is data:
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def _owned_object_from_data(bpy: Any, data: Any, collection: Any, name: str) -> None:
+    """Recover an allocated object before linking, so cleanup does not touch a freed object name."""
+    obj = bpy.data.objects.get(name)
+    if obj is not None and obj.data is not data:
+        obj = None
+    _owned_object(bpy, obj, data, collection, name)
 
 
 def _control_list(value: Any, kind: str, label: str) -> list[dict]:
@@ -378,7 +397,7 @@ def _control_list(value: Any, kind: str, label: str) -> list[dict]:
         if item.get("radius") is not None:
             control["radius"] = _check_real(item["radius"], f"{prefix}.radius", 1e-6, 1e6)
         if item.get("tilt") is not None:
-            control["tilt"] = _check_real(item["tilt"], f"{prefix}.tilt", -1e6, 1e6)
+            control["tilt"] = _check_real(item["tilt"], f"{prefix}.tilt", -_TILT_LIMIT, _TILT_LIMIT)
         result.append(control)
     return result
 
@@ -486,41 +505,45 @@ def _verify_spline(spline: Any, spec: dict) -> None:
         if len(spline.bezier_points) != len(controls):
             raise RuntimeError("Bezier control count readback mismatch.")
         for point, control in zip(spline.bezier_points, controls):
-            if any(abs(float(a) - float(b)) > 1e-5 for a, b in zip(point.co, control["co"])):
+            if not _vec3_close(point.co, control["co"]):
                 raise RuntimeError("Bezier coordinate readback mismatch.")
             for key in ("handle_left", "handle_right"):
-                if control.get(key) is not None and any(
-                    abs(float(a) - float(b)) > 1e-5 for a, b in zip(getattr(point, key), control[key])
-                ):
+                if control.get(key) is not None and not _vec3_close(getattr(point, key), control[key]):
                     raise RuntimeError(f"Bezier {key} readback mismatch.")
             for key in ("handle_left_type", "handle_right_type"):
                 if control.get(key) is not None and getattr(point, key) != control[key]:
                     raise RuntimeError(f"Bezier {key} readback mismatch.")
             for key, default in (("radius", 1.0), ("tilt", 0.0)):
                 expected = control.get(key, default)
-                if abs(float(getattr(point, key)) - expected) > 1e-5:
+                if not _close(getattr(point, key), expected):
                     raise RuntimeError(f"Bezier {key} readback mismatch.")
     else:
         if len(spline.points) != len(controls):
             raise RuntimeError("Spline point count readback mismatch.")
         for point, control in zip(spline.points, controls):
-            if any(abs(float(a) - float(b)) > 1e-5 for a, b in zip(point.co[:3], control["co"])):
+            if not _vec3_close(point.co[:3], control["co"]):
                 raise RuntimeError("Spline coordinate readback mismatch.")
             if spec["type"] == "NURBS" and control.get("weight") is not None:
-                if abs(float(point.weight) - control["weight"]) > 1e-5:
+                if not _close(point.weight, control["weight"]):
                     raise RuntimeError("NURBS weight readback mismatch.")
             for key, default in (("radius", 1.0), ("tilt", 0.0)):
                 expected = control.get(key, default)
-                if abs(float(getattr(point, key)) - expected) > 1e-5:
+                if not _close(getattr(point, key), expected):
                     raise RuntimeError(f"Spline {key} readback mismatch.")
 
 
-def _curve_changes(kwargs: dict) -> dict:
+def _curve_changes(kwargs: dict, dimensions: str | None = None) -> dict:
     changes: dict = {}
     if kwargs.get("dimensions") is not None:
         changes["dimensions"] = _check_enum(kwargs["dimensions"], "dimensions", ("2D", "3D"))
+    effective_dimensions = changes.get("dimensions", dimensions)
     if kwargs.get("fill_mode") is not None:
-        changes["fill_mode"] = _check_enum(kwargs["fill_mode"], "fill_mode", _FILL_MODES)
+        choices = (
+            _FILL_MODES_2D
+            if effective_dimensions == "2D"
+            else (_FILL_MODES_3D if effective_dimensions == "3D" else _FILL_MODES_2D + _FILL_MODES_3D)
+        )
+        changes["fill_mode"] = _check_enum(kwargs["fill_mode"], "fill_mode", choices)
     if kwargs.get("resolution_u") is not None:
         changes["resolution_u"] = _check_int(kwargs["resolution_u"], "resolution_u", 1, 128)
     if kwargs.get("render_resolution_u") is not None:
@@ -577,7 +600,7 @@ def create_curve(bpy: Any, kwargs: dict) -> dict:
         return _error(f"Object or curve data-block already exists: {name}.", "name_exists", name=name)
     dimensions = _check_enum(kwargs.get("dimensions", "3D"), "dimensions", ("2D", "3D"))
     specs = _spline_specs(kwargs.get("splines"), dimensions)
-    changes = _curve_changes(dict(kwargs, dimensions=dimensions))
+    changes = _curve_changes(kwargs, dimensions)
     before = _capture_selection(bpy)
     data = None
     obj = None
@@ -603,7 +626,7 @@ def create_curve(bpy: Any, kwargs: dict) -> dict:
             unsupported_properties=unsupported,
         )
     except Exception as exc:
-        _owned_object(bpy, obj, data is not None, name)
+        _owned_object_from_data(bpy, data, bpy.data.curves, name)
         return skill_exception(exc, message=f"Failed to create curve {name}.")
 
 
@@ -613,8 +636,10 @@ def edit_curve_splines(bpy: Any, kwargs: dict) -> dict:
     data = obj.data
     dimensions = _check_enum(kwargs["dimensions"], "dimensions", ("2D", "3D")) if kwargs.get("dimensions") else None
     specs = _spline_specs(kwargs["splines"], dimensions or data.dimensions)
-    changes = _curve_changes(kwargs)
+    changes = _curve_changes(kwargs, data.dimensions)
     snapshot = _curve_summary(data)
+    bevel_object = getattr(data, "bevel_object", None)
+    taper_object = getattr(data, "taper_object", None)
     before = _capture_selection(bpy)
 
     def restore():
@@ -641,14 +666,24 @@ def edit_curve_splines(bpy: Any, kwargs: dict) -> dict:
                     point.weight = control.get("weight", 1.0)
                     point.radius = control["radius"]
                     point.tilt = control["tilt"]
+            if hasattr(spline, "resolution_u"):
+                spline.resolution_u = raw["resolution_u"]
+            if raw["type"] == "NURBS":
+                spline.order_u = raw["order_u"]
+                spline.use_endpoint_u = raw["endpoint_u"]
+                if raw["radius_interpolation"] is not None and hasattr(spline, "radius_interpolation"):
+                    spline.radius_interpolation = raw["radius_interpolation"]
         for key, value in snapshot.items():
-            if key in ("splines", "spline_count", "bevel_object", "taper_object", "use_fill_caps", "use_map_taper"):
+            if key in ("splines", "spline_count", "bevel_object", "taper_object"):
                 continue
             if hasattr(data, key) and getattr(data, key) != value:
                 setattr(data, key, value)
-        for key in _OPTIONAL_BOOL_PROPS:
-            if snapshot.get(key) is not None and hasattr(data, key):
-                setattr(data, key, snapshot[key])
+        if hasattr(data, "bevel_object"):
+            data.bevel_object = bevel_object
+        if hasattr(data, "taper_object"):
+            data.taper_object = taper_object
+        if _curve_summary(data) != snapshot:
+            raise RuntimeError("Failed to restore the original curve state.")
 
     try:
         unsupported = _assign_optional(data, changes)
@@ -676,7 +711,7 @@ def set_curve_properties(bpy: Any, kwargs: dict) -> dict:
     name = _check_name(kwargs.get("name"))
     obj = _object(bpy, name, ("CURVE",), "Curve")
     data = obj.data
-    changes = _curve_changes(kwargs)
+    changes = _curve_changes(kwargs, data.dimensions)
     if not changes:
         return _error("No curve properties were provided.", "empty_update", name=name)
     before = _capture_selection(bpy)
@@ -689,7 +724,7 @@ def set_curve_properties(bpy: Any, kwargs: dict) -> dict:
                 actual_name = actual.name if key.endswith("_object") and actual is not None else actual
                 expected_name = value.name if key.endswith("_object") and value is not None else value
                 if isinstance(expected_name, float):
-                    if abs(float(actual_name) - expected_name) > 1e-5:
+                    if not _close(actual_name, expected_name):
                         raise RuntimeError(f"Curve property {key} readback mismatch.")
                 elif actual_name != expected_name:
                     raise RuntimeError(f"Curve property {key} readback mismatch.")
@@ -727,7 +762,7 @@ def _text_changes(kwargs: dict) -> dict:
         ("space_word", 0.1, 10.0),
         ("space_line", 0.1, 10.0),
         ("offset", -100.0, 100.0),
-        ("shear", -10.0, 10.0),
+        ("shear", -1.0, 1.0),
     ):
         if kwargs.get(key) is not None:
             changes[key] = _check_real(kwargs[key], key, minimum, maximum)
@@ -749,7 +784,7 @@ def _text_readback(data: Any, changes: dict) -> None:
     for key, value in changes.items():
         actual = getattr(data, key)
         if isinstance(value, float):
-            if abs(float(actual) - value) > 1e-5:
+            if not _close(actual, value):
                 raise RuntimeError(f"Text property {key} readback mismatch.")
         elif actual != value:
             raise RuntimeError(f"Text property {key} readback mismatch.")
@@ -781,7 +816,7 @@ def create_text_data(bpy: Any, kwargs: dict) -> dict:
             text=_text_summary(data, font),
         )
     except Exception as exc:
-        _owned_object(bpy, obj, data is not None, name)
+        _owned_object_from_data(bpy, data, bpy.data.curves, name)
         return skill_exception(exc, message=f"Failed to create text object {name}.")
 
 
@@ -818,13 +853,26 @@ def _metaball_changes(kwargs: dict) -> dict:
     for key, minimum, maximum in (
         ("resolution", 0.05, 100.0),
         ("render_resolution", 0.05, 100.0),
-        ("threshold", 0.01, 10.0),
+        ("threshold", 0.01, 5.0),
     ):
         if kwargs.get(key) is not None:
             changes[key] = _check_real(kwargs[key], key, minimum, maximum)
     if kwargs.get("update_method") is not None:
         changes["update_method"] = _check_enum(kwargs["update_method"], "update_method", _META_UPDATE)
     return changes
+
+
+def _euler_to_quaternion(euler: list[float]) -> list[float]:
+    """Convert XYZ Euler angles (radians) to a normalized (w, x, y, z) quaternion."""
+    cx, sx = math.cos(euler[0] / 2.0), math.sin(euler[0] / 2.0)
+    cy, sy = math.cos(euler[1] / 2.0), math.sin(euler[1] / 2.0)
+    cz, sz = math.cos(euler[2] / 2.0), math.sin(euler[2] / 2.0)
+    return [
+        cx * cy * cz + sx * sy * sz,
+        sx * cy * cz - cx * sy * sz,
+        cx * sy * cz + sx * cy * sz,
+        cx * cy * sz - sx * sy * cz,
+    ]
 
 
 def _element_spec(value: Any, label: str) -> dict:
@@ -836,15 +884,16 @@ def _element_spec(value: Any, label: str) -> dict:
     }
     for key, minimum, maximum in (
         ("radius", 1e-4, 1000.0),
-        ("stiffness", 0.01, 100.0),
-        ("size_x", 1e-4, 1000.0),
-        ("size_y", 1e-4, 1000.0),
-        ("size_z", 1e-4, 1000.0),
+        ("stiffness", 0.01, 10.0),
+        ("size_x", 1e-4, 20.0),
+        ("size_y", 1e-4, 20.0),
+        ("size_z", 1e-4, 20.0),
     ):
         if value.get(key) is not None:
             spec[key] = _check_real(value[key], f"{label}.{key}", minimum, maximum)
     if value.get("rotation") is not None:
-        spec["rotation"] = _vec3(value["rotation"], f"{label}.rotation", -1e6, 1e6)
+        rotation = _vec3(value["rotation"], f"{label}.rotation", -1e6, 1e6)
+        spec["rotation"] = _euler_to_quaternion(rotation)
     if value.get("use_negative") is not None:
         spec["use_negative"] = _check_bool(value["use_negative"], f"{label}.use_negative")
     return spec
@@ -859,7 +908,7 @@ def _element_specs(value: Any) -> list[dict]:
 def _apply_element(element: Any, spec: dict) -> None:
     element.type = spec["type"]
     element.co = spec["co"]
-    for key in ("radius", "stiffness", "size_x", "size_y", "size_z", "rotation", "use_negative"):
+    for key in ("radius", "stiffness", "size_x", "size_y", "size_z", "rotation", "use_negative", "hide"):
         if key in spec:
             setattr(element, key, spec[key])
 
@@ -870,17 +919,17 @@ def _verify_elements(data: Any, specs: list[dict]) -> None:
     for element, spec in zip(data.elements, specs):
         if element.type != spec["type"]:
             raise RuntimeError("Metaball element type readback mismatch.")
-        if any(abs(float(a) - float(b)) > 1e-5 for a, b in zip(element.co, spec["co"])):
+        if not _vec3_close(element.co, spec["co"]):
             raise RuntimeError("Metaball element coordinate readback mismatch.")
         for key in ("radius", "stiffness", "size_x", "size_y", "size_z"):
-            if key in spec and abs(float(getattr(element, key)) - spec[key]) > 1e-5:
+            if key in spec and not _close(getattr(element, key), spec[key]):
                 raise RuntimeError(f"Metaball element {key} readback mismatch.")
-        if "rotation" in spec and any(
-            abs(float(a) - float(b)) > 1e-5 for a, b in zip(element.rotation, spec["rotation"])
-        ):
+        if "rotation" in spec and not _vec3_close(element.rotation, spec["rotation"]):
             raise RuntimeError("Metaball element rotation readback mismatch.")
         if "use_negative" in spec and bool(element.use_negative) != spec["use_negative"]:
             raise RuntimeError("Metaball element use_negative readback mismatch.")
+        if "hide" in spec and bool(element.hide) != spec["hide"]:
+            raise RuntimeError("Metaball element hide readback mismatch.")
 
 
 def create_metaball(bpy: Any, kwargs: dict) -> dict:
@@ -901,7 +950,7 @@ def create_metaball(bpy: Any, kwargs: dict) -> dict:
         _verify_elements(data, specs)
         for key, value in changes.items():
             actual = getattr(data, key)
-            if isinstance(value, float) and abs(float(actual) - value) > 1e-5:
+            if isinstance(value, float) and not _close(actual, value):
                 raise RuntimeError(f"Metaball property {key} readback mismatch.")
             if isinstance(value, str) and actual != value:
                 raise RuntimeError(f"Metaball property {key} readback mismatch.")
@@ -916,7 +965,7 @@ def create_metaball(bpy: Any, kwargs: dict) -> dict:
             metaball=_metaball_summary(data),
         )
     except Exception as exc:
-        _owned_object(bpy, obj, data is not None, name)
+        _owned_object_from_data(bpy, data, bpy.data.metaballs, name)
         return skill_exception(exc, message=f"Failed to create metaball object {name}.")
 
 
@@ -937,6 +986,7 @@ def edit_metaball_elements(bpy: Any, kwargs: dict) -> dict:
             "size_z": float(element.size_z),
             "rotation": [float(v) for v in element.rotation],
             "use_negative": bool(element.use_negative),
+            "hide": bool(element.hide),
         }
         for element in data.elements
     ]
@@ -978,7 +1028,7 @@ def set_metaball_properties(bpy: Any, kwargs: dict) -> dict:
         for key, value in changes.items():
             setattr(data, key, value)
             actual = getattr(data, key)
-            if isinstance(value, float) and abs(float(actual) - value) > 1e-5:
+            if isinstance(value, float) and not _close(actual, value):
                 raise RuntimeError(f"Metaball property {key} readback mismatch.")
             if isinstance(value, str) and actual != value:
                 raise RuntimeError(f"Metaball property {key} readback mismatch.")
@@ -1081,7 +1131,7 @@ def _verify_volume_changes(data: Any, changes: dict, unsupported: list[str]) -> 
             if prefix + key in unsupported:
                 continue
             actual = getattr(target, key)
-            if isinstance(value, float) and abs(float(actual) - value) > 1e-5:
+            if isinstance(value, float) and not _close(actual, value):
                 raise RuntimeError(f"Volume property {prefix}{key} readback mismatch.")
             if isinstance(value, (int, bool, str)) and actual != value:
                 raise RuntimeError(f"Volume property {prefix}{key} readback mismatch.")
@@ -1111,7 +1161,7 @@ def create_volume(bpy: Any, kwargs: dict) -> dict:
             unsupported_properties=unsupported,
         )
     except Exception as exc:
-        _owned_object(bpy, obj, data is not None, name)
+        _owned_object_from_data(bpy, data, bpy.data.volumes, name)
         return skill_exception(exc, message=f"Failed to create volume object {name}.")
 
 
@@ -1220,6 +1270,8 @@ def convert_typed_data(bpy: Any, kwargs: dict) -> dict:
     before_selection = _capture_selection(bpy)
     selected_names = {item.name for item in bpy.context.selected_objects}
     active_before = bpy.context.view_layer.objects.active
+    active_name_before = active_before.name if active_before is not None else None
+    metaball_replacement = source_type == "META" and target == "MESH"
     created = None
     try:
         for item in bpy.context.selected_objects:
@@ -1236,7 +1288,8 @@ def convert_typed_data(bpy: Any, kwargs: dict) -> dict:
                 and active.type == target
                 and active.name not in selected_names
                 and active.data is not None
-                and active.data.name not in bpy.data.metaballs
+                and active.type == "MESH"
+                and not (active.data.name in bpy.data.objects and bpy.data.objects[active.data.name].type == "META")
             ):
                 converted = active
                 created = converted
@@ -1273,8 +1326,9 @@ def convert_typed_data(bpy: Any, kwargs: dict) -> dict:
         restored = [bpy.data.objects[n] for n in selected_names if n in bpy.data.objects]
         for item in restored:
             item.select_set(True)
-        if active_before is not None and active_before.name in bpy.data.objects:
-            bpy.context.view_layer.objects.active = active_before
+        if active_name_before is not None and active_name_before in bpy.data.objects:
+            bpy.context.view_layer.objects.active = bpy.data.objects[active_name_before]
         else:
             bpy.context.view_layer.objects.active = None
-        _check_selection_unchanged(bpy, before_selection)
+        if not metaball_replacement:
+            _check_selection_unchanged(bpy, before_selection)

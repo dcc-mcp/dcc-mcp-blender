@@ -236,3 +236,95 @@ def test_output_is_json_serializable_and_has_object_summary_contract():
     )
     assert json.dumps(result, allow_nan=False)
     assert result["success"] is False
+
+
+def _schema_for(name):
+    return next(tool["input_schema"] for tool in _tools_doc() if tool["name"] == name)
+
+
+@pytest.mark.parametrize("name", ["create_curve", "edit_curve_splines"])
+def test_curve_control_schema_accepts_co_only_and_poly_arrays(name):
+    schema = _schema_for(name)
+    for points in (
+        [{"co": [0, 0, 0]}],
+        [[0, 0, 0], [1, 0, 0]],
+        [{"co": [0, 0, 0], "weight": 2.0}],
+        [{"co": [0, 0, 0], "handle_left_type": "VECTOR"}],
+    ):
+        jsonschema.Draft7Validator(schema).validate({"name": "C", "splines": [{"type": "POLY", "points": points}]})
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.Draft7Validator(schema).validate(
+            {"name": "C", "splines": [{"type": "POLY", "points": [{"co": [0, 0, 0], "tilt": 400}]}]}
+        )
+
+
+def test_fill_mode_schema_and_validator_follow_effective_dimensions():
+    create = _schema_for("create_curve")
+    edit = _schema_for("edit_curve_splines")
+    poly = [{"type": "POLY", "points": [[0, 0, 0], [1, 0, 0]]}]
+    for schema in (create, edit):
+        jsonschema.Draft7Validator(schema).validate(
+            {"name": "C", "dimensions": "2D", "fill_mode": "BOTH", "splines": poly}
+        )
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.Draft7Validator(schema).validate(
+                {"name": "C", "dimensions": "2D", "fill_mode": "FULL", "splines": poly}
+            )
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.Draft7Validator(schema).validate(
+                {"name": "C", "dimensions": "3D", "fill_mode": "BOTH", "splines": poly}
+            )
+    jsonschema.Draft7Validator(create).validate({"name": "C", "fill_mode": "FULL", "splines": poly})
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.Draft7Validator(create).validate({"name": "C", "fill_mode": "BOTH", "splines": poly})
+    jsonschema.Draft7Validator(_schema_for("set_curve_properties")).validate({"name": "C", "fill_mode": "NONE"})
+
+    host = FakeHost()
+    for kwargs in (
+        {"dimensions": "2D", "fill_mode": "FULL"},
+        {"fill_mode": "BOTH"},
+    ):
+        result = load_and_call("blender-typed-data/scripts/create_curve.py", host, name="C", splines=poly, **kwargs)
+        assert result["success"] is False and result["error"] == "invalid_arguments", result
+
+
+def test_metaball_rotation_quaternion_and_native_range_validation():
+    from dcc_mcp_blender import _typed_data_ops as ops
+
+    spec = ops._element_spec({"type": "BALL", "co": [0, 0, 0], "rotation": [0.0, 0.0, 0.0]}, "elements[0]")
+    assert len(spec["rotation"]) == 4
+    assert spec["rotation"] == pytest.approx([1.0, 0.0, 0.0, 0.0])
+    for name in ("create_metaball", "edit_metaball_elements"):
+        jsonschema.Draft7Validator(_schema_for(name)).validate(
+            {"name": "M", "elements": [{"type": "BALL", "co": [0, 0, 0], "rotation": [0.1, 0.2, 0.3]}]}
+        )
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.Draft7Validator(_schema_for(name)).validate(
+                {"name": "M", "elements": [{"type": "BALL", "co": [0, 0, 0], "stiffness": 100}]}
+            )
+
+
+def test_owned_object_cleans_allocated_data_without_reading_removed_object():
+    from dcc_mcp_blender import _typed_data_ops as ops
+
+    host = FakeHost()
+    data = FakeData("Orphan")
+    host.data.curves.data = data
+    ops._owned_object_from_data(host, data, host.data.curves, "Orphan")
+    assert host.data.objects == [] and host.data.curves == []
+
+    for stem, collection_name in (
+        ("create_curve", "curves"),
+        ("create_text_data", "curves"),
+        ("create_metaball", "metaballs"),
+        ("create_volume", "volumes"),
+    ):
+        local_host = FakeHost()
+        existing = FakeObject("Occupied", "CURVE", FakeData("Occupied"))
+        local_host.data.objects.append(existing)
+        allocated = FakeData("Occupied")
+        collection = getattr(local_host.data, collection_name)
+        collection.data = allocated
+        ops._owned_object_from_data(local_host, allocated, collection, "Occupied")
+        assert local_host.data.objects == [existing]
+        assert collection == []

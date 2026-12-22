@@ -58,7 +58,7 @@
                 "points": {
                   "type": "array",
                   "items": {
-                    "oneOf": [
+                    "anyOf": [
                       {
                         "type": "object",
                         "required": [
@@ -121,8 +121,8 @@
                           },
                           "tilt": {
                             "type": "number",
-                            "minimum": -1000000,
-                            "maximum": 1000000
+                            "minimum": -376.99111843077515,
+                            "maximum": 376.99111843077515
                           }
                         }
                       },
@@ -155,8 +155,8 @@
                           },
                           "tilt": {
                             "type": "number",
-                            "minimum": -1000000,
-                            "maximum": 1000000
+                            "minimum": -376.99111843077515,
+                            "maximum": 376.99111843077515
                           }
                         }
                       },
@@ -184,10 +184,20 @@
                           },
                           "tilt": {
                             "type": "number",
-                            "minimum": -1000000,
-                            "maximum": 1000000
+                            "minimum": -376.99111843077515,
+                            "maximum": 376.99111843077515
                           }
                         }
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "number",
+                          "minimum": -1000000,
+                          "maximum": 1000000
+                        },
+                        "minItems": 3,
+                        "maxItems": 3
                       }
                     ]
                   },
@@ -273,8 +283,8 @@
                             },
                             "tilt": {
                               "type": "number",
-                              "minimum": -1000000,
-                              "maximum": 1000000
+                              "minimum": -376.99111843077515,
+                              "maximum": 376.99111843077515
                             }
                           }
                         },
@@ -328,8 +338,8 @@
                             },
                             "tilt": {
                               "type": "number",
-                              "minimum": -1000000,
-                              "maximum": 1000000
+                              "minimum": -376.99111843077515,
+                              "maximum": 376.99111843077515
                             }
                           }
                         },
@@ -354,9 +364,11 @@
           "fill_mode": {
             "type": "string",
             "enum": [
-              "FULL",
+              "NONE",
               "BACK",
               "FRONT",
+              "BOTH",
+              "FULL",
               "HALF"
             ]
           },
@@ -427,7 +439,78 @@
           "name",
           "splines"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "dimensions": {
+                  "const": "2D"
+                }
+              },
+              "required": [
+                "dimensions"
+              ]
+            },
+            "then": {
+              "properties": {
+                "fill_mode": {
+                  "enum": [
+                    "NONE",
+                    "BACK",
+                    "FRONT",
+                    "BOTH"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "dimensions": {
+                  "const": "3D"
+                }
+              },
+              "required": [
+                "dimensions"
+              ]
+            },
+            "then": {
+              "properties": {
+                "fill_mode": {
+                  "enum": [
+                    "FULL",
+                    "BACK",
+                    "FRONT",
+                    "HALF"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "not": {
+                "required": [
+                  "dimensions"
+                ]
+              }
+            },
+            "then": {
+              "properties": {
+                "fill_mode": {
+                  "enum": [
+                    "FULL",
+                    "BACK",
+                    "FRONT",
+                    "HALF"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       },
       "output_schema": {
         "type": "object",
@@ -518,7 +601,7 @@
                 "points": {
                   "type": "array",
                   "items": {
-                    "oneOf": [
+                    "anyOf": [
                       {
                         "type": "object",
                         "required": [
@@ -581,8 +664,8 @@
                           },
                           "tilt": {
                             "type": "number",
-                            "minimum": -1000000,
-                            "maximum": 1000000
+                            "minimum": -376.99111843077515,
+                            "maximum": 376.99111843077515
                           }
                         }
                       },
@@ -615,8 +698,8 @@
                           },
                           "tilt": {
                             "type": "number",
-                            "minimum": -1000000,
-                            "maximum": 1000000
+                            "minimum": -376.99111843077515,
+                            "maximum": 376.99111843077515
                           }
                         }
                       },
@@ -644,10 +727,20 @@
                           },
                           "tilt": {
                             "type": "number",
-                            "minimum": -1000000,
-                            "maximum": 1000000
+                            "minimum": -376.99111843077515,
+                            "maximum": 376.99111843077515
                           }
                         }
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "number",
+                          "minimum": -1000000,
+                          "maximum": 1000000
+                        },
+                        "minItems": 3,
+                        "maxItems": 3
                       }
                     ]
                   },
@@ -733,8 +826,8 @@
                             },
                             "tilt": {
                               "type": "number",
-                              "minimum": -1000000,
-                              "maximum": 1000000
+                              "minimum": -376.99111843077515,
+                              "maximum": 376.99111843077515
                             }
                           }
                         },
@@ -788,8 +881,8 @@
                             },
                             "tilt": {
                               "type": "number",
-                              "minimum": -1000000,
-                              "maximum": 1000000
+                              "minimum": -376.99111843077515,
+                              "maximum": 376.99111843077515
                             }
                           }
                         },
@@ -814,9 +907,11 @@
           "fill_mode": {
             "type": "string",
             "enum": [
-              "FULL",
+              "NONE",
               "BACK",
               "FRONT",
+              "BOTH",
+              "FULL",
               "HALF"
             ]
           },
@@ -887,7 +982,78 @@
           "name",
           "splines"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "dimensions": {
+                  "const": "2D"
+                }
+              },
+              "required": [
+                "dimensions"
+              ]
+            },
+            "then": {
+              "properties": {
+                "fill_mode": {
+                  "enum": [
+                    "NONE",
+                    "BACK",
+                    "FRONT",
+                    "BOTH"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "dimensions": {
+                  "const": "3D"
+                }
+              },
+              "required": [
+                "dimensions"
+              ]
+            },
+            "then": {
+              "properties": {
+                "fill_mode": {
+                  "enum": [
+                    "FULL",
+                    "BACK",
+                    "FRONT",
+                    "HALF"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "not": {
+                "required": [
+                  "dimensions"
+                ]
+              }
+            },
+            "then": {
+              "properties": {
+                "fill_mode": {
+                  "enum": [
+                    "FULL",
+                    "BACK",
+                    "FRONT",
+                    "HALF"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       },
       "output_schema": {
         "type": "object",
@@ -942,9 +1108,11 @@
           "fill_mode": {
             "type": "string",
             "enum": [
-              "FULL",
+              "NONE",
               "BACK",
               "FRONT",
+              "BOTH",
+              "FULL",
               "HALF"
             ]
           },
@@ -1127,8 +1295,8 @@
           },
           "shear": {
             "type": "number",
-            "minimum": -10,
-            "maximum": 10
+            "minimum": -1,
+            "maximum": 1
           },
           "font_name": {
             "type": "string",
@@ -1251,8 +1419,8 @@
           },
           "shear": {
             "type": "number",
-            "minimum": -10,
-            "maximum": 10
+            "minimum": -1,
+            "maximum": 1
           },
           "font_name": {
             "type": "string",
@@ -1342,22 +1510,22 @@
                 "stiffness": {
                   "type": "number",
                   "minimum": 0.01,
-                  "maximum": 100
+                  "maximum": 10
                 },
                 "size_x": {
                   "type": "number",
                   "minimum": 0.0001,
-                  "maximum": 1000
+                  "maximum": 20
                 },
                 "size_y": {
                   "type": "number",
                   "minimum": 0.0001,
-                  "maximum": 1000
+                  "maximum": 20
                 },
                 "size_z": {
                   "type": "number",
                   "minimum": 0.0001,
-                  "maximum": 1000
+                  "maximum": 20
                 },
                 "rotation": {
                   "type": "array",
@@ -1390,7 +1558,7 @@
           "threshold": {
             "type": "number",
             "minimum": 0.01,
-            "maximum": 10
+            "maximum": 5
           },
           "update_method": {
             "type": "string",
@@ -1484,22 +1652,22 @@
                 "stiffness": {
                   "type": "number",
                   "minimum": 0.01,
-                  "maximum": 100
+                  "maximum": 10
                 },
                 "size_x": {
                   "type": "number",
                   "minimum": 0.0001,
-                  "maximum": 1000
+                  "maximum": 20
                 },
                 "size_y": {
                   "type": "number",
                   "minimum": 0.0001,
-                  "maximum": 1000
+                  "maximum": 20
                 },
                 "size_z": {
                   "type": "number",
                   "minimum": 0.0001,
-                  "maximum": 1000
+                  "maximum": 20
                 },
                 "rotation": {
                   "type": "array",
@@ -1581,7 +1749,7 @@
           "threshold": {
             "type": "number",
             "minimum": 0.01,
-            "maximum": 10
+            "maximum": 5
           },
           "update_method": {
             "type": "string",
