@@ -9,10 +9,10 @@ metadata:
     layer: domain
     stage: validation
     version: "1.0.0"
-    tags: [blender, modeling, model-state, reference-fit, validation, pipeline, scene-checks, asset-build, snapshot, photographic-shot, export-readiness]
-    search-hint: "export model state, model-state, reference fit, modeling acceptance, validate asset build, build contract, compare snapshot, validate scene, validate mesh, material validation, animation validation, photographic shot, export readiness, severity report"
+    tags: [blender, modeling, model-state, model-quality, reference-fit, fixed-view, validation, pipeline, scene-checks, asset-build, snapshot, photographic-shot, export-readiness]
+    search-hint: "export model state, model-state, model quality, reference fit, fixed-view evidence, camera alignment, modeling acceptance, validate asset build, build contract, compare snapshot, validate scene, validate mesh, material validation, animation validation, photographic shot, export readiness, severity report"
     search-aliases: [modeling state, reference driven modeling, reference fit, build validation, contract validation, rebuild check, snapshot compare, scene check, mesh check, validation report, pre-export check, diagnostic, issue scan, sanity check, quality check, lint scene]
-    intent: "Run structured validation checks on Blender scenes, asset build contracts, and photographic shots before export or publish."
+    intent: "Run structured modeling-state, reference-fit, fixed-view, asset build, and scene validation checks before export or publish."
     recall-context:
       app_type: blender
       domain: pipeline
@@ -46,6 +46,16 @@ failure causes instead of scraping arbitrary script output.
 it after a modeling mutation and before export or publish. It returns the
 versioned `dcc-mcp/model-state@1` shape and marks partial or unavailable host
 evidence explicitly so a later spec check can report `unknown`.
+
+`evaluate_reference_fit` combines the versioned `dcc-mcp/model-state@1`
+readback with `dcc-mcp/model-spec@1` checks, bounded reference alignment, and
+fixed-view evidence. It returns `pass`, `fail`, or `unknown` while keeping
+failed checks and missing evidence observable; it never blocks or rolls back
+a modeling mutation. Use `align_reference_view` to place one bounded
+orthographic camera for the front, side, top, or three-quarter review view;
+capture the viewport through `blender-render.capture_viewport`, inspect PNG
+completeness with `inspect_image_integrity`, and pass capture metadata to
+`evaluate_fixed_view_evidence` or `evaluate_reference_fit.captures`.
 
 `validate_photographic_shot` checks the complete real-toy contract before a
 render. Supply the hero, eye-focus target, background, floor, wall, and

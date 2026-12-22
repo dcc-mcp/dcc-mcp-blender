@@ -40,6 +40,222 @@ tools:
       idempotent_hint: true
       open_world_hint: false
 
+  - name: evaluate_reference_fit
+    description: >-
+      Read back the active modeling scope and report a combined
+      `dcc-mcp/model-state@1` quality verdict covering canonical scene-vs-spec
+      checks, bounded reference alignment, and fixed-view evidence. Failed or
+      incomplete checks are reported as fail/unknown without mutating the scene
+      or blocking modeling operations.
+    source_file: scripts/evaluate_reference_fit.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 15
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        object_names:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+          description: "Optional bounded modeling scope. Defaults to all scene objects."
+        spec:
+          type: object
+          additionalProperties: true
+          description: "Strict model-spec@1 document; defaults to canonical checks."
+        reference:
+          type: object
+          additionalProperties: true
+          description: "Synthetic reference bounds ({min,max} or [min,max]), center, width, or height used for bounded alignment."
+        reference_points:
+          type: array
+          maxItems: 64
+          items:
+            type: array
+            minItems: 3
+            maxItems: 3
+            items: {type: number}
+        model_points:
+          type: array
+          maxItems: 64
+          items:
+            type: array
+            minItems: 3
+            maxItems: 3
+            items: {type: number}
+        landmark_names:
+          type: array
+          maxItems: 64
+          items:
+            type: string
+            minLength: 1
+          description: "Scene objects whose world origins pair with reference_points."
+        tolerance:
+          type: number
+          minimum: 0
+          default: 0.05
+        captures:
+          type: array
+          items:
+            type: object
+          description: "Fixed-view capture metadata for front, side, top, and three_quarter."
+        view_resolution:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: {type: integer, minimum: 1}
+        view_names:
+          type: array
+          items:
+            type: string
+            enum: [front, side, top, three_quarter]
+    output_schema:
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success: {type: boolean}
+        message: {type: string}
+        context: {type: object}
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: evaluate_fixed_view_evidence
+    description: >-
+      Validate reported front, side, top, and three-quarter review captures
+      against a fixed resolution and target without reading scene objects.
+      Missing evidence is reported as unknown rather than a pass.
+    source_file: scripts/evaluate_fixed_view_evidence.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 10
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        captures:
+          type: array
+          items:
+            type: object
+        resolution:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: {type: integer, minimum: 1}
+        views:
+          type: array
+          items:
+            type: string
+            enum: [front, side, top, three_quarter]
+    output_schema:
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success: {type: boolean}
+        message: {type: string}
+        context: {type: object}
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: inspect_image_integrity
+    description: "Check that a local review image is a complete PNG with bounded reads."
+    source_file: scripts/inspect_image_integrity.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 10
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [image_path]
+      properties:
+        image_path:
+          type: string
+          minLength: 1
+    output_schema:
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success: {type: boolean}
+        message: {type: string}
+        context: {type: object}
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: align_reference_view
+    description: >-
+      Align one bounded orthographic review camera for a fixed front, side,
+      top, or three-quarter view of the modeled scope.
+    source_file: scripts/align_reference_view.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 10
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [view]
+      properties:
+        view:
+          type: string
+          enum: [front, side, top, three_quarter]
+        object_names:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+        camera_name:
+          type: string
+          minLength: 1
+          default: DCC_MCP_ReviewCamera
+        distance:
+          type: number
+          exclusiveMinimum: 0
+          default: 10.0
+        center:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items: {type: number}
+    output_schema:
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success: {type: boolean}
+        message: {type: string}
+        context: {type: object}
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
   - name: run_scene_checks
     description: "Run focused scene-level validation checks."
     source_file: scripts/run_scene_checks.py
