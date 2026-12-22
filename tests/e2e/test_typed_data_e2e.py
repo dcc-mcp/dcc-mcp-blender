@@ -238,7 +238,14 @@ def test_metaball_elements_resolution_and_mesh_conversion():
         threshold=0.6,
         elements=[
             {"type": "BALL", "co": [0.0, 0.0, 0.0], "radius": 1.0},
-            {"type": "ELLIPSOID", "co": [2.0, 0.0, 0.0], "size_x": 0.8, "size_y": 0.5, "size_z": 0.5, "use_negative": True},
+            {
+                "type": "ELLIPSOID",
+                "co": [2.0, 0.0, 0.0],
+                "size_x": 0.8,
+                "size_y": 0.5,
+                "size_z": 0.5,
+                "use_negative": True,
+            },
         ],
     )
     assert _state() == selected

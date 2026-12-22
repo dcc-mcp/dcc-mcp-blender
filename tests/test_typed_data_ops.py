@@ -115,11 +115,27 @@ def test_skill_contract_and_search_aliases():
     [
         ("create_curve", "CURVE", {"name": "C", "splines": []}),
         ("create_curve", "CURVE", {"name": "C", "splines": [{"type": "BEZIER", "points": [[0, 0, 0]]}]}),
-        ("create_curve", "CURVE", {"name": "C", "splines": [{"type": "NURBS", "order_u": 4, "points": [[0, 0, 0], [1, 0, 0], [2, 0, 0]]}]}),
-        ("create_curve", "CURVE", {"name": "C", "dimensions": "2D", "splines": [{"type": "POLY", "points": [[0, 0, 1], [1, 0, 0]]}]}),
+        (
+            "create_curve",
+            "CURVE",
+            {"name": "C", "splines": [{"type": "NURBS", "order_u": 4, "points": [[0, 0, 0], [1, 0, 0], [2, 0, 0]]}]},
+        ),
+        (
+            "create_curve",
+            "CURVE",
+            {"name": "C", "dimensions": "2D", "splines": [{"type": "POLY", "points": [[0, 0, 1], [1, 0, 0]]}]},
+        ),
         ("create_curve", "CURVE", {"name": "C", "splines": [{"type": "POLY", "points": [[0, 0, 0], [True, 0, 0]]}]}),
-        ("create_curve", "CURVE", {"name": "C", "splines": [{"type": "POLY", "points": [[float("nan"), 0, 0], [1, 0, 0]]}]}),
-        ("create_curve", "CURVE", {"name": "C", "splines": [{"type": "POLY", "points": [[0, 0, 0], [1, 0, 0]]}], "bevel_depth": -1}),
+        (
+            "create_curve",
+            "CURVE",
+            {"name": "C", "splines": [{"type": "POLY", "points": [[float("nan"), 0, 0], [1, 0, 0]]}]},
+        ),
+        (
+            "create_curve",
+            "CURVE",
+            {"name": "C", "splines": [{"type": "POLY", "points": [[0, 0, 0], [1, 0, 0]]}], "bevel_depth": -1},
+        ),
         ("create_text_data", "FONT", {"name": "T", "body": "bad\x00"}),
         ("create_text_data", "FONT", {"name": "T", "body": "A" * 4097}),
         ("create_text_data", "FONT", {"name": "T", "align_x": "INVALID"}),
@@ -131,10 +147,22 @@ def test_skill_contract_and_search_aliases():
         ("create_volume", "VOLUME", {"name": "V", "render_precision": "INVALID"}),
     ],
     ids=[
-        "empty-splines", "bezier-single-point", "nurbs-order-bounds", "2d-nonplanar",
-        "boolean-coordinate", "nonfinite-coordinate", "negative-bevel", "text-control",
-        "text-length", "text-align", "empty-elements", "meta-type", "meta-radius",
-        "volume-path", "volume-density", "volume-precision",
+        "empty-splines",
+        "bezier-single-point",
+        "nurbs-order-bounds",
+        "2d-nonplanar",
+        "boolean-coordinate",
+        "nonfinite-coordinate",
+        "negative-bevel",
+        "text-control",
+        "text-length",
+        "text-align",
+        "empty-elements",
+        "meta-type",
+        "meta-radius",
+        "volume-path",
+        "volume-density",
+        "volume-precision",
     ],
 )
 def test_invalid_creation_requests_never_allocate(name, kind, kwargs):
@@ -174,9 +202,17 @@ def test_read_and_mutation_tools_reject_wrong_object_types():
     host = FakeHost()
     obj = FakeObject("Plain", "MESH", FakeData("PlainMesh"))
     host.data.objects.append(obj)
-    for stem in ("edit_curve_splines", "set_curve_properties", "set_text_properties",
-                 "edit_metaball_elements", "set_metaball_properties",
-                 "set_volume_properties", "relink_volume", "inspect_typed_data", "convert_typed_data"):
+    for stem in (
+        "edit_curve_splines",
+        "set_curve_properties",
+        "set_text_properties",
+        "edit_metaball_elements",
+        "set_metaball_properties",
+        "set_volume_properties",
+        "relink_volume",
+        "inspect_typed_data",
+        "convert_typed_data",
+    ):
         args = {"name": "Plain"}
         if stem == "edit_curve_splines":
             args["splines"] = [{"type": "POLY", "points": [[0, 0, 0], [1, 0, 0]]}]

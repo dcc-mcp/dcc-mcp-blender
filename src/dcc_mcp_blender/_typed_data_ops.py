@@ -54,9 +54,7 @@ def _check_real(value: Any, label: str, minimum: float, maximum: float, *, integ
     if integer and number != value:
         raise ValueError(f"{label} must be an integer.")
     if not math.isfinite(number) or number < minimum or number > maximum:
-        raise ValueError(
-            f"{label} must be finite and between {minimum:g} and {maximum:g}."
-        )
+        raise ValueError(f"{label} must be finite and between {minimum:g} and {maximum:g}.")
     return number
 
 
@@ -123,9 +121,7 @@ def _object(bpy: Any, name: str, expected_types: tuple, label: str) -> Any:
     if obj is None:
         raise ValueError(f"{label} object not found: {name}.")
     if obj.type not in expected_types:
-        raise ValueError(
-            f"Object {name!r} has type {obj.type}; expected one of {', '.join(expected_types)}."
-        )
+        raise ValueError(f"Object {name!r} has type {obj.type}; expected one of {', '.join(expected_types)}.")
     return obj
 
 
@@ -299,9 +295,7 @@ def _volume_summary(data: Any, include_grids: bool = True) -> dict:
         "grid_count": len(data.grids),
     }
     if include_grids:
-        summary["grids"] = [
-            {"name": grid.name, "data_type": grid.data_type} for grid in islice(data.grids, _MAX_GRIDS)
-        ]
+        summary["grids"] = [{"name": grid.name, "data_type": grid.data_type} for grid in islice(data.grids, _MAX_GRIDS)]
     return summary
 
 
@@ -327,8 +321,10 @@ def _check_selection_unchanged(bpy: Any, before: tuple) -> None:
 
 
 def _check_result(result: Any) -> None:
-    finished = "FINISHED" in result if isinstance(result, (set, tuple, list)) else (
-        isinstance(result, dict) and result.get("success") is True
+    finished = (
+        "FINISHED" in result
+        if isinstance(result, (set, tuple, list))
+        else (isinstance(result, dict) and result.get("success") is True)
     )
     if not finished:
         raise RuntimeError(f"Blender operator failed: {result!r}")
@@ -427,9 +423,7 @@ def _spline_specs(value: Any, dimensions: str) -> list[dict]:
         for index, spec in enumerate(specs):
             for point_index, control in enumerate(spec["points"]):
                 if abs(control["co"][2]) > 1e-6:
-                    raise ValueError(
-                        f"2D spline splines[{index}].points[{point_index}].co must lie at local Z=0."
-                    )
+                    raise ValueError(f"2D spline splines[{index}].points[{point_index}].co must lie at local Z=0.")
     return specs
 
 
@@ -485,10 +479,7 @@ def _verify_spline(spline: Any, spec: dict) -> None:
     if spec["type"] == "NURBS":
         if int(spline.order_u) != spec["order_u"] or bool(spline.use_endpoint_u) != spec["endpoint_u"]:
             raise RuntimeError("NURBS order or endpoint readback mismatch.")
-        if (
-            spec.get("radius_interpolation") is not None
-            and spline.radius_interpolation != spec["radius_interpolation"]
-        ):
+        if spec.get("radius_interpolation") is not None and spline.radius_interpolation != spec["radius_interpolation"]:
             raise RuntimeError("NURBS radius interpolation readback mismatch.")
     controls = spec["points"]
     if spec["type"] == "BEZIER":
@@ -1029,9 +1020,7 @@ def _volume_changes(kwargs: dict) -> dict:
             kwargs["display_interpolation_method"], "display_interpolation_method", _DISPLAY_INTERPOLATION
         )
     if kwargs.get("display_slice_axis") is not None:
-        changes["display_slice_axis"] = _check_enum(
-            kwargs["display_slice_axis"], "display_slice_axis", _SLICE_AXIS
-        )
+        changes["display_slice_axis"] = _check_enum(kwargs["display_slice_axis"], "display_slice_axis", _SLICE_AXIS)
     if kwargs.get("display_slice_depth") is not None:
         changes["display_slice_depth"] = _check_real(kwargs["display_slice_depth"], "display_slice_depth", 0.0, 1.0)
     if kwargs.get("display_wireframe_type") is not None:
@@ -1045,9 +1034,7 @@ def _volume_changes(kwargs: dict) -> dict:
     if kwargs.get("render_step_size") is not None:
         changes["render_step_size"] = _check_real(kwargs["render_step_size"], "render_step_size", 0.0, 100.0)
     if kwargs.get("render_precision") is not None:
-        changes["render_precision"] = _check_enum(
-            kwargs["render_precision"], "render_precision", _RENDER_PRECISION
-        )
+        changes["render_precision"] = _check_enum(kwargs["render_precision"], "render_precision", _RENDER_PRECISION)
     if kwargs.get("render_space") is not None:
         changes["render_space"] = _check_enum(kwargs["render_space"], "render_space", _RENDER_SPACE)
     if kwargs.get("render_clipping") is not None:
@@ -1061,9 +1048,9 @@ def _split_volume_changes(changes: dict) -> tuple[dict, dict, dict]:
     render_changes = {}
     for key, value in changes.items():
         if key.startswith("display_"):
-            display_changes[key[len("display_"):]] = value
+            display_changes[key[len("display_") :]] = value
         elif key.startswith("render_"):
-            render_changes[key[len("render_"):]] = value
+            render_changes[key[len("render_") :]] = value
         else:
             data_changes[key] = value
     return data_changes, display_changes, render_changes
@@ -1205,9 +1192,7 @@ def inspect_typed_data(bpy: Any, kwargs: dict) -> dict:
         summary["metaball"] = _metaball_summary(data, include_elements=include_controls)
     else:
         volume = _volume_summary(data, include_grids=False)
-        volume["grids"] = [
-            {"name": grid.name, "data_type": grid.data_type} for grid in islice(data.grids, max_grids)
-        ]
+        volume["grids"] = [{"name": grid.name, "data_type": grid.data_type} for grid in islice(data.grids, max_grids)]
         volume["grids_truncated"] = len(data.grids) > max_grids
         summary["volume"] = volume
     return skill_success(
