@@ -28,6 +28,14 @@ class FakeCollection(list):
     def get(self, name):
         return next((item for item in self if item.name == name), None)
 
+    def __getitem__(self, item):
+        if isinstance(item, str):
+            found = self.get(item)
+            if found is None:
+                raise KeyError(item)
+            return found
+        return super().__getitem__(item)
+
     def __contains__(self, item):
         if isinstance(item, str):
             return self.get(item) is not None
@@ -36,7 +44,7 @@ class FakeCollection(list):
     def new(self, name, **kwargs):
         raise AssertionError("unexpected allocation")
 
-    def remove(self, item):
+    def remove(self, item, **kwargs):
         list.remove(self, item)
 
 
@@ -64,6 +72,18 @@ class FakeObject:
         self.matrix_world = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
         self.dimensions = [1.0, 1.0, 1.0]
 
+    def select_set(self, state):
+        host = getattr(self, "_host", None)
+        selected = host is not None and self in host.context.selected_objects
+        if state and not selected:
+            if host is not None:
+                host.context.selected_objects.append(self)
+        elif not state and selected:
+            host.context.selected_objects = [item for item in host.context.selected_objects if item is not self]
+
+    def select_get(self):
+        return bool(getattr(self, "_selected", False))
+
 
 class FakeHost:
     """Minimal bpy double that fails loudly on unexpected host mutation."""
@@ -83,8 +103,9 @@ class FakeHost:
             scene=SimpleNamespace(objects=self.data.objects, frame_current=1),
             selected_objects=[],
             mode="OBJECT",
-            view_layer=SimpleNamespace(active=None, objects=SimpleNamespace(active=None), update=lambda: None),
+            view_layer=SimpleNamespace(objects=SimpleNamespace(active=None), update=lambda: None),
         )
+        self.ops = SimpleNamespace(object=SimpleNamespace(convert=lambda **kwargs: None))
 
 
 def test_skill_contract_and_search_aliases():
@@ -277,6 +298,10 @@ def test_fill_mode_schema_and_validator_follow_effective_dimensions():
     jsonschema.Draft7Validator(create).validate({"name": "C", "fill_mode": "FULL", "splines": poly})
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.Draft7Validator(create).validate({"name": "C", "fill_mode": "BOTH", "splines": poly})
+    # Edit does not change dimensions, so omitting it must defer to the existing curve's dimensions
+    # rather than forcing the create-time 3D default.
+    for fill_mode in ("NONE", "BACK", "FRONT", "BOTH", "FULL", "HALF"):
+        jsonschema.Draft7Validator(edit).validate({"name": "C", "fill_mode": fill_mode, "splines": poly})
     jsonschema.Draft7Validator(_schema_for("set_curve_properties")).validate({"name": "C", "fill_mode": "NONE"})
 
     host = FakeHost()
@@ -328,3 +353,132 @@ def test_owned_object_cleans_allocated_data_without_reading_removed_object():
         ops._owned_object_from_data(local_host, allocated, collection, "Occupied")
         assert local_host.data.objects == [existing]
         assert collection == []
+
+
+def test_owned_object_cleanup_never_orphan_purges_unrelated_data():
+    from dcc_mcp_blender import _typed_data_ops as ops
+
+    class PurgeTrackingHost(FakeHost):
+        def __init__(self):
+            super().__init__()
+            self.purged = False
+            self.data.orphans_purge = self._orphans_purge
+
+        def _orphans_purge(self, **kwargs):
+            self.purged = True
+            raise AssertionError("orphans_purge must not touch unrelated scene data")
+
+    host = PurgeTrackingHost()
+    unrelated = FakeData("UnrelatedOrphan")
+    unrelated.users = 0
+    host.data.curves.append(unrelated)
+    allocated = FakeData("Failed")
+    allocated.users = 0
+    host.data.curves.append(allocated)
+    ops._owned_object(host, None, allocated, host.data.curves, "Failed")
+    assert host.purged is False
+    assert host.data.curves == [unrelated]
+
+    # A same-named pre-existing data-block of a different identity must not be removed.
+    other = FakeData("Failed")
+    host.data.curves.append(other)
+    ops._owned_object(host, None, FakeData("Failed"), host.data.curves, "Failed")
+    assert host.data.curves == [unrelated, other]
+
+
+def test_convert_typed_data_metaball_guard_checks_remaining_scene_state():
+    from dcc_mcp_blender import _typed_data_ops as ops
+
+    class MetaData(FakeData):
+        pass
+
+    class MeshData(FakeData):
+        def __init__(self, name):
+            super().__init__(name)
+            self.vertices = []
+            self.edges = []
+            self.polygons = []
+
+    class ConvertHost(FakeHost):
+        def __init__(self):
+            super().__init__()
+            self.meta_removed = False
+            self.data.orphans_purge = lambda **kwargs: None
+
+        def convert(self, **kwargs):
+            source = self.context.view_layer.objects.active
+            assert source.type == "META"
+            mesh = MeshData(source.data.name)
+            replacement = FakeObject(f"{source.name}.001", "MESH", mesh)
+            self.data.metaballs.remove(source.data)
+            self.data.objects.remove(source, do_unlink=True)
+            for item in list(self.context.selected_objects):
+                if item is source:
+                    item.select_set(False)
+            self.data.objects.append(replacement)
+            replacement._host = self
+            replacement.select_set(True)
+            self.context.view_layer.objects.active = replacement
+            self.meta_removed = True
+            return {"FINISHED"}
+
+    host = ConvertHost()
+    host.ops = SimpleNamespace(object=SimpleNamespace(convert=host.convert))
+    meta = MetaData("Blob")
+    host.data.metaballs.append(meta)
+    obj = FakeObject("Blob", "META", meta)
+    other = FakeObject("Anchor", "CURVE", FakeData("Anchor"))
+    host.data.objects.extend([obj, other])
+    for item in (obj, other):
+        item._host = host
+    obj.select_set(True)
+    other.select_set(True)
+    host.context.view_layer.objects.active = obj
+    host.context.scene.frame_current = 7
+
+    result = ops.convert_typed_data(host, {"name": "Blob", "target": "MESH"})
+    assert result["success"] is True, result
+    assert host.meta_removed is True
+    assert host.context.scene.frame_current == 7
+    assert host.context.view_layer.objects.active.name == "Blob"
+    assert host.context.view_layer.objects.active.type == "MESH"
+    assert sorted(item.name for item in host.context.selected_objects) == ["Anchor", "Blob"]
+    assert bpy_names(host.data.objects) == {"Blob", "Anchor"}
+
+    # Any unexpected change to other objects' selection, frame or mode must be caught.
+    host2 = ConvertHost()
+    host2.ops = SimpleNamespace(object=SimpleNamespace(convert=host2.convert))
+    meta2 = MetaData("Blob")
+    host2.data.metaballs.append(meta2)
+    obj2 = FakeObject("Blob", "META", meta2)
+    other2 = FakeObject("Anchor", "CURVE", FakeData("Anchor"))
+    host2.data.objects.extend([obj2, other2])
+    for item in (obj2, other2):
+        item._host = host2
+    obj2.select_set(True)
+    other2.select_set(True)
+    host2.context.view_layer.objects.active = obj2
+    host2.context.scene.frame_current = 7
+    original_capture = ops._capture_selection
+    calls = []
+
+    def first_capture_only(bpy_module, excluded=None):
+        result = original_capture(bpy_module, excluded)
+        calls.append((result, excluded))
+        if len(calls) == 1:
+            return ("Foreign",), None, result[2], result[3]
+        return result
+
+    ops._capture_selection = first_capture_only
+    try:
+        with pytest.raises(RuntimeError, match="Host selection, active object, frame or mode changed unexpectedly."):
+            ops.convert_typed_data(host2, {"name": "Blob", "target": "MESH"})
+    finally:
+        ops._capture_selection = original_capture
+    assert len(calls) == 2
+    assert calls[0][1] == ("Blob",) and calls[1][1] == ("Blob",)
+    assert other2 in host2.context.selected_objects
+
+
+def bpy_names(collection):
+    return {item.name for item in collection}

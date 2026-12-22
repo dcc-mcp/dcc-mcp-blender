@@ -1031,27 +1031,6 @@
                 }
               }
             }
-          },
-          {
-            "if": {
-              "not": {
-                "required": [
-                  "dimensions"
-                ]
-              }
-            },
-            "then": {
-              "properties": {
-                "fill_mode": {
-                  "enum": [
-                    "FULL",
-                    "BACK",
-                    "FRONT",
-                    "HALF"
-                  ]
-                }
-              }
-            }
           }
         ]
       },

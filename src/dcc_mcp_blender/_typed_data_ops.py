@@ -316,18 +316,19 @@ def _check_dirpath(value: Any, label: str) -> str:
     return value
 
 
-def _capture_selection(bpy: Any) -> tuple:
+def _capture_selection(bpy: Any, excluded: Any = None) -> tuple:
     active = bpy.context.view_layer.objects.active
+    ignored = set(excluded or ())
     return (
-        tuple(sorted(obj.name for obj in bpy.context.selected_objects)),
-        active.name if active is not None else None,
+        tuple(sorted(obj.name for obj in bpy.context.selected_objects if obj.name not in ignored)),
+        None if active is None or active.name in ignored else active.name,
         bpy.context.scene.frame_current,
         bpy.context.mode,
     )
 
 
-def _check_selection_unchanged(bpy: Any, before: tuple) -> None:
-    if _capture_selection(bpy) != before:
+def _check_selection_unchanged(bpy: Any, before: tuple, excluded: Any = None) -> None:
+    if _capture_selection(bpy, excluded) != before:
         raise RuntimeError("Host selection, active object, frame or mode changed unexpectedly.")
 
 
@@ -346,15 +347,9 @@ def _owned_object(bpy: Any, obj: Any, data: Any, collection: Any, name: str) -> 
     if obj is not None and obj.name in bpy.data.objects:
         bpy.data.objects.remove(obj, do_unlink=True)
     if data is not None and collection is not None and data.name in collection:
-        collection.remove(collection[data.name])
-    elif name in collection:
-        collection.remove(collection[name])
-    elif data is not None and data.users == 0 and hasattr(bpy.data, "orphans_purge"):
-        # Blender may keep a zero-user data-block cached; purge only this unreferenced allocation.
-        bpy.data.orphans_purge(do_local_ids=True, do_linked_ids=False, do_recursive=False)
-        obj = bpy.data.objects.get(name)
-        if obj is not None and obj.data is data:
-            bpy.data.objects.remove(obj, do_unlink=True)
+        allocated = collection[data.name]
+        if allocated is data:
+            collection.remove(allocated)
 
 
 def _owned_object_from_data(bpy: Any, data: Any, collection: Any, name: str) -> None:
@@ -1267,11 +1262,13 @@ def convert_typed_data(bpy: Any, kwargs: dict) -> dict:
         )
     source_type = obj.type
     source_data_name = obj.data.name
-    before_selection = _capture_selection(bpy)
     selected_names = {item.name for item in bpy.context.selected_objects}
     active_before = bpy.context.view_layer.objects.active
     active_name_before = active_before.name if active_before is not None else None
-    metaball_replacement = source_type == "META" and target == "MESH"
+    # Blender replaces the source metaball object during metaball-to-mesh conversion;
+    # exclude that removed source when verifying the rest of the host scene state.
+    excluded = (name,) if source_type == "META" and target == "MESH" else ()
+    before_selection = _capture_selection(bpy, excluded)
     created = None
     try:
         for item in bpy.context.selected_objects:
@@ -1288,8 +1285,7 @@ def convert_typed_data(bpy: Any, kwargs: dict) -> dict:
                 and active.type == target
                 and active.name not in selected_names
                 and active.data is not None
-                and active.type == "MESH"
-                and not (active.data.name in bpy.data.objects and bpy.data.objects[active.data.name].type == "META")
+                and (active.data.name not in bpy.data.metaballs or bpy.data.metaballs[active.data.name].users == 0)
             ):
                 converted = active
                 created = converted
@@ -1330,5 +1326,4 @@ def convert_typed_data(bpy: Any, kwargs: dict) -> dict:
             bpy.context.view_layer.objects.active = bpy.data.objects[active_name_before]
         else:
             bpy.context.view_layer.objects.active = None
-        if not metaball_replacement:
-            _check_selection_unchanged(bpy, before_selection)
+        _check_selection_unchanged(bpy, before_selection, excluded)

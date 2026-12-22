@@ -450,3 +450,53 @@ def test_curve_spline_rollback_restores_full_state():
         ops._verify_spline = original
     assert ops._curve_summary(bpy.data.objects["RollbackCurve"].data) == before
     assert _state() == selected
+
+
+def test_metaball_conversion_checks_remaining_scene_state():
+    _call("create_metaball", name="StateBlob", elements=[{"type": "BALL", "co": [0, 0, 0]}])
+    _call("create_curve", name="StateCurve", splines=[POLY])
+    bpy.context.scene.frame_set(7)
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.data.objects["StateBlob"].select_set(True)
+    bpy.data.objects["StateCurve"].select_set(True)
+    bpy.context.view_layer.objects.active = bpy.data.objects["StateBlob"]
+
+    # The host-state guard must run on metaball conversion, compare remaining
+    # selection/frame/mode, and exclude only the replaced source object.
+    from dcc_mcp_blender import _typed_data_ops as ops
+
+    original = ops._check_selection_unchanged
+    calls = []
+
+    def tracking_check(bpy_module, snapshot, excluded=None):
+        calls.append((snapshot, excluded))
+        return original(bpy_module, snapshot, excluded)
+
+    ops._check_selection_unchanged = tracking_check
+    try:
+        converted = _call("convert_typed_data", name="StateBlob", target="MESH")
+    finally:
+        ops._check_selection_unchanged = original
+    assert calls == [((("StateCurve",), None, 7, "OBJECT"), ("StateBlob",))]
+    assert converted["object"]["type"] == "MESH"
+    assert bpy.data.objects["StateBlob"].type == "MESH"
+    assert bpy.context.scene.frame_current == 7
+    assert tuple(sorted(obj.name for obj in bpy.context.selected_objects)) == ("StateBlob", "StateCurve")
+    assert bpy.data.objects["StateCurve"].select_get() is True
+
+    # A foreign change to remaining scene state must now fail the restored guard.
+    _call("create_metaball", name="GuardedBlob", elements=[{"type": "BALL", "co": [0, 0, 0]}])
+    original_check = ops._check_selection_unchanged
+
+    def corrupt_check(bpy_module, snapshot, excluded=None):
+        return original_check(bpy_module, (("Foreign",), None, snapshot[2], snapshot[3]), excluded)
+
+    ops._check_selection_unchanged = corrupt_check
+    try:
+        rejected = _reject("convert_typed_data", name="GuardedBlob", target="MESH")
+    finally:
+        ops._check_selection_unchanged = original_check
+    assert rejected["success"] is False
+    assert "selection, active object, frame or mode" in rejected["message"]
+    assert bpy.data.objects["StateBlob"].select_get() is True
+    assert bpy.data.objects["StateCurve"].select_get() is True
