@@ -117,3 +117,44 @@ Notes that matter in practice:
 `set_action_fcurve_extrapolation` return an explicit "fcurves unavailable" error
 on 5.x instead of reporting an action with no curves. The NLA track and strip
 tools are unaffected and work across every supported version.
+
+## Action lifecycle, animation data, and timeline state
+
+Action ownership, keyframe edits, and NLA strip edits are separate contracts:
+
+| Tool | Contract |
+|---|---|
+| `manage_animation_action` | Create, rename, duplicate, assign, unassign, or remove Actions |
+| `inspect_animation_fcurves` | Read F-curves, groups, slots, keyframe ranges, extrapolation, and modifiers |
+| `set_action_fcurve_modifier` | Add, update, or remove F-curve modifiers such as `CYCLES` |
+| `set_nla_track` | Mute, solo, or reorder NLA tracks without touching strips |
+| `manage_animation_data` | Create animation data or clear active Action and NLA tracks on an object |
+| `inspect_animation_dependencies` | Read timeline ranges, markers, drivers, and Action users |
+| `retime_animation` | Scale or offset keyframes inside a bounded frame range with readback |
+
+Every one of these tools returns data-block user counts plus the object's active
+Action and NLA state. Check `users` before calling `manage_animation_action` with
+`operation="remove"`: a shared Action with `users > 0` or `use_fake_user=True` is
+refused rather than deleted. To clean up an orphan safely, unassign or clear the
+owning animation data first, then remove the zero-user Action. `manage_animation_data`
+with `operation="clear"` detaches the Action and drops NLA tracks but never
+deletes Action data-blocks.
+
+Blender 4.4+ layered Actions can be shared across data-blocks through slots:
+`manage_animation_action(operation="assign")` selects the matching Action slot
+for the object's ID type, and `inspect_animation_fcurves` / `retime_animation`
+read channelbags across `action.layers[].strips[].channelbags[].fcurves` when
+`Action.fcurves` is absent (Blender 5.x). `slot_identifier` restricts curve
+inspection and modifier edits to one slot.
+
+F-curve modifiers differ across Blender versions: `mode` (`blend_mode`) and
+`value` are legacy fields, so on hosts that no longer expose them the modifier
+tool returns an explicit error rather than silently ignoring them; `muted` and
+`CYCLES` looping work on both legacy and layered Actions.
+
+`set_nla_track` can mute, solo, and reorder tracks. Blender 5.x removed
+`NlaTracks.move`, so reordering there rebuilds the track stack by name while
+keeping every track's name and strips intact.
+
+`retime_animation` changes explicit keyframe coordinates only; it does not
+rescale NLA strip bounds. Use `set_nla_strip` for strip timing.
