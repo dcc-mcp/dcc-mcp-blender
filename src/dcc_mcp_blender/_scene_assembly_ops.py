@@ -150,9 +150,7 @@ def _append_common(
         loaded_names = [item.name for item in loaded_items if item is not None]
 
         if names and len(loaded_names) < len(requested_items):
-            failed = [
-                name for name, item in zip(requested_items, loaded_items) if name is not None and item is None
-            ]
+            failed = [name for name, item in zip(requested_items, loaded_items) if name is not None and item is None]
             return skill_error(
                 f"Could not load requested {data_type_key}: {', '.join(failed)}",
                 "data_block_load_failed",
