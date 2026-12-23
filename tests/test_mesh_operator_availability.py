@@ -49,9 +49,15 @@ def _fake_bpy(registered: set[str], vertices: int = 6):
         materials=[],
         uv_layers=[],
     )
-    obj = SimpleNamespace(name="Dup", type="MESH", data=mesh, select_set=lambda state: None)
+    obj = SimpleNamespace(name="Dup", type="MESH", data=mesh, select_set=lambda state: None, mode="OBJECT")
     bpy.data.objects = {"Dup": obj}
     bpy.ops.mesh = _OperatorNamespace(registered)
+
+    def mode_set(mode="OBJECT"):
+        obj.mode = mode
+        return {"FINISHED"}
+
+    bpy.ops.object.mode_set.side_effect = mode_set
     return bpy
 
 
@@ -95,6 +101,19 @@ def test_merge_vertices_reports_unavailable_when_neither_operator_registered():
 
     assert result["success"] is False
     assert result["error"] == "Neither merge_by_distance nor remove_doubles is available."
+    assert bpy.data.objects["Dup"].mode == "OBJECT"
+
+
+def test_cleanup_mesh_reports_unavailable_and_restores_object_mode():
+    bpy = _fake_bpy({"select_all", "select_mode", "normals_make_consistent", "delete_loose"})
+
+    with patch.dict("sys.modules", {"bpy": bpy}):
+        result = _mesh_ops.cleanup_mesh("Dup", fix_normals=False, delete_loose=False)
+
+    assert result["success"] is False
+    assert result["error"] == "Neither merge_by_distance nor remove_doubles is available."
+    assert "operations" not in result
+    assert bpy.data.objects["Dup"].mode == "OBJECT"
 
 
 def test_skill_script_entrypoints_delegate_to_fixed_ops():

@@ -149,6 +149,11 @@ def cleanup_mesh(
                 _call_mesh_operator(merge, distance=merge_threshold)
             elif remove is not None:
                 _call_mesh_operator(remove, threshold=merge_threshold)
+            else:
+                _return_object_mode(bpy)
+                return skill_error(
+                    "Merge operator unavailable", "Neither merge_by_distance nor remove_doubles is available."
+                )
             operations.append("remove_doubles")
         if fix_normals:
             bpy.ops.mesh.normals_make_consistent(inside=False)
@@ -300,6 +305,7 @@ def merge_vertices(object_name: str, threshold: float = 0.0001) -> dict:
         elif remove is not None:
             _call_mesh_operator(remove, threshold=threshold)
         else:
+            _return_object_mode(bpy)
             return skill_error(
                 "Merge operator unavailable", "Neither merge_by_distance nor remove_doubles is available."
             )
