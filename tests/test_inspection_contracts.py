@@ -34,4 +34,5 @@ def test_no_argument_inspections_publish_read_only_hints(skill, name):
 def test_inspection_hints_do_not_apply_to_writes(skill, name):
     document = yaml.safe_load((SKILLS_ROOT / skill / "tools.yaml").read_text(encoding="utf-8"))
     tool = next(entry for entry in document["tools"] if entry["name"] == name)
+    assert tool["read_only"] is False
     assert tool.get("annotations", {}).get("read_only_hint") is not True
