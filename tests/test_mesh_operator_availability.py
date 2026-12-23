@@ -25,15 +25,16 @@ class _OperatorNamespace:
         if name.startswith("_"):
             raise AttributeError(name)
         if name in self._registered:
+
             def op(**kwargs):
                 self.calls.append((name, kwargs))
                 return {"FINISHED"}
+
             return op
 
         def missing(**kwargs):
-            raise AttributeError(
-                'Calling operator "bpy.ops.mesh.{0}" error, could not be found'.format(name)
-            )
+            raise AttributeError('Calling operator "bpy.ops.mesh.{0}" error, could not be found'.format(name))
+
         return missing
 
 
