@@ -15,10 +15,9 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 
-from tests.conftest import load_and_call
+from tests.conftest import load_and_call, load_skill_script
 
 FRAME = "blender-objects/scripts/frame_selected.py"
-LIST = "blender-scene/scripts/list_objects.py"
 
 
 class ViewVector:
@@ -50,7 +49,7 @@ class ViewVector:
         raise NotImplementedError("Matrix multiplication must be provided by the fixture")
 
 
-class Identity:
+class Translation:
     def __init__(self, values=(0.0, 0.0, 0.0)):
         self.values = list(values)
 
@@ -71,13 +70,9 @@ class Object:
     def __init__(self, uid, name, center=(0.0, 0.0, 0.0), extent=1.0):
         self.session_uid = uid
         self.name = name
-        self.bound_box = [
-            (center[0] + sx * extent, center[1] + sy * extent, center[2] + sz * extent)
-            for sx in (-1, 1)
-            for sy in (-1, 1)
-            for sz in (-1, 1)
-        ]
-        self.matrix_world = Identity(center)
+        # Blender reports local bounds. Only matrix_world applies the translation.
+        self.bound_box = [(sx * extent, sy * extent, sz * extent) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
+        self.matrix_world = Translation(center)
 
     def select_get(self, *, view_layer):
         return self.session_uid in view_layer.selected
@@ -170,32 +165,32 @@ def host(monkeypatch):
         selectable_objects=list(objects),
         selected_objects=[target],
         area=active_area,
-        window=SimpleNamespace(screen=screen),
+        window=SimpleNamespace(screen=screen, scene=scene, view_layer=layer),
     )
-    import sys
-
     monkeypatch.setitem(sys.modules, "mathutils", FakeVectorModule)
-    return SimpleNamespace(
+    fixture = SimpleNamespace(
         context=context,
         space=space,
         active_area=active_area,
         other_area=other_area,
         target=target,
     )
+    # Both skills run in one Blender interpreter. Replace only the two host
+    # modules so the real scene guard is shared across the two entry points.
+    monkeypatch.setitem(sys.modules, "bpy", fixture)
+    return fixture
 
 
 def reference(host, name="Target"):
-    result = load_and_call(LIST, host, outliner=True)
+    result = load_skill_script("blender-scene", "list_objects").main(outliner=True)
     assert result["success"]
     return next(row["selection_ref"] for row in result["context"]["objects"] if row["name"] == name)
 
 
 def call(host, ref=None, name="Target"):
-    # load_and_call injects a MagicMock mathutils; keep our real vector math.
-    with patch.dict(sys.modules, {"mathutils": FakeVectorModule}):
-        return load_and_call(
-            FRAME, host, object_name=name, expected_selection_ref=reference(host) if ref is None else ref
-        )
+    return load_skill_script("blender-objects", "frame_selected").main(
+        object_name=name, expected_selection_ref=reference(host) if ref is None else ref
+    )
 
 
 def test_frame_selected_requires_exact_reference():
@@ -227,6 +222,47 @@ def test_frame_selected_frames_the_referenced_object_and_preserves_selection(hos
     assert host.space.region_3d.view_distance > 1.0
     assert host.other_area.spaces.active.region_3d.view_distance == 10.0
     assert host.other_area.spaces.active.region_3d.view_location.values == [0.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize("change", ["ambiguous", "foreign", "missing_window", "other_scene", "other_layer"])
+def test_frame_selected_requires_a_bound_viewport(host, change):
+    ref = reference(host)
+    context = host.context
+    if change == "ambiguous":
+        context.area = None
+    elif change == "foreign":
+        context.area = Area()
+    elif change == "missing_window":
+        context.window = None
+    elif change == "other_scene":
+        context.window.scene = SimpleNamespace(session_uid=99)
+    else:
+        context.window.view_layer = None
+    result = call(host, ref)
+    assert not result["success"]
+    assert result["message"] == "Viewport framing unavailable"
+    assert host.space.region_3d.view_distance == 10.0
+    assert host.other_area.spaces.active.region_3d.view_distance == 10.0
+    assert host.context.view_layer.writes == []
+
+
+def test_frame_selected_accepts_the_only_view_when_called_outside_a_view(host):
+    ref = reference(host)
+    host.context.area = None
+    host.context.window.screen.areas = [host.active_area, Area(area_type="PROPERTIES")]
+    assert call(host, ref)["success"]
+    assert host.space.region_3d.view_location.values == [0.0, 0.0, 5.0]
+
+
+def test_frame_selected_rejects_nonfinite_viewport_readback(host):
+    ref = reference(host)
+    view = host.space.region_3d
+    with patch.object(
+        type(view), "view_location", property(lambda self: ViewVector([0, 0, float("nan")]), lambda self, v: None)
+    ):
+        result = call(host, ref)
+    assert not result["success"]
+    assert result["message"] == "Viewport framing unconfirmed"
 
 
 def test_frame_selected_rejects_stale_or_mismatched_reference(host):

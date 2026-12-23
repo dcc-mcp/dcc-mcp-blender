@@ -19,13 +19,21 @@ def _main_context(bpy: Any) -> Any:
 
 
 def _view_area(context: Any) -> Optional[Any]:
-    area = getattr(context, "area", None)
-    if area is not None and getattr(area, "type", None) == "VIEW_3D":
-        return area
     window = getattr(context, "window", None)
+    if (
+        window is None
+        or getattr(window, "scene", None) != context.scene
+        or getattr(window, "view_layer", None) != context.view_layer
+    ):
+        return None
     screen = getattr(window, "screen", None)
-    areas = [item for item in getattr(screen, "areas", ()) if getattr(item, "type", None) == "VIEW_3D"]
-    return max(areas, key=lambda item: item.width * item.height, default=None)
+    views = [item for item in getattr(screen, "areas", ()) if getattr(item, "type", None) == "VIEW_3D"]
+    area = getattr(context, "area", None)
+    if getattr(area, "type", None) == "VIEW_3D":
+        return area if area in views else None
+    # Timer dispatch may have no area. Size or screen order never identifies
+    # the intended viewport when multiple 3D views share a window.
+    return views[0] if len(views) == 1 else None
 
 
 def frame_selected(object_name: str, expected_selection_ref: str) -> dict:
@@ -64,7 +72,9 @@ def frame_selected(object_name: str, expected_selection_ref: str) -> dict:
 
         area = _view_area(context)
         if area is None:
-            return skill_error("Viewport framing unavailable", "The current Blender window has no 3D View.")
+            return skill_error(
+                "Viewport framing unavailable", "Cannot identify a single 3D View in the current Blender window."
+            )
         space = area.spaces.active
         view = space.region_3d
         region = next((item for item in area.regions if item.type == "WINDOW"), None)
@@ -113,7 +123,8 @@ def frame_selected(object_name: str, expected_selection_ref: str) -> dict:
         actual_center = view.view_location.copy()
         actual_distance = float(view.view_distance)
         if (
-            (actual_center - center).length > max(1e-5, radius * 1e-4)
+            not all(math.isfinite(value) for value in (*actual_center, actual_distance))
+            or (actual_center - center).length > max(1e-5, radius * 1e-4)
             or not math.isclose(actual_distance, distance, rel_tol=1e-4)
             or set(_selection(layer)) != selection_before
             or _active_uid(layer.objects.active) != active_before
