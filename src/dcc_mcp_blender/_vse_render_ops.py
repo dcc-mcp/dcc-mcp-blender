@@ -297,7 +297,7 @@ def set_vse_render_settings(
                 int(audio_bitrate)
             except (TypeError, ValueError):
                 raise ValueError("audio_bitrate must be an integer in kbps")
-        if end - start > int(render.fps / render.fps_base * 60) + 1:
+        if end - start > int(render.fps / render.fps_base * 60):
             raise ValueError("export range exceeds the 60-second bound")
 
         ffmpeg = render.ffmpeg
@@ -480,7 +480,7 @@ def start_vse_render_job(
         resolved_format = _resolve_output_format(scene, output_format, bool(audio_only))
         if resolved_format not in OUTPUT_FORMATS:
             raise ValueError("unsupported output_format: {}".format(resolved_format))
-        if end - start > int(scene.render.fps / scene.render.fps_base * 60) + 1:
+        if end - start > int(scene.render.fps / scene.render.fps_base * 60):
             raise ValueError("export range exceeds the 60-second bound")
         fmt = ffmpeg_format or "MPEG4"
         codec = ffmpeg_codec or "H264"

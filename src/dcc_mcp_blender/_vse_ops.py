@@ -222,8 +222,11 @@ def _media_entries(bpy, scene, strip):
         for child in _iter_child_strips(getattr(strip, "strips", None)) + _iter_child_strips(
             getattr(strip, "sequences", None)
         ):
-            entries.extend(_media_entries(bpy, scene, child))
-    return entries
+            for owner, path in _media_entries(bpy, scene, child):
+                entries.append((owner, path))
+        return entries
+    owner_name = getattr(strip, "name", "")
+    return [(owner_name, entry) for entry in entries]
 
 
 def _iter_child_strips(collection):
@@ -239,11 +242,11 @@ def _media_dependencies(bpy, scene, collection):
     missing = []
     media = []
     for strip in sorted(_editor_strips(collection), key=lambda item: item.name):
-        for raw in _media_entries(bpy, scene, strip):
+        for owner_name, raw in _media_entries(bpy, scene, strip):
             path = str(Path(raw))
             exists = Path(path).is_file()
             item = {
-                "strip_name": strip.name,
+                "strip_name": owner_name,
                 "strip_type": str(strip.type),
                 "path": path,
                 "exists": exists,
@@ -419,22 +422,19 @@ def _apply_strip_settings(strip, payload, start, end, channel):
     strip.channel = target_channel
     if "mute" in payload:
         strip.mute = bool(payload["mute"])
-    if derived == "host_derived":
-        return None
-
     blend_type = payload.get("blend_type")
-    if blend_type is not None:
+    if blend_type is not None and hasattr(strip, "blend_type"):
         strip.blend_type = blend_type
-    if "blend_alpha" in payload:
+    if "blend_alpha" in payload and hasattr(strip, "blend_alpha"):
         strip.blend_alpha = float(payload["blend_alpha"])
 
     transform = payload.get("transform")
-    if transform is not None:
+    if transform is not None and hasattr(strip, "transform"):
         for key in ("scale_x", "scale_y", "offset_x", "offset_y", "rotation"):
             if key in transform:
                 setattr(strip.transform, key, float(transform[key]))
 
-    if "speed_factor" in payload:
+    if "speed_factor" in payload and hasattr(strip, "speed_factor"):
         strip.speed_factor = float(payload["speed_factor"])
 
     if "effect_fader" in payload and hasattr(strip, "effect_fader"):
@@ -445,6 +445,7 @@ def _apply_strip_settings(strip, payload, start, end, channel):
             strip.volume = float(payload["volume"])
         if "pan" in payload:
             strip.pan = float(payload["pan"])
+    return strip if derived == "host_derived" else None
 
 
 def _validate_payloads(bpy, scene, collection, payloads, exclude=()):
@@ -547,7 +548,7 @@ def _validate_payloads(bpy, scene, collection, payloads, exclude=()):
         occupied.append((name, channel, start, end))
     # Reject cycles in effect input references before any scene mutation.
     pending = {payload["name"]: payload for payload in payloads if payload.get("type") == "EFFECT"}
-    resolved = set(batch_names) | set(existing_names)
+    resolved = (set(batch_names) - set(pending)) | set(existing_names)
     while pending:
         ready = [
             name

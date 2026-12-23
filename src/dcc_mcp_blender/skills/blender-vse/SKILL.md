@@ -36,8 +36,8 @@ metadata:
 
 Use `blender-vse` for deterministic Video Sequencer assembly and audio
 workflows. Scene-level tools take an explicit `scene_name`, and strip-level
-tools take `scene_name` plus `strip_name`; active UI selection is never used as
-an implicit target.
+tools take `scene_name` plus `strip_name`, and render job control tools use
+`job_id`; active UI selection is never used as an implicit target.
 
 ## Typical sequence
 

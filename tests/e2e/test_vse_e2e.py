@@ -377,3 +377,44 @@ def test_cancel_owned_job_and_version_surface(tmp_path):
     assert get_vse_render_job("unknown-id")["error"] == "LookupError"
     assert JOBS[job["context"]["job_id"]]["status"] == "cancelled"
     assert len(get_vse_timeline(scene_name=scene.name)["context"]["blender_version"]) >= 2
+
+
+def test_cyclic_effect_batch_is_rejected_without_partial_mutation():
+    scene = _reset_scene()
+    create_sequence_editor(scene_name=scene.name, frame_start=1, frame_end=60)
+    cyclic = create_vse_strips(
+        [
+            {
+                "name": "a",
+                "type": "EFFECT",
+                "effect_type": "COLOR",
+                "frame_start": 1,
+                "frame_end": 11,
+                "channel": 1,
+            },
+            {
+                "name": "e1",
+                "type": "EFFECT",
+                "effect_type": "CROSS",
+                "input1_name": "e2",
+                "input2_name": "a",
+                "frame_start": 11,
+                "frame_end": 21,
+                "channel": 2,
+            },
+            {
+                "name": "e2",
+                "type": "EFFECT",
+                "effect_type": "CROSS",
+                "input1_name": "e1",
+                "input2_name": "a",
+                "frame_start": 21,
+                "frame_end": 31,
+                "channel": 2,
+            },
+        ],
+        scene_name=scene.name,
+    )
+    assert cyclic["success"] is False
+    assert "cyclic" in cyclic["message"]
+    assert _timeline_names(scene) == []

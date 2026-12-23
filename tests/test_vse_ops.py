@@ -49,11 +49,13 @@ def test_media_entries_resolve_image_elements_and_sound_paths():
         filename = "frame.png"
 
     class ImageStrip:
+        name = "image"
         type = "IMAGE"
         directory = "//media/"
         elements = [Element()]
 
     class SoundStrip:
+        name = "sound"
         type = "SOUND"
         directory = ""
         elements = []
@@ -63,8 +65,10 @@ def test_media_entries_resolve_image_elements_and_sound_paths():
 
     image_entries = ops._media_entries(None, None, ImageStrip())
     sound_entries = ops._media_entries(None, None, SoundStrip())
-    assert len(image_entries) == 1 and image_entries[0].replace("\\", "/").endswith("media/frame.png")
-    assert len(sound_entries) == 1 and sound_entries[0].replace("\\", "/").endswith("audio/mix.wav")
+    assert len(image_entries) == 1 and image_entries[0][0] == "image"
+    assert image_entries[0][1].replace("\\", "/").endswith("media/frame.png")
+    assert len(sound_entries) == 1 and sound_entries[0][0] == "sound"
+    assert sound_entries[0][1].replace("\\", "/").endswith("audio/mix.wav")
 
 
 def test_fail_includes_error_code_without_duplicate_message():
@@ -213,6 +217,7 @@ def test_media_entries_walk_movieclips_and_meta_children():
         filepath = "//media/clip.mp4"
 
     class MovieClipStrip:
+        name = "movieclip"
         type = "MOVIECLIP"
         clip = Clip()
         filepath = None
@@ -221,16 +226,22 @@ def test_media_entries_walk_movieclips_and_meta_children():
         filepath = "//audio/inner.wav"
 
     class Child:
+        name = "inner"
         type = "SOUND"
         sound = SoundData()
 
     class MetaStrip:
+        name = "group"
         type = "META"
         strips = [Child()]
         sequences = None
 
-    assert [path.replace("\\", "/") for path in ops._media_entries(None, None, MovieClipStrip())] == ["media/clip.mp4"]
-    assert [path.replace("\\", "/") for path in ops._media_entries(None, None, MetaStrip())] == ["audio/inner.wav"]
+    movie_entries = ops._media_entries(None, None, MovieClipStrip())
+    meta_entries = ops._media_entries(None, None, MetaStrip())
+    assert [owner for owner, _ in movie_entries] == ["movieclip"]
+    assert [path.replace("\\", "/") for _, path in movie_entries] == ["media/clip.mp4"]
+    assert [owner for owner, _ in meta_entries] == ["inner"]
+    assert [path.replace("\\", "/") for _, path in meta_entries] == ["audio/inner.wav"]
 
 
 def test_validate_payloads_rejects_self_and_cyclic_effect_inputs():
@@ -277,3 +288,67 @@ def test_validate_payloads_rejects_self_and_cyclic_effect_inputs():
             },
         ],
     )
+
+
+def test_create_vse_strips_rejects_cyclic_batch_without_partial_mutation():
+    import pytest
+
+    class FakeBpy:
+        class app:
+            version = (5, 2, 1)
+
+        class data:
+            scenes = {"Scene": "scene"}
+
+        class context:
+            scene = "scene"
+
+    class FakeCollection(list):
+        def new_effect(self, **kwargs):
+            raise AssertionError("new_effect must not be called for a cyclic batch")
+
+    class FakeEditor:
+        strips = FakeCollection()
+
+    class FakeScene:
+        name = "Scene"
+        frame_start = 1
+        frame_end = 100
+        sequence_editor = FakeEditor()
+
+    fake_bpy = FakeBpy()
+    fake_bpy.data.scenes = {"Scene": FakeScene()}
+    fake_bpy.context.scene = fake_bpy.data.scenes["Scene"]
+    cycle = [
+        {
+            "name": "a",
+            "type": "EFFECT",
+            "effect_type": "COLOR",
+            "frame_start": 1,
+            "frame_end": 11,
+            "channel": 1,
+        },
+        {
+            "name": "e1",
+            "type": "EFFECT",
+            "effect_type": "CROSS",
+            "input1_name": "e2",
+            "input2_name": "a",
+            "frame_start": 11,
+            "frame_end": 21,
+            "channel": 2,
+        },
+        {
+            "name": "e2",
+            "type": "EFFECT",
+            "effect_type": "CROSS",
+            "input1_name": "e1",
+            "input2_name": "a",
+            "frame_start": 21,
+            "frame_end": 31,
+            "channel": 2,
+        },
+    ]
+    with pytest.raises(ValueError, match="cyclic effect input references"):
+        ops._validate_payloads(fake_bpy, fake_bpy.context.scene, FakeEditor().strips, cycle)
+    assert len(fake_bpy.context.scene.sequence_editor.strips) == 0
