@@ -134,7 +134,7 @@ def _validate_parameters(
     normal_weight: float,
     curl: float,
     direction_bias: Sequence[float],
-    hair_color: Sequence[float],
+    hair_color: Sequence[float] | None,
     root_height_min: float,
     root_height_max: float,
 ) -> dict | None:
@@ -172,14 +172,15 @@ def _validate_parameters(
         return skill_error("Invalid root height", "Root height bounds must satisfy 0 <= min < max <= 1.")
     if _vector(direction_bias) is None:
         return skill_error("Invalid direction_bias", "direction_bias must contain three finite numbers.")
-    if isinstance(hair_color, (str, bytes)) or len(hair_color) not in (3, 4):
-        return skill_error("Invalid hair_color", "hair_color must contain three or four values.")
-    try:
-        color = [float(value) for value in hair_color]
-    except (TypeError, ValueError):
-        return skill_error("Invalid hair_color", "hair_color must contain numeric values.")
-    if not all(0.0 <= value <= 1.0 for value in color):
-        return skill_error("Invalid hair_color", "hair_color values must be between 0 and 1.")
+    if hair_color is not None:
+        if isinstance(hair_color, (str, bytes)) or len(hair_color) not in (3, 4):
+            return skill_error("Invalid hair_color", "hair_color must contain three or four values.")
+        try:
+            color = [float(value) for value in hair_color]
+        except (TypeError, ValueError):
+            return skill_error("Invalid hair_color", "hair_color must contain numeric values.")
+        if not all(0.0 <= value <= 1.0 for value in color):
+            return skill_error("Invalid hair_color", "hair_color values must be between 0 and 1.")
     return None
 
 
@@ -203,25 +204,30 @@ def _ensure_material(
     roughness: float | None = None,
 ) -> Any:
     material = bpy.data.materials.get(material_name)
-    if material is None:
+    created = material is None
+    if created:
         material = bpy.data.materials.new(name=material_name)
     material.use_nodes = True
     node_tree = getattr(material, "node_tree", None)
     nodes = getattr(node_tree, "nodes", None)
     bsdf = nodes.get("Principled BSDF") if nodes is not None else None
-    rgba = list(color or _DEFAULT_COLOR)
-    if len(rgba) == 3:
-        rgba.append(1.0)
-    if bsdf is not None:
-        inputs = getattr(bsdf, "inputs", {})
+    # Only apply the default color when creating a material. An existing
+    # material keeps its color unless hair_color was explicitly provided.
+    rgba = None
+    if color is not None or created:
+        rgba = list(color if color is not None else _DEFAULT_COLOR)
+        if len(rgba) == 3:
+            rgba.append(1.0)
+    inputs = getattr(bsdf, "inputs", {}) if bsdf is not None else {}
+    if rgba is not None:
         base_color = inputs.get("Base Color")
         if base_color is not None:
             base_color.default_value = rgba
-        if roughness is not None:
-            roughness_input = inputs.get("Roughness")
-            if roughness_input is not None:
-                roughness_input.default_value = float(roughness)
-    if hasattr(material, "diffuse_color"):
+    if roughness is not None:
+        roughness_input = inputs.get("Roughness")
+        if roughness_input is not None:
+            roughness_input.default_value = float(roughness)
+    if rgba is not None and hasattr(material, "diffuse_color"):
         material.diffuse_color = rgba
     return material
 
@@ -341,7 +347,7 @@ def create_groom_guides(
     seed: int = 0,
     collection_name: str | None = None,
     material_name: str = _DEFAULT_MATERIAL_NAME,
-    hair_color: Sequence[float] = _DEFAULT_COLOR,
+    hair_color: Sequence[float] | None = None,
     roughness: float = 0.55,
     root_height_min: float = 0.2,
     root_height_max: float = 1.0,

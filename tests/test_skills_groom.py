@@ -401,3 +401,126 @@ def test_validate_groom_attachment_reports_root_distance():
     )
     assert detached["context"]["valid"] is False
     assert detached["context"]["detached_root_count"] == 1
+
+
+def test_set_groom_style_preserves_existing_material_color():
+    bpy, objects = _bpy_fixture()
+    _add_scalp(objects)
+    load_and_call(
+        "blender-groom/scripts/create_groom_guides.py",
+        bpy,
+        scalp_object_name="Scalp",
+        groom_name="Hair Groom",
+        guide_count=2,
+        segments=2,
+        root_height_min=0.0,
+    )
+
+    blond = bpy.data.materials.new("Blond")
+    blond.use_nodes = True
+    base_color = blond.node_tree.nodes["Principled BSDF"].inputs["Base Color"]
+    base_color.default_value = (0.8, 0.6, 0.2, 1.0)
+    blond.diffuse_color = (0.8, 0.6, 0.2, 1.0)
+
+    result = load_and_call(
+        "blender-groom/scripts/set_groom_style.py",
+        bpy,
+        object_name="Hair Groom",
+        material_name="Blond",
+    )
+
+    assert result["success"] is True
+    assert objects.get("Hair Groom").data.materials[0] is blond
+    assert list(base_color.default_value) == [0.8, 0.6, 0.2, 1.0]
+    assert list(blond.diffuse_color) == [0.8, 0.6, 0.2, 1.0]
+
+
+def test_set_groom_style_recolor_existing_material_only_with_hair_color():
+    bpy, objects = _bpy_fixture()
+    _add_scalp(objects)
+    load_and_call(
+        "blender-groom/scripts/create_groom_guides.py",
+        bpy,
+        scalp_object_name="Scalp",
+        groom_name="Hair Groom",
+        guide_count=2,
+        segments=2,
+        root_height_min=0.0,
+    )
+
+    blond = bpy.data.materials.new("Blond")
+    blond.use_nodes = True
+    base_color = blond.node_tree.nodes["Principled BSDF"].inputs["Base Color"]
+    base_color.default_value = (0.8, 0.6, 0.2, 1.0)
+    roughness = blond.node_tree.nodes["Principled BSDF"].inputs["Roughness"]
+    roughness.default_value = 0.9
+
+    roughness_only = load_and_call(
+        "blender-groom/scripts/set_groom_style.py",
+        bpy,
+        object_name="Hair Groom",
+        material_name="Blond",
+        roughness=0.25,
+    )
+    assert roughness_only["success"] is True
+    assert list(base_color.default_value) == [0.8, 0.6, 0.2, 1.0]
+    assert roughness.default_value == 0.25
+
+    recolored = load_and_call(
+        "blender-groom/scripts/set_groom_style.py",
+        bpy,
+        object_name="Hair Groom",
+        hair_color=[0.1, 0.2, 0.3],
+    )
+    assert recolored["success"] is True
+    assert list(base_color.default_value) == [0.1, 0.2, 0.3, 1.0]
+    assert list(blond.diffuse_color) == [0.1, 0.2, 0.3, 1.0]
+
+
+def test_create_groom_guides_preserves_existing_material_without_color():
+    bpy, objects = _bpy_fixture()
+    _add_scalp(objects)
+
+    blond = bpy.data.materials.new("Blond")
+    blond.use_nodes = True
+    base_color = blond.node_tree.nodes["Principled BSDF"].inputs["Base Color"]
+    base_color.default_value = (0.8, 0.6, 0.2, 1.0)
+
+    created = load_and_call(
+        "blender-groom/scripts/create_groom_guides.py",
+        bpy,
+        scalp_object_name="Scalp",
+        groom_name="Hair Groom",
+        guide_count=2,
+        segments=2,
+        root_height_min=0.0,
+        material_name="Blond",
+    )
+
+    assert created["success"] is True
+    assert objects.get("Hair Groom").data.materials[0] is blond
+    assert list(base_color.default_value) == [0.8, 0.6, 0.2, 1.0]
+
+
+def test_groom_material_defaults_apply_only_to_new_material():
+    bpy, objects = _bpy_fixture()
+    _add_scalp(objects)
+
+    created = load_and_call(
+        "blender-groom/scripts/create_groom_guides.py",
+        bpy,
+        scalp_object_name="Scalp",
+        groom_name="Hair Groom",
+        guide_count=2,
+        segments=2,
+        root_height_min=0.0,
+    )
+    assert created["success"] is True
+    material = bpy.data.materials.get("DCC MCP Groom Hair")
+    assert material is not None
+    assert list(material.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value) == [
+        0.035,
+        0.012,
+        0.006,
+        1.0,
+    ]

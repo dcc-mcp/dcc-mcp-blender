@@ -32,7 +32,7 @@ tools:
           minItems: 3
           maxItems: 4
           items: {type: number, minimum: 0, maximum: 1}
-          default: [0.035, 0.012, 0.006, 1]
+          description: "Optional hair color; defaults to the hair brown only when creating a new material."
         roughness: {type: number, minimum: 0, maximum: 1, default: 0.55}
         root_height_min: {type: number, minimum: 0, maximum: 1, default: 0.2}
         root_height_max: {type: number, minimum: 0, maximum: 1, default: 1.0}
