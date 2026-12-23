@@ -58,12 +58,13 @@ selection is never used as an implicit target.
 ## Blender version differences
 
 Blender 4.4+ exposes `sequence_editor.strips`; earlier versions use
-`sequence_editor.sequences`. Responses report `strip_collection_api` and
-`blender_version`. Crossfade (`CROSS`, `GAMMA_CROSS`), color, transform,
-speed, multicam, and adjustment effects are mapped to native effect types;
-`SPEED` effects expose `speed_factor` and `effect_fader` drives crossfade
-blending.
+`sequence_editor.sequences`. Effect creation adapts to the host's `new_effect`
+signature (`frame_end` on Blender 4.x, `length` on Blender 5.x). Responses
+report `strip_collection_api` and `blender_version`. Crossfade (`CROSS`,
+`GAMMA_CROSS`), color, transform, speed, multicam, and adjustment effects are
+mapped to native effect types; `SPEED` effects expose `speed_factor` and
+`effect_fader` drives crossfade blending.
 
-Audio-only output uses FFmpeg with `audio_only: true` and no video codec
-requirement beyond the container. Isolated jobs do not assert waveform
-fidelity; independent media validation remains required.
+Audio-only output (`audio_only: true`) uses a detached Blender native mixdown
+to an exact-length PCM WAV file in the job directory. Isolated jobs do not
+assert waveform fidelity; independent media validation remains required.

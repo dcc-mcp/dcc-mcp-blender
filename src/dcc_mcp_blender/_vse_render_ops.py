@@ -27,14 +27,15 @@ from dcc_mcp_blender._vse_ops import (
     _validate_range,
 )
 
-OUTPUT_FORMATS = frozenset({"FFMPEG", "PNG", "JPEG", "TIFF"})
+OUTPUT_FORMATS = frozenset({"FFMPEG", "PNG", "JPEG", "TIFF", "WAV"})
 FFMPEG_FORMATS = frozenset({"MPEG4", "MKV", "MATROSKA", "AVI", "QUICKTIME", "WEBM"})
 FFMPEG_CODECS = frozenset({"NONE", "H264", "MPEG4", "FFV1", "WEBM"})
-AUDIO_CODECS = frozenset({"NONE", "AAC", "FLAC", "MP3", "PCM", "OPUS", "VORBIS"})
-FFMPEG_AUDIO_BUILTIN = frozenset({"NONE", "AAC", "AC3", "FLAC", "MP2", "MP3", "OPUS", "PCM", "VORBIS"})
+AUDIO_CODECS = frozenset({"NONE", "AAC", "AC3", "FLAC", "MP2", "MP3", "OPUS", "PCM", "VORBIS"})
+FFMPEG_AUDIO_BUILTIN = AUDIO_CODECS
 JOBS = {}
 LOCK = threading.RLock()
 ACTIVE = frozenset({"running", "cancelling"})
+MAX_JOBS = 8
 MAX_STORED_LOGS = 8192
 
 
@@ -72,6 +73,7 @@ def _worker_script():
     return r"""
 import json
 import sys
+import wave
 from pathlib import Path
 
 import bpy
@@ -90,31 +92,86 @@ if start >= end:
 scene.frame_start = start
 scene.frame_end = end - 1
 render.use_sequencer = True
-render.use_sequencer_override_scene_strip = True
+if hasattr(render, "use_sequencer_override_scene_strip"):
+    render.use_sequencer_override_scene_strip = True
 
 output_format = request["output_format"]
 output_dir = Path(request["output_directory"])
 output_dir.mkdir(parents=True, exist_ok=False)
-settings = render.image_settings
-if hasattr(settings, "media_type"):
-    settings.media_type = "VIDEO" if output_format == "FFMPEG" else "IMAGE"
-settings.file_format = output_format
-if output_format == "FFMPEG":
-    ffmpeg = render.ffmpeg
-    ffmpeg.format = request["ffmpeg_format"]
-    if request["audio_only"]:
-        ffmpeg.codec = "NONE"
-    else:
-        ffmpeg.codec = request["ffmpeg_codec"]
-    ffmpeg.audio_codec = request["audio_codec"]
-    ffmpeg.audio_bitrate = int(request["audio_bitrate"])
-    ffmpeg.audio_mixrate = int(request["sample_rate"])
-    ffmpeg.audio_channels = request["audio_channels"]
-    render.filepath = str(output_dir / (request["file_stem"] + "."))
-else:
-    render.filepath = str(output_dir / (request["file_stem"] + "."))
+if request["audio_only"]:
+    import time
 
-bpy.ops.render.render(animation=True)
+    fps = render.fps / render.fps_base
+    sample_rate = int(request["sample_rate"])
+    channels = 2 if request["audio_channels"] == "STEREO" else 1
+    target_frames = round((end - start) * (sample_rate / fps))
+    # Use Blender's native audio mixer so VSE sound strips and scene audio are
+    # mixed identically across Blender 4.x/5.x, independent of FFmpeg codecs.
+    scene.frame_start = start
+    scene.frame_end = end - 1
+    raw_path = output_dir / (request["file_stem"] + ".raw-mix.wav")
+    mixdown = bpy.ops.sound.mixdown(
+        filepath=str(raw_path),
+        container="WAV",
+        codec="PCM",
+        format="S16",
+        mixrate=sample_rate,
+        channels="STEREO" if request["audio_channels"] == "STEREO" else "MONO",
+        split_channels=False,
+        accuracy=1024,
+    )
+    if "FINISHED" not in mixdown:
+        raise RuntimeError("Native audio mixdown failed: " + str(mixdown))
+    # Blender 5.2 schedules the native mixer asynchronously; wait for the
+    # artifact before readback instead of racing the output file.
+    deadline = time.monotonic() + 10.0
+    while not raw_path.is_file() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    with wave.open(str(raw_path), "rb") as handle:
+        if handle.getframerate() != sample_rate:
+            raise RuntimeError("Native mixdown sample rate mismatch")
+        native_channels = handle.getnchannels()
+        native_frames = handle.getnframes()
+        pcm = handle.readframes(native_frames)
+    sample_width = 2
+    frame_bytes = sample_width * native_channels
+    native = memoryview(pcm)
+    if native_channels > channels:
+        # Keep the first channels interleaved samples of each frame.
+        selected = [bytes(native[offset:offset + channels * sample_width])
+                    for offset in range(0, len(native), frame_bytes)]
+        native = memoryview(b"".join(selected))
+    elif native_channels < channels:
+        native = memoryview(b"".join(
+            bytes(native[offset:offset + frame_bytes]) * channels
+            for offset in range(0, len(native), frame_bytes)
+        ))
+    target_bytes = target_frames * channels * sample_width
+    trimmed = bytes(native[:target_bytes])
+    if len(trimmed) < target_bytes:
+        trimmed += b"\x00" * (target_bytes - len(trimmed))
+    raw_path.unlink()
+    destination = output_dir / (request["file_stem"] + ".wav")
+    with wave.open(str(destination), "wb") as handle:
+        handle.setnchannels(channels)
+        handle.setsampwidth(sample_width)
+        handle.setframerate(sample_rate)
+        handle.writeframes(trimmed)
+else:
+    settings = render.image_settings
+    if hasattr(settings, "media_type"):
+        settings.media_type = "VIDEO" if output_format == "FFMPEG" else "IMAGE"
+    settings.file_format = output_format
+    if output_format == "FFMPEG":
+        ffmpeg = render.ffmpeg
+        ffmpeg.format = request["ffmpeg_format"]
+        ffmpeg.codec = request["ffmpeg_codec"]
+        ffmpeg.audio_codec = request["audio_codec"]
+        ffmpeg.audio_bitrate = int(request["audio_bitrate"])
+        ffmpeg.audio_mixrate = int(request["sample_rate"])
+        ffmpeg.audio_channels = request["audio_channels"]
+    render.filepath = str(output_dir / (request["file_stem"] + "."))
+    bpy.ops.render.render(animation=True)
 
 files = sorted(
     ({"name": item.name, "bytes": item.stat().st_size}
@@ -126,7 +183,7 @@ result = {
     "scene_name": scene.name,
     "start_frame": start,
     "end_frame": end,
-    "output_format": output_format,
+    "output_format": "WAV" if request["audio_only"] else output_format,
     "audio_only": bool(request["audio_only"]),
     "output_directory": str(output_dir),
     "files": files,
@@ -138,10 +195,49 @@ result = {
 """
 
 
+def _supported_enum_values(enum_property):
+    """Read RNA enum identifiers without mutating a live scene."""
+    if enum_property is None:
+        return None
+    items = getattr(enum_property, "enum_items", None)
+    if items is None:
+        return None
+    try:
+        return {str(item.identifier) for item in items}
+    except (AttributeError, TypeError):
+        return None
+
+
+def _validate_format_capability(scene, resolved_format, ffmpeg_format=None, ffmpeg_codec=None, audio_codec=None):
+    """Validate output settings against read-only RNA enums, never writing to the scene."""
+    settings = scene.render.image_settings
+    formats = _supported_enum_values(getattr(settings.bl_rna.properties, "file_format", None))
+    if formats is not None and resolved_format not in formats:
+        raise ValueError("unsupported output_format on this host: {}".format(resolved_format))
+    if hasattr(settings, "media_type"):
+        media_types = _supported_enum_values(getattr(settings.bl_rna.properties, "media_type", None))
+        expected = "VIDEO" if resolved_format == "FFMPEG" else "IMAGE"
+        if media_types is not None and expected not in media_types:
+            raise ValueError("unsupported media_type on this host: {}".format(expected))
+    if resolved_format == "FFMPEG":
+        ffmpeg = scene.render.ffmpeg
+        checks = (
+            ("ffmpeg_format", "format", ffmpeg_format),
+            ("ffmpeg_codec", "codec", ffmpeg_codec),
+            ("audio_codec", "audio_codec", audio_codec),
+        )
+        for label, prop_name, value in checks:
+            if value is None:
+                continue
+            allowed = _supported_enum_values(getattr(ffmpeg.bl_rna.properties, prop_name, None))
+            if allowed is not None and value not in allowed:
+                raise ValueError("unsupported {} on this host: {}".format(label, value))
+
+
 def _resolve_output_format(scene, output_format, audio_only):
     settings = scene.render.image_settings
     if audio_only:
-        return "FFMPEG"
+        return "WAV"
     return output_format or str(settings.file_format)
 
 
@@ -181,10 +277,39 @@ def set_vse_render_settings(
             raise ValueError("sample_rate must be 44100 or 48000")
         if audio_channels is not None and int(audio_channels) not in (1, 2):
             raise ValueError("audio_channels must be 1 or 2")
-        if bool(audio_only) and resolved_format != "FFMPEG":
-            raise ValueError("audio_only requires FFMPEG output")
+        if audio_bitrate is not None:
+            try:
+                int(audio_bitrate)
+            except (TypeError, ValueError):
+                raise ValueError("audio_bitrate must be an integer in kbps")
         if end - start > int(render.fps * 60) + 1:
             raise ValueError("export range exceeds the 60-second bound")
+
+        ffmpeg = render.ffmpeg
+        resolved = {"ffmpeg_format": None, "ffmpeg_codec": None, "audio_codec": None}
+        if resolved_format == "FFMPEG":
+            fmt = ffmpeg_format or (str(ffmpeg.format) if hasattr(ffmpeg, "format") else "MPEG4")
+            codec = ffmpeg_codec or (str(ffmpeg.codec) if hasattr(ffmpeg, "codec") else "H264")
+            acodec = audio_codec or (str(ffmpeg.audio_codec) if hasattr(ffmpeg, "audio_codec") else "NONE")
+            if fmt not in FFMPEG_FORMATS:
+                raise ValueError("unsupported ffmpeg_format: {}".format(fmt))
+            if codec not in FFMPEG_CODECS:
+                raise ValueError("unsupported ffmpeg_codec: {}".format(codec))
+            if acodec not in AUDIO_CODECS:
+                raise ValueError("unsupported audio_codec: {}".format(acodec))
+            fmt = "MKV" if fmt == "MATROSKA" else fmt
+            resolved = {
+                "ffmpeg_format": fmt,
+                "ffmpeg_codec": "NONE" if bool(audio_only) else codec,
+                "audio_codec": acodec,
+            }
+        _validate_format_capability(
+            scene,
+            resolved_format,
+            ffmpeg_format=resolved["ffmpeg_format"],
+            ffmpeg_codec=resolved["ffmpeg_codec"],
+            audio_codec=resolved["audio_codec"],
+        )
 
         settings = render.image_settings
         if hasattr(settings, "media_type"):
@@ -197,27 +322,12 @@ def set_vse_render_settings(
             stem = str(file_stem or "sequence")
             render.filepath = str(Path(str(output_directory)) / (stem + "."))
 
-        ffmpeg = render.ffmpeg
         if resolved_format == "FFMPEG":
-            fmt = ffmpeg_format or (ffmpeg.format if hasattr(ffmpeg, "format") else "MPEG4")
-            codec = ffmpeg_codec or (ffmpeg.codec if hasattr(ffmpeg, "codec") else "H264")
-            acodec = audio_codec or (
-                "AAC" if bool(audio_only) else (ffmpeg.audio_codec if hasattr(ffmpeg, "audio_codec") else "NONE")
-            )
-            if fmt not in FFMPEG_FORMATS:
-                raise ValueError("unsupported ffmpeg_format: {}".format(fmt))
-            if codec not in FFMPEG_CODECS:
-                raise ValueError("unsupported ffmpeg_codec: {}".format(codec))
-            if acodec not in AUDIO_CODECS:
-                raise ValueError("unsupported audio_codec: {}".format(acodec))
-            ffmpeg.format = "MKV" if fmt == "MATROSKA" else fmt
-            ffmpeg.codec = "NONE" if bool(audio_only) else codec
-            ffmpeg.audio_codec = acodec
+            ffmpeg.format = resolved["ffmpeg_format"]
+            ffmpeg.codec = resolved["ffmpeg_codec"]
+            ffmpeg.audio_codec = resolved["audio_codec"]
             if audio_bitrate is not None:
-                try:
-                    ffmpeg.audio_bitrate = int(audio_bitrate)
-                except (TypeError, ValueError):
-                    raise ValueError("audio_bitrate must be an integer in kbps")
+                ffmpeg.audio_bitrate = int(audio_bitrate)
             if sample_rate is not None:
                 ffmpeg.audio_mixrate = int(sample_rate)
             if audio_channels is not None:
@@ -231,9 +341,9 @@ def set_vse_render_settings(
             output_format=resolved_format,
             use_sequencer=bool(render.use_sequencer),
             audio_only=bool(audio_only),
-            ffmpeg_format=str(getattr(ffmpeg, "format", "")),
-            ffmpeg_codec=str(getattr(ffmpeg, "codec", "")),
-            audio_codec=str(getattr(ffmpeg, "audio_codec", "")),
+            ffmpeg_format=str(resolved["ffmpeg_format"] or getattr(ffmpeg, "format", "")),
+            ffmpeg_codec=str(resolved["ffmpeg_codec"] or getattr(ffmpeg, "codec", "")),
+            audio_codec=str(resolved["audio_codec"] or getattr(ffmpeg, "audio_codec", "")),
             blender_version=[int(part) for part in bpy.app.version],
         )
     except (LookupError, ValueError, RuntimeError, TypeError) as error:
@@ -247,36 +357,47 @@ def _public_job(job):
 
 
 def _finalize(job):
-    receipt = _read_receipt(job["job_directory"])
-    stdout = _tail(job["stdout_path"])
-    stderr = _tail(job["stderr_path"])
-    if job["status"] == "running":
-        if receipt and receipt.get("status") == "completed":
-            job["status"] = "completed"
-            job["result"] = receipt
-        else:
-            job["status"] = "failed"
-            job["error"] = (stderr or stdout or "Worker exited without a completion receipt").strip()
-    job["stdout_tail"] = stdout
-    job["stderr_tail"] = stderr
-    _persist(job)
-    return _public_job(job)
+    with LOCK:
+        receipt = _read_receipt(job["job_directory"])
+        stdout = _tail(job["stdout_path"])
+        stderr = _tail(job["stderr_path"])
+        if job["status"] == "running":
+            if receipt and receipt.get("status") == "completed":
+                job["status"] = "completed"
+                job["result"] = receipt
+            else:
+                job["status"] = "failed"
+                job["error"] = (stderr or stdout or "Worker exited without a completion receipt").strip()
+        job["stdout_tail"] = stdout
+        job["stderr_tail"] = stderr
+        _persist(job)
+        return _public_job(job)
+
+
+def _stop_process(process):
+    try:
+        process.terminate()
+        process.wait(timeout=5)
+    except Exception:
+        try:
+            process.kill()
+            process.wait(timeout=5)
+        except Exception:
+            pass
 
 
 def _watch(job, timeout_seconds):
     process = job["process"]
     try:
-        process.wait(timeout=timeout_seconds)
+        code = process.wait(timeout=timeout_seconds)
     except subprocess.TimeoutExpired:
-        job["status"] = "timed_out"
-        try:
-            process.terminate()
-            process.wait(timeout=5)
-        except Exception:
-            try:
-                process.kill()
-            except Exception:
-                pass
+        with LOCK:
+            if job["status"] in ACTIVE:
+                job["status"] = "timed_out"
+        _stop_process(process)
+    else:
+        with LOCK:
+            job["returncode"] = code
     _finalize(job)
 
 
@@ -332,8 +453,6 @@ def start_vse_render_job(
         resolved_format = _resolve_output_format(scene, output_format, bool(audio_only))
         if resolved_format not in OUTPUT_FORMATS:
             raise ValueError("unsupported output_format: {}".format(resolved_format))
-        if bool(audio_only) and resolved_format != "FFMPEG":
-            raise ValueError("audio_only requires FFMPEG output")
         if end - start > int(scene.render.fps * 60) + 1:
             raise ValueError("export range exceeds the 60-second bound")
         fmt = ffmpeg_format or "MPEG4"
@@ -342,15 +461,10 @@ def start_vse_render_job(
         if fmt not in FFMPEG_FORMATS or codec not in FFMPEG_CODECS or acodec not in FFMPEG_AUDIO_BUILTIN:
             raise ValueError("unsupported FFmpeg settings")
         fmt = "MKV" if fmt == "MATROSKA" else fmt
-        if bool(audio_only):
-            codec = "NONE"
         if not isinstance(file_stem, str) or not file_stem or "/" in file_stem or "\\" in file_stem:
             raise ValueError("file_stem must be a plain filename stem")
-        # Verify the host accepts the requested output format before launching.
-        settings = scene.render.image_settings
-        if hasattr(settings, "media_type"):
-            settings.media_type = "VIDEO" if resolved_format == "FFMPEG" else "IMAGE"
-        settings.file_format = resolved_format
+        # Verify the host accepts the requested settings without touching the live scene.
+        _validate_format_capability(scene, resolved_format, ffmpeg_format=fmt, ffmpeg_codec=codec, audio_codec=acodec)
 
         root = Path(job_directory)
         if root.exists() and any(root.iterdir()):
@@ -381,7 +495,8 @@ def start_vse_render_job(
         script_path.write_text(_worker_script(), encoding="utf-8")
         stdout_path = root / "stdout.log"
         stderr_path = root / "stderr.log"
-        blender = Path(bpy.app.binary_path)
+        # Resolve before Popen(cwd=root) so a relative binary_path cannot break.
+        blender = Path(bpy.app.binary_path).resolve()
         if not blender.is_file():
             raise RuntimeError("Blender executable is unavailable")
         # The saved .blend is loaded before --python so the worker script sees
@@ -398,7 +513,8 @@ def start_vse_render_job(
         cmd.extend(["--python", str(script_path), "--", str(request_path)])
 
         with LOCK:
-            if len(JOBS) >= 8:
+            active = sum(1 for item in JOBS.values() if item["status"] in ACTIVE)
+            if active >= MAX_JOBS:
                 raise ValueError("too many active VSE render jobs")
             stdout = stdout_path.open("w", encoding="utf-8")
             try:
@@ -472,14 +588,9 @@ def cancel_vse_render_job(job_id):
         if job["status"] not in ACTIVE:
             return skill_success("VSE render job already terminal", **_public_job(job))
         process = job["process"]
-        job["status"] = "cancelled"
-        try:
-            process.terminate()
-            process.wait(timeout=5)
-        except Exception:
-            try:
-                process.kill()
-            except Exception:
-                pass
-        _finalize(job)
-        return skill_success("VSE render job cancelled", **_public_job(job))
+        job["status"] = "cancelling"
+    _stop_process(process)
+    with LOCK:
+        if job["status"] == "cancelling":
+            job["status"] = "cancelled"
+    return skill_success("VSE render job cancelled", **_finalize(job))

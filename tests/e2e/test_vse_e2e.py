@@ -272,9 +272,11 @@ def test_settings_and_isolated_png_and_audio_only_exports(tmp_path):
     assert settings["success"], settings
     assert scene.render.use_sequencer is True
     assert (scene.frame_start, scene.frame_end) == (1, 2)
+    assert scene.render.image_settings.file_format == "PNG"
 
     blend_path = tmp_path / "scene.blend"
     bpy.ops.wm.save_as_mainfile(filepath=str(blend_path))
+    before_job = scene.render.image_settings.file_format
 
     png_job = start_vse_render_job(
         str(tmp_path / "png_job"),
@@ -285,8 +287,7 @@ def test_settings_and_isolated_png_and_audio_only_exports(tmp_path):
         timeout_seconds=60,
     )
     assert png_job["success"], png_job
-    from dcc_mcp_blender._vse_render_ops import JOBS
-
+    assert scene.render.image_settings.file_format == before_job
     JOBS[png_job["context"]["job_id"]]["thread"].join(timeout=60)
     final = _wait(png_job["context"]["job_id"])
     assert final["status"] == "completed", final.get("stderr_tail", "")[-2000:]
@@ -308,31 +309,41 @@ def test_settings_and_isolated_png_and_audio_only_exports(tmp_path):
     assert sound["success"], sound
     assert sound["context"]["missing_media_count"] == 0
     bpy.ops.wm.save_as_mainfile(filepath=str(blend_path))
+    before_audio_job = scene.render.image_settings.file_format
 
     audio_job = start_vse_render_job(
         str(tmp_path / "audio_job"),
         start_frame=1,
         end_frame=3,
         audio_only=True,
-        audio_codec="PCM",
-        ffmpeg_format="MKV",
         timeout_seconds=60,
     )
     assert audio_job["success"], audio_job
+    assert scene.render.image_settings.file_format == before_audio_job
     JOBS[audio_job["context"]["job_id"]]["thread"].join(timeout=60)
     audio_final = _wait(audio_job["context"]["job_id"])
-    assert audio_final["status"] == "completed", audio_final
+    assert audio_final["status"] == "completed", (
+        audio_final.get("error"),
+        audio_final.get("stderr_tail", "")[-2000:],
+        audio_final.get("stdout_tail", "")[-2000:],
+    )
     assert audio_final["result"]["audio_only"] is True
     assert audio_final["result"]["file_count"] == 1
-    assert audio_final["result"]["files"][0]["name"].endswith(".mkv")
+    assert audio_final["result"]["files"][0]["name"].endswith(".wav")
+    wav_path = Path(audio_job["context"]["job_directory"]) / "output" / audio_final["result"]["files"][0]["name"]
+    with wave.open(str(wav_path), "rb") as handle:
+        assert handle.getnchannels() == 2
+        assert handle.getframerate() == 48000
+        assert 0 < handle.getnframes() <= 4800
 
 
 def test_cancel_owned_job_and_version_surface(tmp_path):
     _reset_scene()
     create_sequence_editor(frame_start=1, frame_end=3)
-    create_vse_strips(
+    color = create_vse_strips(
         [{"name": "color", "type": "EFFECT", "effect_type": "COLOR", "frame_start": 1, "frame_end": 4, "channel": 1}]
     )
+    assert color["success"], color
     bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "scene.blend"))
     job = start_vse_render_job(str(tmp_path / "job"), output_format="PNG", timeout_seconds=60)
     assert job["success"], job

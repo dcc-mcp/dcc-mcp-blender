@@ -169,13 +169,35 @@ def _blender_version(bpy):
     return [int(part) for part in bpy.app.version]
 
 
+def _new_effect_kwargs(collection, effect_type, channel, start, end, input1, input2):
+    """Build ``new_effect`` keyword arguments for the host's Blender version.
+
+    Blender 4.x expects ``frame_end`` while Blender 5.x expects ``length``;
+    both accept ``input1`` / ``input2`` for the corresponding strip inputs.
+    """
+    function = getattr(getattr(collection, "bl_rna", None), "functions", {}).get("new_effect")
+    parameters = {param.identifier for param in function.parameters} if function is not None else set()
+    kwargs = {"name": "", "type": effect_type, "channel": channel, "frame_start": start}
+    if not parameters or "length" in parameters:
+        kwargs["length"] = end - start
+    else:
+        kwargs["frame_end"] = end
+    if input1 is not None:
+        key = "input1" if not parameters or "input1" in parameters else "seq1"
+        kwargs[key] = input1
+    if input2 is not None:
+        key = "input2" if not parameters or "input2" in parameters else "seq2"
+        kwargs[key] = input2
+    return kwargs
+
+
 def _collection_api(bpy):
     """Report the Blender-version-specific VSE collection API."""
     scene = bpy.context.scene
     editor = getattr(scene, "sequence_editor", None)
     if editor is None:
         # A scene without an editor still tells us which attribute this host uses.
-        return "sequences" if hasattr(type(scene), "sequences") else "strips"
+        return "strips" if hasattr(type(scene), "strips") or not hasattr(type(scene), "sequences") else "sequences"
     return "strips" if hasattr(editor, "strips") else "sequences"
 
 
@@ -297,9 +319,22 @@ def _create_strip(bpy, scene, collection, payload):
         input2 = _strip_by_name(collection, payload["input2_name"]) if payload.get("input2_name") else None
         if effect_type in TWO_INPUT_EFFECTS and (input1 is None or input2 is None):
             raise ValueError("effect {} requires input1_name and input2_name".format(effect_type))
-        strip = collection.new_effect(
-            name, effect_type, channel, start, length=end - start, input1=input1, input2=input2
-        )
+        if effect_type == "COLOR" and "color" in payload:
+            color = payload["color"]
+            if (
+                not isinstance(color, (list, tuple))
+                or len(color) not in (3, 4)
+                or any(
+                    not isinstance(value, (int, float)) or not math.isfinite(float(value)) or not 0 <= float(value) <= 1
+                    for value in color
+                )
+            ):
+                raise ValueError("color must be a 3- or 4-component RGB(A) list of finite numbers in 0..1")
+        kwargs = _new_effect_kwargs(collection, effect_type, channel, start, end, input1, input2)
+        kwargs["name"] = name
+        strip = collection.new_effect(**kwargs)
+        if effect_type == "COLOR" and "color" in payload and hasattr(strip, "color"):
+            strip.color = list(payload["color"])
 
     derived = _apply_strip_settings(strip, payload, start, end, channel)
     return derived if derived is not None else strip
@@ -385,6 +420,12 @@ def _apply_strip_settings(strip, payload, start, end, channel):
         else:
             raise ValueError("strip {} does not support speed_factor".format(strip.name))
 
+    if "effect_fader" in payload and hasattr(strip, "effect_fader"):
+        fader = float(payload["effect_fader"])
+        if not 0.0 <= fader <= 1.0 or not math.isfinite(fader):
+            raise ValueError("effect_fader must be a finite number in 0..1")
+        strip.effect_fader = fader
+
     if strip.type == "SOUND":
         if "volume" in payload:
             volume = float(payload["volume"])
@@ -398,10 +439,11 @@ def _apply_strip_settings(strip, payload, start, end, channel):
             strip.pan = pan
 
 
-def _validate_payloads(scene, collection, payloads, exclude=()):
+def _validate_payloads(bpy, scene, collection, payloads, exclude=()):
     """Validate a batch of strip operations before mutating the scene."""
     ignore = set(exclude)
     names = set()
+    existing_names = {item.name: item for item in _editor_strips(collection)}
     occupied = []
     for payload in payloads:
         name = payload.get("name")
@@ -414,17 +456,70 @@ def _validate_payloads(scene, collection, payloads, exclude=()):
         if name in names:
             raise ValueError("duplicate strip name in request: {}".format(name))
         names.add(name)
-        if payload.get("_existing") is None and any(item.name == name for item in _editor_strips(collection)):
+        if payload.get("_existing") is None and name in existing_names:
             raise ValueError("strip already exists: {}".format(name))
         _validate_range(scene, start, end, channel)
         if kind not in STRIP_TYPES:
             raise ValueError("unsupported strip type: {}".format(kind))
-        if kind == "EFFECT":
+        if kind in {"MOVIE", "IMAGE", "SOUND"}:
+            if not isinstance(payload.get("filepath"), str) or not payload["filepath"].strip():
+                raise ValueError("filepath is required for {} strips".format(kind))
+        elif kind == "SCENE":
+            source_name = payload.get("scene_name")
+            if not isinstance(source_name, str) or not source_name.strip() or bpy.data.scenes.get(source_name) is None:
+                raise LookupError("Unknown source scene: {}".format(source_name))
+        elif kind == "MOVIECLIP":
+            clip_name = payload.get("clip_name")
+            if not isinstance(clip_name, str) or not clip_name.strip() or bpy.data.movieclips.get(clip_name) is None:
+                raise LookupError("Unknown movie clip: {}".format(clip_name))
+        elif kind == "EFFECT":
             effect_type = payload.get("effect_type")
             if effect_type not in EFFECT_TYPES:
                 raise ValueError("unsupported effect type: {}".format(effect_type))
             if effect_type in TWO_INPUT_EFFECTS and (not payload.get("input1_name") or not payload.get("input2_name")):
                 raise ValueError("effect {} requires input1_name and input2_name".format(effect_type))
+            for key in ("input1_name", "input2_name"):
+                ref = payload.get(key)
+                if ref and ref not in existing_names and ref not in names:
+                    raise LookupError("Unknown input strip: {}".format(ref))
+            if effect_type == "COLOR" and "color" in payload:
+                color = payload["color"]
+                if (
+                    not isinstance(color, (list, tuple))
+                    or len(color) not in (3, 4)
+                    or any(
+                        not isinstance(value, (int, float))
+                        or not math.isfinite(float(value))
+                        or not 0 <= float(value) <= 1
+                        for value in color
+                    )
+                ):
+                    raise ValueError("color must be a 3- or 4-component RGB(A) list of finite numbers in 0..1")
+        if "blend_type" in payload and payload["blend_type"] not in BLEND_MODES:
+            raise ValueError("unsupported blend mode: {}".format(payload["blend_type"]))
+        if "blend_alpha" in payload:
+            alpha = float(payload["blend_alpha"])
+            if not 0.0 <= alpha <= 1.0 or not math.isfinite(alpha):
+                raise ValueError("blend_alpha must be a finite number in 0..1")
+        if "speed_factor" in payload:
+            speed = float(payload["speed_factor"])
+            if speed <= 0 or not math.isfinite(speed):
+                raise ValueError("speed_factor must be a positive finite number")
+        if "effect_fader" in payload:
+            fader = float(payload["effect_fader"])
+            if not 0.0 <= fader <= 1.0 or not math.isfinite(fader):
+                raise ValueError("effect_fader must be a finite number in 0..1")
+        if isinstance(payload.get("transform"), dict):
+            for key in ("scale_x", "scale_y", "offset_x", "offset_y", "rotation"):
+                if key in payload["transform"] and not math.isfinite(float(payload["transform"][key])):
+                    raise ValueError("transform.{} must be finite".format(key))
+        if payload.get("type") == "SOUND":
+            if "volume" in payload and (float(payload["volume"]) < 0 or not math.isfinite(float(payload["volume"]))):
+                raise ValueError("volume must be a non-negative finite number")
+            if "pan" in payload and (
+                not -1.0 <= float(payload["pan"]) <= 1.0 or not math.isfinite(float(payload["pan"]))
+            ):
+                raise ValueError("pan must be a finite number in -1..1")
         for existing in _editor_strips(collection):
             if _overlaps(existing, start, end, channel, ignore):
                 other_start, other_end = _frame_bounds(existing)
@@ -511,7 +606,7 @@ def create_vse_strips(strips=None, scene_name=None):
         entries = list(strips or [])
         if not entries:
             raise ValueError("strips must be a nonempty list")
-        _validate_payloads(scene, collection, entries)
+        _validate_payloads(bpy, scene, collection, entries)
         created = []
         for payload in entries:
             strip = _create_strip(bpy, scene, collection, payload)
@@ -569,7 +664,7 @@ def update_vse_strip(scene_name=None, strip_name=None, **settings):
 
 
 def remove_vse_strip(scene_name=None, strip_name=None):
-    """Remove an explicitly named strip and any dependent effects."""
+    """Remove an explicitly named strip, rejecting strips still used by effects."""
     try:
         import bpy
 

@@ -99,9 +99,15 @@ tools:
                   - COLORMIX
               input1_name: {type: string, minLength: 1}
               input2_name: {type: string, minLength: 1}
+              color:
+                type: array
+                minItems: 3
+                maxItems: 4
+                items: {type: number, minimum: 0, maximum: 1}
               blend_type: {type: string, minLength: 1}
               blend_alpha: {type: number, minimum: 0, maximum: 1}
               mute: {type: boolean}
+              effect_fader: {type: number, minimum: 0, maximum: 1}
               speed_factor: {type: number, exclusiveMinimum: 0}
               volume: {type: number, minimum: 0}
               pan: {type: number, minimum: -1, maximum: 1}
@@ -217,10 +223,10 @@ tools:
         output_format: {type: string, enum: [FFMPEG, PNG, JPEG, TIFF]}
         use_sequencer: {type: boolean}
         audio_only: {type: boolean, default: false}
-        ffmpeg_format: {type: string, enum: [MPEG4, MKV, AVI, QUICKTIME, WEBM]}
+        ffmpeg_format: {type: string, enum: [MPEG4, MKV, MATROSKA, AVI, QUICKTIME, WEBM]}
         ffmpeg_codec: {type: string, enum: [NONE, H264, MPEG4, FFV1, WEBM]}
-        audio_codec: {type: string, enum: [NONE, AAC, FLAC, MP3, PCM, OPUS, VORBIS]}
-        audio_bitrate: {type: string, minLength: 1}
+        audio_codec: {type: string, enum: [NONE, AAC, AC3, FLAC, MP2, MP3, OPUS, PCM, VORBIS]}
+        audio_bitrate: {type: integer, minimum: 0}
         sample_rate: {type: integer, enum: [44100, 48000]}
         audio_channels: {type: integer, enum: [1, 2]}
         output_directory: {type: string, minLength: 1}
@@ -251,10 +257,10 @@ tools:
         end_frame: {type: integer}
         output_format: {type: string, enum: [FFMPEG, PNG, JPEG, TIFF]}
         audio_only: {type: boolean, default: false}
-        ffmpeg_format: {type: string, enum: [MPEG4, MKV, AVI, QUICKTIME, WEBM]}
+        ffmpeg_format: {type: string, enum: [MPEG4, MKV, MATROSKA, AVI, QUICKTIME, WEBM]}
         ffmpeg_codec: {type: string, enum: [NONE, H264, MPEG4, FFV1, WEBM]}
         audio_codec: {type: string, enum: [NONE, AAC, AC3, FLAC, MP2, MP3, OPUS, PCM, VORBIS]}
-        audio_bitrate: {type: string, minLength: 1}
+        audio_bitrate: {type: integer, minimum: 0}
         sample_rate: {type: integer, enum: [44100, 48000], default: 48000}
         audio_channels: {type: integer, enum: [1, 2], default: 2}
         file_stem: {type: string, minLength: 1, default: sequence}
