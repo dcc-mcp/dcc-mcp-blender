@@ -61,7 +61,7 @@ tools:
           type: array
           items:
             type: string
-          description: Optional specific data block names to append (all if omitted).
+          description: Optional specific data block names to append (all if omitted). Fails if a requested name is missing or cannot be loaded.
     output_schema: *assembly_result_schema
     read_only: false
     destructive: false
@@ -91,7 +91,7 @@ tools:
           type: array
           items:
             type: string
-          description: Optional specific data block names to link (all if omitted).
+          description: Optional specific data block names to link (all if omitted). Fails if a requested name is missing or cannot be loaded.
     read_only: false
     destructive: false
     idempotent: false

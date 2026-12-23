@@ -128,21 +128,34 @@ def _append_common(
     try:
         import bpy
 
-        dataname = data_type_key
-        if dataname == "node_groups":
-            dataname = "nodeGroups"
-
         with bpy.data.libraries.load(str(path), link=link) as (data_from, data_to):
-            src_items = _iter_items(data_from, dataname)
+            src_items = _iter_items(data_from, data_type_key)
             if names:
-                items = [n for n in names if n in src_items]
+                missing = [name for name in names if name not in src_items]
+                if missing:
+                    return skill_error(
+                        f"Requested {data_type_key} not found: {', '.join(missing)}",
+                        "data_block_not_found",
+                        available=sorted(src_items),
+                    )
+                items = list(dict.fromkeys(names))
             else:
                 items = list(src_items)
-            setattr(data_to, dataname, items)
+            requested_items = list(items)
+            setattr(data_to, data_type_key, items)
 
         # Blender replaces the assigned names with loaded IDs (or None) on exit.
         # Read back actual names, including any collision suffix, not ID reprs.
-        loaded_names = [item.name for item in getattr(data_to, dataname) if item is not None]
+        loaded_items = list(getattr(data_to, data_type_key))
+        loaded_names = [item.name for item in loaded_items if item is not None]
+
+        if names and len(loaded_names) < len(requested_items):
+            failed = [name for name, item in zip(requested_items, loaded_items) if name is not None and item is None]
+            return skill_error(
+                f"Could not load requested {data_type_key}: {', '.join(failed)}",
+                "data_block_load_failed",
+                names=loaded_names,
+            )
 
         return skill_success(
             f"{'Linked' if link else 'Appended'} {len(loaded_names)} {data_type_key} from {path.name}",
