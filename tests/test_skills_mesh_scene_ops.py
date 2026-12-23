@@ -174,6 +174,18 @@ def _bpy_for_objects(objects):
         return {"FINISHED"}
 
     bpy.ops.object.select_all.side_effect = select_all
+    # Real bpy.ops exposes every registered operator via dir(); MagicMock only
+    # lists attributes that were explicitly accessed or assigned.
+    for operator_name in (
+        "merge_by_distance",
+        "remove_doubles",
+        "delete_loose",
+        "select_mode",
+        "select_all",
+        "normals_make_consistent",
+        "quads_convert_to_tris",
+    ):
+        setattr(bpy.ops.mesh, operator_name, getattr(bpy.ops.mesh, operator_name))
     return bpy
 
 

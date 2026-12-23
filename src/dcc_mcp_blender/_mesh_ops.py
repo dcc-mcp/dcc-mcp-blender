@@ -76,6 +76,20 @@ def _return_object_mode(bpy: Any) -> None:
         pass
 
 
+def _registered_operator(ops_group: Any, name: str) -> Any | None:
+    """Return an operator only when it is registered in this Blender build.
+
+    ``bpy.ops`` exposes a callable for any attribute name, even operators that
+    do not exist in the running version (``getattr``/``hasattr`` therefore
+    always succeed). ``dir()`` lists only registered operators, so use it to
+    select the real operator before calling it.
+    """
+    if name not in dir(ops_group):
+        return None
+    operator = getattr(ops_group, name, None)
+    return operator if callable(operator) else None
+
+
 def _call_mesh_operator(primary: Any, fallback: Any | None = None, **kwargs: Any) -> Any:
     try:
         return primary(**kwargs)
@@ -129,11 +143,11 @@ def cleanup_mesh(
         _edit_select_all(bpy, obj)
         operations = []
         if remove_doubles:
-            merge = getattr(bpy.ops.mesh, "merge_by_distance", None)
-            remove = getattr(bpy.ops.mesh, "remove_doubles", None)
-            if callable(merge):
+            merge = _registered_operator(bpy.ops.mesh, "merge_by_distance")
+            remove = _registered_operator(bpy.ops.mesh, "remove_doubles")
+            if merge is not None:
                 _call_mesh_operator(merge, distance=merge_threshold)
-            elif callable(remove):
+            elif remove is not None:
                 _call_mesh_operator(remove, threshold=merge_threshold)
             operations.append("remove_doubles")
         if fix_normals:
@@ -279,11 +293,11 @@ def merge_vertices(object_name: str, threshold: float = 0.0001) -> dict:
             return error
         before = _mesh_counts(obj)
         _edit_select_all(bpy, obj)
-        merge = getattr(bpy.ops.mesh, "merge_by_distance", None)
-        remove = getattr(bpy.ops.mesh, "remove_doubles", None)
-        if callable(merge):
+        merge = _registered_operator(bpy.ops.mesh, "merge_by_distance")
+        remove = _registered_operator(bpy.ops.mesh, "remove_doubles")
+        if merge is not None:
             _call_mesh_operator(merge, distance=threshold)
-        elif callable(remove):
+        elif remove is not None:
             _call_mesh_operator(remove, threshold=threshold)
         else:
             return skill_error(
