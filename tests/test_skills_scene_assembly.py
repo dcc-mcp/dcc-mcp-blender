@@ -32,7 +32,7 @@ class _LibraryLoad:
         self.data_type = data_type
         self.loaded_by_name = loaded_by_name
         self.data_from = SimpleNamespace(**{data_type: list(loaded_by_name)})
-        self.data_to = SimpleNamespace()
+        self.data_to = SimpleNamespace(**{data_type: []})
         self.requested_names = None
 
     def __enter__(self):
@@ -46,18 +46,16 @@ class _LibraryLoad:
 
 
 @pytest.mark.parametrize("tool,link", [("append_from_blend", False), ("link_from_blend", True)])
-@pytest.mark.parametrize("data_type", ["objects", "collections"])
+@pytest.mark.parametrize("data_type", ["objects", "collections", "node_groups"])
 @pytest.mark.parametrize(
     "source_names,requested_names,loaded_names,expected_names",
     [
         (["LabDomain"], ["LabDomain"], ["LabDomain"], ["LabDomain"]),
         (["LabDomain"], ["LabDomain"], ["LabDomain.001"], ["LabDomain.001"]),
         (["LabDomain", "Failed"], None, ["LabDomain", None], ["LabDomain"]),
-        (["Failed"], ["Failed"], [None], []),
         (["LabDomain", "Other"], None, ["LabDomain", "Other"], ["LabDomain", "Other"]),
-        (["LabDomain"], ["Missing"], ["LabDomain"], []),
     ],
-    ids=["loaded", "renamed", "partial-load", "failed-load", "all-names", "no-match"],
+    ids=["loaded", "renamed", "partial-load", "all-names"],
 )
 def test_append_link_report_loaded_data_block_names(
     tmp_path, tool, link, data_type, source_names, requested_names, loaded_names, expected_names
@@ -88,9 +86,46 @@ def test_append_link_report_loaded_data_block_names(
     assert result["message"] == f"{verb} {len(expected_names)} {data_type} from library.blend"
     assert json.loads(json.dumps(result))["context"]["names"] == expected_names
     bpy.data.libraries.load.assert_called_once_with(str(path), link=link)
-    assert loader.requested_names == (
-        [name for name in requested_names if name in source_names] if requested_names else source_names
+    assert loader.requested_names == (requested_names if requested_names else source_names)
+
+
+@pytest.mark.parametrize("tool,link", [("append_from_blend", False), ("link_from_blend", True)])
+@pytest.mark.parametrize("data_type", ["objects", "node_groups"])
+@pytest.mark.parametrize(
+    "source_names,requested_names,loaded_names,expected_error",
+    [
+        (["LabDomain"], ["Missing"], ["LabDomain"], "not found"),
+        (["LabDomain"], ["LabDomain"], [None], "Could not load requested"),
+    ],
+    ids=["missing-name", "failed-load"],
+)
+def test_append_link_fail_on_unavailable_requested_names(
+    tmp_path, tool, link, data_type, source_names, requested_names, loaded_names, expected_error
+):
+    path = tmp_path / "library.blend"
+    path.touch()
+    loaded_by_name = {
+        source: _LoadedDataBlock(loaded) if loaded is not None else None
+        for source, loaded in zip(source_names, loaded_names)
+    }
+    loader = _LibraryLoad(data_type, loaded_by_name)
+    bpy = make_mock_bpy()
+    bpy.data.libraries.load.return_value = loader
+
+    result = load_and_call(
+        f"blender-scene-assembly/scripts/{tool}.py",
+        bpy,
+        filepath=str(path),
+        data_type=data_type,
+        names=requested_names,
     )
+
+    assert result["success"] is False
+    assert expected_error in result["message"]
+    assert result["error"] == (
+        "data_block_load_failed" if expected_error == "Could not load requested" else "data_block_not_found"
+    )
+    assert loader.requested_names == (requested_names if loaded_names == [None] else [])
 
 
 def _make_scene(name="Scene"):
