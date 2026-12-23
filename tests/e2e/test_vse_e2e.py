@@ -51,8 +51,8 @@ def _reset_scene():
     return scene
 
 
-def _timeline_names():
-    result = get_vse_timeline()
+def _timeline_names(scene):
+    result = get_vse_timeline(scene_name=scene.name)
     assert result["success"], result
     return [
         (item["name"], item["channel"], item["frame_start"], item["frame_end"]) for item in result["context"]["strips"]
@@ -72,7 +72,8 @@ def _wait(job_id, timeout=60.0):
 
 def test_explicit_editor_and_deterministic_strip_timeline():
     _reset_scene()
-    editor = create_sequence_editor(frame_start=1, frame_end=60)
+    scene = _reset_scene()
+    editor = create_sequence_editor(scene_name=scene.name, frame_start=1, frame_end=60)
     assert editor["success"], editor
     assert editor["context"]["frame_end"] == 60
 
@@ -122,32 +123,34 @@ def test_explicit_editor_and_deterministic_strip_timeline():
                 "frame_end": 11,
                 "channel": 4,
             },
-        ]
+        ],
+        scene_name=scene.name,
     )
     assert created["success"], created
     assert created["context"]["missing_media_count"] == 3
 
-    timeline = get_vse_timeline()
+    timeline = get_vse_timeline(scene_name=scene.name)
     assert timeline["success"], timeline
     strips = timeline["context"]["strips"]
     names = [item["name"] for item in strips]
     assert names == sorted(names) or [item["channel"] for item in strips] == sorted(item["channel"] for item in strips)
-    assert ("a", 1, 1, 11) in _timeline_names()
-    assert ("b", 1, 11, 21) in _timeline_names()
+    assert ("a", 1, 1, 11) in _timeline_names(scene)
+    assert ("b", 1, 11, 21) in _timeline_names(scene)
     assert timeline["context"]["missing_media_count"] == 3
     assert timeline["context"]["strip_collection_api"] in {"strips", "sequences"}
     assert isinstance(timeline["context"]["blender_version"], list)
 
-    inspector = get_sequence_editor()
+    inspector = get_sequence_editor(scene_name=scene.name)
     assert inspector["success"], inspector
     assert inspector["context"]["strip_count"] == len(strips)
 
 
 def test_frame_overlap_is_rejected_without_partial_mutation():
-    _reset_scene()
-    create_sequence_editor(frame_start=1, frame_end=60)
+    scene = _reset_scene()
+    create_sequence_editor(scene_name=scene.name, frame_start=1, frame_end=60)
     first = create_vse_strips(
-        [{"name": "a", "type": "IMAGE", "filepath": "/missing/a.png", "frame_start": 1, "frame_end": 11, "channel": 1}]
+        [{"name": "a", "type": "IMAGE", "filepath": "/missing/a.png", "frame_start": 1, "frame_end": 11, "channel": 1}],
+        scene_name=scene.name,
     )
     assert first["success"], first
 
@@ -169,17 +172,28 @@ def test_frame_overlap_is_rejected_without_partial_mutation():
                 "frame_end": 9,
                 "channel": 1,
             },
-        ]
+        ],
+        scene_name=scene.name,
     )
     assert overlap["success"] is False
     assert overlap["error"] == "ValueError"
     assert "overlap" in overlap["message"]
-    assert ("a", 1, 1, 11) in _timeline_names()
+    assert ("a", 1, 1, 11) in _timeline_names(scene)
 
     assert create_vse_strips(
-        [{"name": "c", "type": "IMAGE", "filepath": "/missing/c.png", "frame_start": 21, "frame_end": 31, "channel": 1}]
+        [
+            {
+                "name": "c",
+                "type": "IMAGE",
+                "filepath": "/missing/c.png",
+                "frame_start": 21,
+                "frame_end": 31,
+                "channel": 1,
+            }
+        ],
+        scene_name=scene.name,
     )["success"]
-    moved = update_vse_strip(strip_name="a", frame_start=15, frame_end=25)
+    moved = update_vse_strip(scene_name=scene.name, strip_name="a", frame_start=15, frame_end=25)
     assert moved["success"] is False
     assert "overlap" in moved["message"]
 
@@ -201,15 +215,16 @@ def test_frame_overlap_is_rejected_without_partial_mutation():
                 "frame_end": 35,
                 "channel": 2,
             },
-        ]
+        ],
+        scene_name=scene.name,
     )
     assert same_channel_batch["success"] is False
-    assert ("a", 1, 1, 11) in _timeline_names()
+    assert ("a", 1, 1, 11) in _timeline_names(scene)
 
 
 def test_missing_media_report_and_effect_dependency_guard():
-    _reset_scene()
-    create_sequence_editor(frame_start=1, frame_end=60)
+    scene = _reset_scene()
+    create_sequence_editor(scene_name=scene.name, frame_start=1, frame_end=60)
     made = create_vse_strips(
         [
             {
@@ -238,31 +253,36 @@ def test_missing_media_report_and_effect_dependency_guard():
                 "frame_end": 21,
                 "channel": 2,
             },
-        ]
+        ],
+        scene_name=scene.name,
     )
     assert made["success"], made
-    timeline = get_vse_timeline()
+    timeline = get_vse_timeline(scene_name=scene.name)
     assert timeline["context"]["missing_media_count"] == 2
     assert {entry["strip_name"] for entry in timeline["context"]["missing_media"]} == {"a", "b"}
 
-    blocked = remove_vse_strip(strip_name="a")
+    blocked = remove_vse_strip(scene_name=scene.name, strip_name="a")
     assert blocked["success"] is False
     assert "referenced by effects" in blocked["message"]
 
-    export = start_vse_render_job(str(Path(bpy.path.abspath("//")) / "vse_missing_job"), output_format="PNG")
+    export = start_vse_render_job(
+        str(Path(bpy.path.abspath("//")) / "vse_missing_job"), scene_name=scene.name, output_format="PNG"
+    )
     assert export["success"] is False
     assert export["error"] == "MissingMedia"
 
 
 def test_settings_and_isolated_png_and_audio_only_exports(tmp_path):
     scene = _reset_scene()
-    create_sequence_editor(frame_start=1, frame_end=3)
+    create_sequence_editor(scene_name=scene.name, frame_start=1, frame_end=3)
     color = create_vse_strips(
-        [{"name": "color", "type": "EFFECT", "effect_type": "COLOR", "frame_start": 1, "frame_end": 4, "channel": 1}]
+        [{"name": "color", "type": "EFFECT", "effect_type": "COLOR", "frame_start": 1, "frame_end": 4, "channel": 1}],
+        scene_name=scene.name,
     )
     assert color["success"], color
 
     settings = set_vse_render_settings(
+        scene_name=scene.name,
         start_frame=1,
         end_frame=3,
         output_format="PNG",
@@ -280,6 +300,7 @@ def test_settings_and_isolated_png_and_audio_only_exports(tmp_path):
 
     png_job = start_vse_render_job(
         str(tmp_path / "png_job"),
+        scene_name=scene.name,
         start_frame=1,
         end_frame=3,
         output_format="PNG",
@@ -295,8 +316,8 @@ def test_settings_and_isolated_png_and_audio_only_exports(tmp_path):
     assert all(item["bytes"] > 0 for item in final["result"]["files"])
 
     # Swap to a real sound strip for an audio-only isolated export.
-    remove_vse_strip(strip_name="color")
-    create_sequence_editor(frame_start=1, frame_end=10)
+    remove_vse_strip(scene_name=scene.name, strip_name="color")
+    create_sequence_editor(scene_name=scene.name, frame_start=1, frame_end=10)
     wave_path = tmp_path / "tone.wav"
     with wave.open(str(wave_path), "wb") as handle:
         handle.setnchannels(2)
@@ -304,7 +325,8 @@ def test_settings_and_isolated_png_and_audio_only_exports(tmp_path):
         handle.setframerate(48000)
         handle.writeframes(b"".join(struct.pack("<hh", 0, 0) for _ in range(4800)))
     sound = create_vse_strips(
-        [{"name": "snd", "type": "SOUND", "filepath": str(wave_path), "frame_start": 1, "frame_end": 4, "channel": 1}]
+        [{"name": "snd", "type": "SOUND", "filepath": str(wave_path), "frame_start": 1, "frame_end": 4, "channel": 1}],
+        scene_name=scene.name,
     )
     assert sound["success"], sound
     assert sound["context"]["missing_media_count"] == 0
@@ -313,6 +335,7 @@ def test_settings_and_isolated_png_and_audio_only_exports(tmp_path):
 
     audio_job = start_vse_render_job(
         str(tmp_path / "audio_job"),
+        scene_name=scene.name,
         start_frame=1,
         end_frame=3,
         audio_only=True,
@@ -338,18 +361,19 @@ def test_settings_and_isolated_png_and_audio_only_exports(tmp_path):
 
 
 def test_cancel_owned_job_and_version_surface(tmp_path):
-    _reset_scene()
-    create_sequence_editor(frame_start=1, frame_end=3)
+    scene = _reset_scene()
+    create_sequence_editor(scene_name=scene.name, frame_start=1, frame_end=3)
     color = create_vse_strips(
-        [{"name": "color", "type": "EFFECT", "effect_type": "COLOR", "frame_start": 1, "frame_end": 4, "channel": 1}]
+        [{"name": "color", "type": "EFFECT", "effect_type": "COLOR", "frame_start": 1, "frame_end": 4, "channel": 1}],
+        scene_name=scene.name,
     )
     assert color["success"], color
     bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "scene.blend"))
-    job = start_vse_render_job(str(tmp_path / "job"), output_format="PNG", timeout_seconds=60)
+    job = start_vse_render_job(str(tmp_path / "job"), scene_name=scene.name, output_format="PNG", timeout_seconds=60)
     assert job["success"], job
     cancelled = cancel_vse_render_job(job["context"]["job_id"])
     assert cancelled["success"], cancelled
     assert cancelled["context"]["status"] == "cancelled"
     assert get_vse_render_job("unknown-id")["error"] == "LookupError"
     assert JOBS[job["context"]["job_id"]]["status"] == "cancelled"
-    assert len(get_vse_timeline()["context"]["blender_version"]) >= 2
+    assert len(get_vse_timeline(scene_name=scene.name)["context"]["blender_version"]) >= 2

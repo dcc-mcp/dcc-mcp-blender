@@ -127,7 +127,7 @@ def test_validate_format_capability_rejects_unsupported_enum_without_writing():
         def __init__(self, identifiers):
             self.enum_items = [type("Item", (), {"identifier": item})() for item in identifiers]
 
-    properties = type("Properties", (), {"file_format": Property(["PNG", "FFMPEG"])})()
+    properties = {"file_format": Property(["PNG", "FFMPEG"])}
 
     class Settings:
         bl_rna = type("RNA", (), {"properties": properties})()
@@ -142,3 +142,138 @@ def test_validate_format_capability_rejects_unsupported_enum_without_writing():
     render_ops._validate_format_capability(scene, "PNG")
     with pytest.raises(ValueError, match="unsupported output_format"):
         render_ops._validate_format_capability(scene, "TIFF")
+
+
+def test_rna_property_lookup_uses_mapping_get():
+    class Prop:
+        enum_items = [type("Item", (), {"identifier": "PNG"})()]
+
+    class Mapping(dict):
+        pass
+
+    class Settings:
+        bl_rna = type("RNA", (), {"properties": Mapping(file_format=Prop())})()
+
+    assert render_ops._rna_property(Settings(), "file_format") is not None
+    assert render_ops._rna_property(Settings(), "missing") is None
+    assert render_ops._supported_enum_values(render_ops._rna_property(Settings(), "file_format")) == {"PNG"}
+
+
+def test_audio_only_skips_image_format_assignment():
+    class Settings:
+        media_type = "IMAGE"
+        file_format = "PNG"
+
+        def __setattr__(self, key, value):
+            if key == "file_format" and value == "WAV":
+                raise ValueError("WAV is not an image file format")
+            object.__setattr__(self, key, value)
+
+    class Render:
+        image_settings = Settings()
+
+    class Scene:
+        render = Render()
+
+    scene = Scene()
+    render_ops._validate_format_capability(scene, "WAV")
+    assert render_ops._resolve_output_format(scene, None, True) == "WAV"
+
+
+def test_get_vse_render_job_checks_process_liveness():
+    class Process:
+        alive = True
+
+        def poll(self):
+            return None if self.alive else 0
+
+    job = {
+        "job_id": "live",
+        "status": "running",
+        "job_directory": "",
+        "stdout_path": "",
+        "stderr_path": "",
+        "process": Process(),
+    }
+    with render_ops.LOCK:
+        render_ops.JOBS["live"] = job
+    try:
+        status = render_ops.get_vse_render_job("live")
+        assert status["success"] and status["context"]["status"] == "running"
+        job["process"].alive = False
+        status = render_ops.get_vse_render_job("live")
+        assert status["success"] and status["context"]["status"] == "failed"
+    finally:
+        with render_ops.LOCK:
+            render_ops.JOBS.pop("live", None)
+
+
+def test_media_entries_walk_movieclips_and_meta_children():
+    class Clip:
+        filepath = "//media/clip.mp4"
+
+    class MovieClipStrip:
+        type = "MOVIECLIP"
+        clip = Clip()
+        filepath = None
+
+    class SoundData:
+        filepath = "//audio/inner.wav"
+
+    class Child:
+        type = "SOUND"
+        sound = SoundData()
+
+    class MetaStrip:
+        type = "META"
+        strips = [Child()]
+        sequences = None
+
+    assert [path.replace("\\", "/") for path in ops._media_entries(None, None, MovieClipStrip())] == ["media/clip.mp4"]
+    assert [path.replace("\\", "/") for path in ops._media_entries(None, None, MetaStrip())] == ["audio/inner.wav"]
+
+
+def test_validate_payloads_rejects_self_and_cyclic_effect_inputs():
+    class Scene:
+        frame_end = 100
+
+    class Strip:
+        name = "existing"
+        channel = 1
+        frame_final_start = 1
+        frame_final_end = 11
+
+    class Collection:
+        def __iter__(self):
+            return iter([Strip()])
+
+    scene, collection = Scene(), Collection()
+    base = {"type": "EFFECT", "effect_type": "CROSS", "frame_start": 1, "frame_end": 11, "channel": 2}
+    for payloads in (
+        [{**base, "name": "a", "input1_name": "a", "input2_name": "existing"}],
+        [
+            {**base, "name": "a", "input1_name": "b", "input2_name": "existing"},
+            {**base, "name": "b", "input1_name": "a", "input2_name": "existing"},
+        ],
+    ):
+        try:
+            ops._validate_payloads(None, scene, collection, payloads)
+            assert False, "expected effect reference validation to fail"
+        except ValueError:
+            pass
+    ops._validate_payloads(
+        None,
+        scene,
+        collection,
+        [
+            {**base, "name": "a", "input1_name": "b", "input2_name": "existing"},
+            {
+                "name": "b",
+                "type": "IMAGE",
+                "filepath": "/missing/b.png",
+                "frame_start": 21,
+                "frame_end": 31,
+                "channel": 3,
+            },
+        ],
+    )

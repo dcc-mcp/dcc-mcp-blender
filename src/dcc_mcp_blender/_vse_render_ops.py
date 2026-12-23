@@ -171,7 +171,9 @@ else:
         ffmpeg.audio_mixrate = int(request["sample_rate"])
         ffmpeg.audio_channels = request["audio_channels"]
     render.filepath = str(output_dir / (request["file_stem"] + "."))
-    bpy.ops.render.render(animation=True)
+    outcome = bpy.ops.render.render(animation=True)
+    if "FINISHED" not in outcome:
+        raise RuntimeError("VSE animation render failed: " + str(outcome))
 
 files = sorted(
     ({"name": item.name, "bytes": item.stat().st_size}
@@ -199,23 +201,37 @@ def _supported_enum_values(enum_property):
     """Read RNA enum identifiers without mutating a live scene."""
     if enum_property is None:
         return None
-    items = getattr(enum_property, "enum_items", None)
-    if items is None:
+    try:
+        items = enum_property.enum_items
+        if items is None:
+            return None
+        return {str(item.identifier) for item in items}
+    except (AttributeError, TypeError):
+        return None
+
+
+def _rna_property(owner, name):
+    """Look up an RNA property by identifier (getattr returns None on RNA collections)."""
+    properties = getattr(getattr(owner, "bl_rna", None), "properties", None)
+    if properties is None:
         return None
     try:
-        return {str(item.identifier) for item in items}
+        return properties.get(name)
     except (AttributeError, TypeError):
         return None
 
 
 def _validate_format_capability(scene, resolved_format, ffmpeg_format=None, ffmpeg_codec=None, audio_codec=None):
     """Validate output settings against read-only RNA enums, never writing to the scene."""
+    # Native WAV mixdown bypasses ImageFormatSettings.file_format entirely.
+    if resolved_format == "WAV":
+        return
     settings = scene.render.image_settings
-    formats = _supported_enum_values(getattr(settings.bl_rna.properties, "file_format", None))
+    formats = _supported_enum_values(_rna_property(settings, "file_format"))
     if formats is not None and resolved_format not in formats:
         raise ValueError("unsupported output_format on this host: {}".format(resolved_format))
     if hasattr(settings, "media_type"):
-        media_types = _supported_enum_values(getattr(settings.bl_rna.properties, "media_type", None))
+        media_types = _supported_enum_values(_rna_property(settings, "media_type"))
         expected = "VIDEO" if resolved_format == "FFMPEG" else "IMAGE"
         if media_types is not None and expected not in media_types:
             raise ValueError("unsupported media_type on this host: {}".format(expected))
@@ -229,16 +245,15 @@ def _validate_format_capability(scene, resolved_format, ffmpeg_format=None, ffmp
         for label, prop_name, value in checks:
             if value is None:
                 continue
-            allowed = _supported_enum_values(getattr(ffmpeg.bl_rna.properties, prop_name, None))
+            allowed = _supported_enum_values(_rna_property(ffmpeg, prop_name))
             if allowed is not None and value not in allowed:
                 raise ValueError("unsupported {} on this host: {}".format(label, value))
 
 
 def _resolve_output_format(scene, output_format, audio_only):
-    settings = scene.render.image_settings
     if audio_only:
         return "WAV"
-    return output_format or str(settings.file_format)
+    return output_format or str(scene.render.image_settings.file_format)
 
 
 def set_vse_render_settings(
@@ -282,7 +297,7 @@ def set_vse_render_settings(
                 int(audio_bitrate)
             except (TypeError, ValueError):
                 raise ValueError("audio_bitrate must be an integer in kbps")
-        if end - start > int(render.fps * 60) + 1:
+        if end - start > int(render.fps / render.fps_base * 60) + 1:
             raise ValueError("export range exceeds the 60-second bound")
 
         ffmpeg = render.ffmpeg
@@ -312,9 +327,11 @@ def set_vse_render_settings(
         )
 
         settings = render.image_settings
-        if hasattr(settings, "media_type"):
-            settings.media_type = "VIDEO" if resolved_format == "FFMPEG" else "IMAGE"
-        settings.file_format = resolved_format
+        # Native WAV mixdown does not map to an ImageFormatSettings enum.
+        if resolved_format != "WAV":
+            if hasattr(settings, "media_type"):
+                settings.media_type = "VIDEO" if resolved_format == "FFMPEG" else "IMAGE"
+            settings.file_format = resolved_format
         render.use_sequencer = True if use_sequencer is None else bool(use_sequencer)
         scene.frame_start = start
         scene.frame_end = end - 1
@@ -386,7 +403,7 @@ def _stop_process(process):
             pass
 
 
-def _watch(job, timeout_seconds):
+def _watch(job, timeout_seconds, stderr=None):
     process = job["process"]
     try:
         code = process.wait(timeout=timeout_seconds)
@@ -395,9 +412,19 @@ def _watch(job, timeout_seconds):
             if job["status"] in ACTIVE:
                 job["status"] = "timed_out"
         _stop_process(process)
+        if stderr is None:
+            try:
+                stderr = process.communicate(timeout=1)[1] or b""
+            except Exception:
+                stderr = b""
     else:
         with LOCK:
             job["returncode"] = code
+    if stderr:
+        try:
+            Path(job["stderr_path"]).write_bytes(stderr)
+        except OSError:
+            pass
     _finalize(job)
 
 
@@ -453,7 +480,7 @@ def start_vse_render_job(
         resolved_format = _resolve_output_format(scene, output_format, bool(audio_only))
         if resolved_format not in OUTPUT_FORMATS:
             raise ValueError("unsupported output_format: {}".format(resolved_format))
-        if end - start > int(scene.render.fps * 60) + 1:
+        if end - start > int(scene.render.fps / scene.render.fps_base * 60) + 1:
             raise ValueError("export range exceeds the 60-second bound")
         fmt = ffmpeg_format or "MPEG4"
         codec = ffmpeg_codec or "H264"
@@ -466,7 +493,7 @@ def start_vse_render_job(
         # Verify the host accepts the requested settings without touching the live scene.
         _validate_format_capability(scene, resolved_format, ffmpeg_format=fmt, ffmpeg_codec=codec, audio_codec=acodec)
 
-        root = Path(job_directory)
+        root = Path(job_directory).resolve()
         if root.exists() and any(root.iterdir()):
             raise ValueError("job_directory must not exist or must be empty")
         root.mkdir(parents=True, exist_ok=True)
@@ -546,11 +573,20 @@ def start_vse_render_job(
 
             def _run():
                 try:
-                    stderr = process.communicate()[1] or b""
-                    stderr_path.write_bytes(stderr)
+                    try:
+                        stderr = process.communicate(timeout=int(timeout_seconds))[1] or b""
+                    except subprocess.TimeoutExpired:
+                        with LOCK:
+                            if job["status"] in ACTIVE:
+                                job["status"] = "timed_out"
+                        _stop_process(process)
+                        try:
+                            stderr = process.communicate(timeout=1)[1] or b""
+                        except Exception:
+                            stderr = b""
+                    _watch(job, int(timeout_seconds), stderr=stderr)
                 finally:
                     stdout.close()
-                    _watch(job, int(timeout_seconds))
 
             thread = threading.Thread(target=_run, name="vse-render-{}".format(job["job_id"][:8]))
             thread.daemon = True
@@ -572,7 +608,7 @@ def get_vse_render_job(job_id):
         job = JOBS.get(job_id)
         if job is None:
             return _fail("LookupError", "Unknown VSE render job: {}".format(job_id))
-        if job["status"] in ACTIVE:
+        if job["status"] in ACTIVE and job["process"].poll() is not None:
             _finalize(job)
         return skill_success("VSE render job status", **_public_job(job))
 

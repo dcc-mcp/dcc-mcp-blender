@@ -7,6 +7,7 @@ tools:
     input_schema:
       type: object
       additionalProperties: false
+      required: [scene_name]
       properties:
         scene_name: {type: string, minLength: 1}
         frame_start: {type: integer}
@@ -36,6 +37,7 @@ tools:
     input_schema: &scene_target_schema
       type: object
       additionalProperties: false
+      required: [scene_name]
       properties:
         scene_name: {type: string, minLength: 1}
     output_schema: *vse_result_schema
@@ -56,7 +58,7 @@ tools:
     input_schema:
       type: object
       additionalProperties: false
-      required: [strips]
+      required: [scene_name, strips]
       properties:
         scene_name: {type: string, minLength: 1}
         strips:
@@ -138,7 +140,7 @@ tools:
     input_schema:
       type: object
       additionalProperties: false
-      required: [strip_name]
+      required: [scene_name, strip_name]
       properties:
         scene_name: {type: string, minLength: 1}
         strip_name: {type: string, minLength: 1}
@@ -148,6 +150,7 @@ tools:
         blend_type: {type: string, minLength: 1}
         blend_alpha: {type: number, minimum: 0, maximum: 1}
         mute: {type: boolean}
+        effect_fader: {type: number, minimum: 0, maximum: 1}
         speed_factor: {type: number, exclusiveMinimum: 0}
         volume: {type: number, minimum: 0}
         pan: {type: number, minimum: -1, maximum: 1}
@@ -178,7 +181,7 @@ tools:
     input_schema:
       type: object
       additionalProperties: false
-      required: [strip_name]
+      required: [scene_name, strip_name]
       properties:
         scene_name: {type: string, minLength: 1}
         strip_name: {type: string, minLength: 1}
@@ -216,6 +219,7 @@ tools:
     input_schema:
       type: object
       additionalProperties: false
+      required: [scene_name]
       properties:
         scene_name: {type: string, minLength: 1}
         start_frame: {type: integer}
@@ -249,7 +253,7 @@ tools:
     input_schema:
       type: object
       additionalProperties: false
-      required: [job_directory]
+      required: [scene_name, job_directory]
       properties:
         job_directory: {type: string, minLength: 1}
         scene_name: {type: string, minLength: 1}
