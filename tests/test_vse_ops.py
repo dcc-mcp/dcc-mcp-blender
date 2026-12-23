@@ -352,3 +352,114 @@ def test_create_vse_strips_rejects_cyclic_batch_without_partial_mutation():
     with pytest.raises(ValueError, match="cyclic effect input references"):
         ops._validate_payloads(fake_bpy, fake_bpy.context.scene, FakeEditor().strips, cycle)
     assert len(fake_bpy.context.scene.sequence_editor.strips) == 0
+
+
+def test_create_vse_strips_rejects_duplicate_names_without_partial_mutation(monkeypatch):
+    class FakeBpy:
+        class app:
+            version = (5, 2, 1)
+
+        class data:
+            scenes = {}
+
+        class context:
+            scene = None
+
+    class FakeCollection(list):
+        def new_effect(self, **kwargs):
+            strip = type(
+                "Strip",
+                (),
+                {
+                    "name": kwargs["name"],
+                    "channel": kwargs["channel"],
+                    "frame_final_start": kwargs["frame_start"],
+                    "frame_final_end": kwargs["frame_end"],
+                    "type": "EFFECT",
+                    "effect_type": kwargs.get("effect_type"),
+                },
+            )()
+            self.append(strip)
+            return strip
+
+    class FakeEditor:
+        strips = FakeCollection()
+
+    class FakeScene:
+        name = "Scene"
+        frame_start = 1
+        frame_end = 100
+        sequence_editor = FakeEditor()
+
+    fake_bpy = FakeBpy()
+    fake_bpy.data.scenes = {"Scene": FakeScene()}
+    fake_bpy.context.scene = fake_bpy.data.scenes["Scene"]
+    monkeypatch.setitem(__import__("sys").modules, "bpy", fake_bpy)
+    duplicate = [
+        {
+            "name": "same",
+            "type": "EFFECT",
+            "effect_type": "COLOR",
+            "frame_start": 1,
+            "frame_end": 11,
+            "channel": 1,
+        },
+        {
+            "name": "same",
+            "type": "EFFECT",
+            "effect_type": "COLOR",
+            "frame_start": 11,
+            "frame_end": 21,
+            "channel": 1,
+        },
+    ]
+    result = ops.create_vse_strips(duplicate, scene_name="Scene")
+    assert result["success"] is False
+    assert result["error"] == "ValueError"
+    assert "duplicate strip name" in result["message"]
+    assert len(fake_bpy.context.scene.sequence_editor.strips) == 0
+
+
+def test_set_vse_render_settings_rejects_audio_params_in_audio_only_mode(monkeypatch):
+    class FakeBpy:
+        class app:
+            version = (5, 2, 1)
+
+        class data:
+            scenes = {}
+
+        class context:
+            scene = None
+
+    class ImageSettings:
+        file_format = "PNG"
+
+    class Ffmpeg:
+        format = "MPEG4"
+        codec = "H264"
+        audio_codec = "NONE"
+
+    class Render:
+        fps = 24
+        fps_base = 1.0
+        use_sequencer = False
+        filepath = ""
+        image_settings = ImageSettings()
+        ffmpeg = Ffmpeg()
+
+    class FakeScene:
+        name = "Scene"
+        frame_start = 1
+        frame_end = 100
+        render = Render()
+
+    fake_bpy = FakeBpy()
+    fake_bpy.data.scenes = {"Scene": FakeScene()}
+    fake_bpy.context.scene = fake_bpy.data.scenes["Scene"]
+    monkeypatch.setitem(__import__("sys").modules, "bpy", fake_bpy)
+    for param in ({"sample_rate": 44100}, {"audio_channels": 1}):
+        result = render_ops.set_vse_render_settings(scene_name="Scene", audio_only=True, **param)
+        assert result["success"] is False
+        assert result["error"] == "ValueError"
+        assert "not supported with audio_only" in result["message"]
+    assert fake_bpy.context.scene.render.image_settings.file_format == "PNG"

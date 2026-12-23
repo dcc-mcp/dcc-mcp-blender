@@ -465,6 +465,7 @@ def _validate_payloads(bpy, scene, collection, payloads, exclude=()):
             raise ValueError("strip name must be a nonempty string")
         if name in names:
             raise ValueError("duplicate strip name in request: {}".format(name))
+        names.add(name)
         if payload.get("_existing") is None and name in existing_names:
             raise ValueError("strip already exists: {}".format(name))
         _validate_range(scene, start, end, channel)

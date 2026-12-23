@@ -284,6 +284,8 @@ def set_vse_render_settings(
         resolved_format = _resolve_output_format(scene, output_format, bool(audio_only))
         if resolved_format not in OUTPUT_FORMATS:
             raise ValueError("unsupported output_format: {}".format(resolved_format))
+        if audio_only and (sample_rate is not None or audio_channels is not None):
+            raise ValueError("sample_rate and audio_channels are not supported with audio_only")
         if output_directory is not None and not str(output_directory).strip():
             raise ValueError("output_directory must be a nonempty path")
         if file_stem is not None and ("/" in str(file_stem) or "\\" in str(file_stem)):
