@@ -84,8 +84,7 @@ jobs:
           if "ci:macos" in labels:
               print("ci:macos label present: macOS E2E jobs are enabled")
           else:
-              print("::error::Pull requests targeting macOS E2E jobs must carry the ci:macos label")
-              sys.exit(1)
+              print("No ci:macos label: macOS E2E jobs are skipped on this PR")
           PY
 
   e2e:

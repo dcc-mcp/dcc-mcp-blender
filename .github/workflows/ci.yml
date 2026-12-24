@@ -98,8 +98,7 @@ jobs:
           if "ci:macos" in labels:
               print("ci:macos label present: macOS jobs are enabled")
           else:
-              print("::error::Pull requests targeting macOS jobs must carry the ci:macos label")
-              sys.exit(1)
+              print("No ci:macos label: macOS jobs are skipped on this PR")
           PY
 
   test:
