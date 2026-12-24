@@ -308,7 +308,7 @@ class TestFixedViewEvidence:
 
         assert result["success"] is False
 
-    def test_missing_target_and_integrity_fail_instead_of_passing(self):
+    def test_missing_target_and_integrity_report_unknown_not_pass(self):
         captures = _captures()
         del captures[0]["target"]
         del captures[1]["integrity"]
@@ -319,6 +319,24 @@ class TestFixedViewEvidence:
         )
 
         assert result["success"] is True
+        assert result["context"]["status"] == "unknown"
+        checks = {item["view"]: item["status"] for item in result["context"]["evidence"]["checks"]}
+        assert checks["front"] == "unknown"
+        assert checks["side"] == "unknown"
+        codes = {(item["view"], item["check"]) for item in result["context"]["evidence"]["failures"]}
+        assert ("front", "target") in codes
+        assert ("side", "integrity") in codes
+
+    def test_invalid_target_and_integrity_still_fail(self):
+        captures = _captures()
+        captures[0]["target"] = "wrong_viewport"
+        captures[1]["integrity"] = {"status": "broken"}
+
+        result = load_and_call(
+            "blender-validation/scripts/evaluate_fixed_view_evidence.py",
+            captures=captures,
+        )
+
         assert result["context"]["status"] == "fail"
         codes = {(item["view"], item["check"]) for item in result["context"]["evidence"]["failures"]}
         assert ("front", "target") in codes
@@ -335,6 +353,25 @@ class TestFixedViewEvidence:
                 image_path=str(fifo),
             )
             assert result["success"] is False
+
+    def test_nonblocking_read_still_verifies_complete_png(self, tmp_path):
+        valid = tmp_path / "view.png"
+        valid.write_bytes(_png_bytes())
+        result = load_and_call(
+            "blender-validation/scripts/inspect_image_integrity.py",
+            image_path=str(valid),
+        )
+        assert result["success"] is True
+        assert result["context"]["integrity"]["status"] == "ok"
+
+    @pytest.mark.parametrize("image_path", ["//host/share/view.png", "\\\\host\\share\\view.png"])
+    def test_image_integrity_rejects_unc_paths(self, image_path):
+        result = load_and_call(
+            "blender-validation/scripts/inspect_image_integrity.py",
+            image_path=image_path,
+        )
+        assert result["success"] is False
+        assert result["message"] == "Unsafe image path"
 
 
 class TestStrictSpecValidation:
@@ -402,14 +439,59 @@ class TestStrictSpecValidation:
         assert result["context"]["spec"]["view_evidence"] == explicit
         assert result["context"]["evaluation"]["views"]["status"] == "pass"
 
+    def test_null_view_evidence_is_rejected(self):
+        with pytest.raises(ValueError, match="view_evidence"):
+            quality.evaluate_model_quality(_valid_state(), {"checks": ["parts"], "view_evidence": None})
+
+    def test_invalid_explicit_center_is_rejected(self):
+        with pytest.raises(ValueError, match="reference.center"):
+            quality.evaluate_reference_alignment(
+                _valid_state(),
+                reference={"center": [100, 0]},
+            )
+
+    def test_omitted_object_names_defaults_to_active_scene(self):
+        hero = _mesh(name="Hero")
+        other = _mesh(name="HiddenArchive", dimensions=(10.0, 10.0, 10.0))
+        bpy = _make_bpy(hero, other, scene_objects=[hero])
+        import sys
+        from unittest.mock import patch
+
+        with patch.dict(sys.modules, {"bmesh": _bmesh_stub()}):
+            result = load_and_call(
+                "blender-validation/scripts/evaluate_reference_fit.py",
+                bpy,
+                reference=_reference(),
+            )
+
+        assert result["success"] is True
+        assert result["context"]["state"]["parts"] == ["Hero"]
+
+    def test_spec_view_evidence_and_top_level_captures_conflict(self):
+        bpy = _make_bpy(_mesh())
+        result = load_and_call(
+            "blender-validation/scripts/evaluate_reference_fit.py",
+            bpy,
+            spec={"checks": ["parts"], "view_evidence": {"captures": []}},
+            captures=_captures(),
+        )
+        assert result["success"] is False
+        assert result["message"] == "Conflicting view evidence"
+
 
 class TestReferenceCameraAlignment:
-    @pytest.mark.parametrize("view", ["front", "side", "top", "three_quarter"])
-    def test_fixed_views_place_a_bounded_camera(self, view):
+    @pytest.mark.parametrize(
+        ("view", "expected_sign"),
+        [("front", -1), ("side", 1), ("top", 1), ("three_quarter", 1)],
+    )
+    def test_fixed_views_place_a_bounded_camera(self, view, expected_sign, monkeypatch):
+        from dcc_mcp_blender import _review_camera_ops as ops
+        from dcc_mcp_blender._review_camera_ops import _direction
+
         def _Camera():
             return SimpleNamespace(
                 type="CAMERA",
-                data=SimpleNamespace(type="PERSP", ortho_scale=0.0),
+                data=SimpleNamespace(type="PERSP", ortho_scale=0.0, clip_start=0.1, clip_end=1000.0),
                 location=(0.0, 0.0, 0.0),
                 rotation_euler=(0.0, 0.0, 0.0),
             )
@@ -420,6 +502,8 @@ class TestReferenceCameraAlignment:
 
         import sys
         from unittest.mock import patch
+
+        tracked = []
 
         class _Vector:
             def __init__(self, values):
@@ -432,6 +516,7 @@ class TestReferenceCameraAlignment:
                 return _Vector([value * scalar for value in self.values])
 
             def to_track_quat(self, track, up):
+                tracked.append((track, up, self.values))
                 return SimpleNamespace(to_euler=lambda: (0.1, 0.2, 0.3))
 
             def __iter__(self):
@@ -441,18 +526,21 @@ class TestReferenceCameraAlignment:
         bpy.context.scene.objects = [camera]
         bpy.context.scene.render.resolution_x = 1920
         bpy.context.scene.render.resolution_y = 1080
+        monkeypatch.setitem(sys.modules, "bpy", bpy)
         with patch.dict(sys.modules, {"bmesh": _bmesh_stub(), "mathutils": fake_mathutils}):
-            result = load_and_call(
-                "blender-validation/scripts/align_reference_view.py",
-                bpy,
-                view=view,
-                center=[0.0, 0.0, 0.0],
-            )
+            result = ops.align_reference_view(view=view, center=[0.0, 0.0, 0.0])
 
         assert result["success"] is True
         assert result["context"]["view"] == view
         assert camera.data.type == "ORTHO"
         assert camera.data.ortho_scale > 0
+        direction = _direction(view)
+        assert result["context"]["location"] == pytest.approx([component * 10.0 for component in direction])
+        assert tracked and tracked[0][0] == "-Z"
+        assert tracked[0][2] == pytest.approx([-component for component in direction])
+        if view in ("front", "side", "top"):
+            axis = {"front": 1, "side": 0, "top": 2}[view]
+            assert result["context"]["location"][axis] * expected_sign > 0
 
     def test_invalid_view_returns_error(self):
         bpy = _make_bpy(_mesh())
@@ -546,13 +634,20 @@ class TestReferenceCameraAlignment:
         bpy = _make_bpy(_mesh())
         camera = SimpleNamespace(
             type="CAMERA",
-            data=SimpleNamespace(type="PERSP", ortho_scale=0.0, sensor_fit="AUTO", shift_x=0.0, shift_y=0.0),
+            data=SimpleNamespace(
+                type="PERSP",
+                ortho_scale=0.0,
+                sensor_fit="AUTO",
+                shift_x=0.0,
+                shift_y=0.0,
+                clip_start=0.1,
+                clip_end=5.0,
+            ),
             location=(0.0, 0.0, 0.0),
             rotation_euler=(0.0, 0.0, 0.0),
         )
         camera.name = "DCC_MCP_ReviewCamera"
         bpy.context.scene.objects = [camera]
-        bpy.context.scene.render.clip_end = 5.0
         bpy.context.scene.render.resolution_x = 1920
         bpy.context.scene.render.resolution_y = 1080
 
@@ -566,3 +661,84 @@ class TestReferenceCameraAlignment:
 
         assert result["success"] is False
         assert result["message"] == "Camera clipping range too short"
+
+    def test_ortho_scale_projects_all_eight_corners(self):
+        from dcc_mcp_blender._review_camera_ops import _direction, _ortho_scale
+
+        bounds = {"min": [-1.0, -1.0, -1.0], "max": [1.0, 1.0, 1.0]}
+        direction = _direction("three_quarter")
+        scale = _ortho_scale(bounds, direction, 16 / 9, sensor_fit="VERTICAL")
+        right, up = __import__("dcc_mcp_blender._review_camera_ops", fromlist=["_camera_basis"])._camera_basis(
+            direction
+        )
+        expected = 0.0
+        for x in (-1.0, 1.0):
+            for y in (-1.0, 1.0):
+                for z in (-1.0, 1.0):
+                    expected = max(expected, 2.0 * abs(x * right[0] + y * right[1] + z * right[2]))
+                    expected = max(expected, 2.0 * abs(x * up[0] + y * up[1] + z * up[2]))
+        assert scale == pytest.approx(expected * 1.25)
+
+    def test_parented_camera_uses_world_matrix_without_double_inverse(self, monkeypatch):
+        from dcc_mcp_blender import _review_camera_ops as ops
+        from dcc_mcp_blender._review_camera_ops import _direction
+
+        assigned = {}
+        parent = SimpleNamespace(
+            matrix_world=SimpleNamespace(
+                inverted=lambda: (_ for _ in ()).throw(AssertionError("inverted should not be called"))
+            )
+        )
+        camera = SimpleNamespace(
+            type="CAMERA",
+            data=SimpleNamespace(
+                type="PERSP",
+                ortho_scale=0.0,
+                sensor_fit="AUTO",
+                shift_x=0.0,
+                shift_y=0.0,
+                clip_start=0.1,
+                clip_end=1000.0,
+            ),
+            parent=parent,
+            location=(0.0, 0.0, 0.0),
+            rotation_euler=(0.0, 0.0, 0.0),
+        )
+        camera.name = "DCC_MCP_ReviewCamera"
+        bpy = _make_bpy(_mesh())
+        bpy.context.scene.objects = [camera]
+        bpy.context.scene.render.resolution_x = 1920
+        bpy.context.scene.render.resolution_y = 1080
+
+        import sys
+        from unittest.mock import patch
+
+        class _TrackingMatrix:
+            def to_4x4(self):
+                return self
+
+            def __setattr__(self, key, value):
+                if key == "translation":
+                    assigned["translation"] = tuple(value)
+                super().__setattr__(key, value)
+
+        class _TrackingVector:
+            def __init__(self, values):
+                self.values = tuple(float(v) for v in values)
+
+            def to_track_quat(self, track, up):
+                return SimpleNamespace(
+                    to_matrix=lambda: _TrackingMatrix(),
+                    to_euler=lambda: (0.0, 0.0, 0.0),
+                )
+
+            def __iter__(self):
+                return iter(self.values)
+
+        monkeypatch.setitem(sys.modules, "bpy", bpy)
+        with patch.dict(sys.modules, {"bmesh": _bmesh_stub(), "mathutils": SimpleNamespace(Vector=_TrackingVector)}):
+            result = ops.align_reference_view(view="top", center=[0.0, 0.0, 0.0])
+
+        assert result["success"] is True
+        direction = _direction("top")
+        assert assigned["translation"] == pytest.approx([component * 10.0 for component in direction])

@@ -80,8 +80,9 @@ def _ortho_scale(
     for x in (-1.0, 1.0):
         for y in (-1.0, 1.0):
             for z in (-1.0, 1.0):
+                sign = (x, y, z)
                 corner = [
-                    center[axis] + x * extents[axis] - (target[axis] if target is not None else center[axis])
+                    center[axis] + sign[axis] * extents[axis] - (target[axis] if target is not None else center[axis])
                     for axis in range(3)
                 ]
                 width = abs(sum(corner[axis] * right[axis] for axis in range(3)))
@@ -154,18 +155,6 @@ def align_reference_view(
         resolution_x = max(1, int(render.resolution_x))
         resolution_y = max(1, int(render.resolution_y))
         aspect = resolution_x / resolution_y
-        clip_start = _finite_nonnegative(getattr(render, "clip_start", 0.1), 0.1)
-        clip_end = _finite_nonnegative(getattr(render, "clip_end", 1000.0), 1000.0)
-        if clip_start <= 0 or clip_end <= clip_start:
-            return skill_error(
-                "Invalid render clip range", "render clip_start and clip_end must satisfy 0 < start < end."
-            )
-        if distance >= clip_end - clip_start:
-            return skill_error(
-                "Camera clipping range too short",
-                "Increase distance or scene clip_end so the modeled scope stays inside the near/far planes.",
-            )
-
         scene_objects = getattr(scene, "objects", None)
         existing = (
             scene_objects.get(camera_name)
@@ -180,6 +169,31 @@ def align_reference_view(
         if getattr(existing, "type", None) != "CAMERA":
             return skill_error("Camera name conflict", "An object with this name is not a camera.")
         data = existing.data
+        clip_start = _finite_nonnegative(getattr(data, "clip_start", 0.1), 0.1)
+        clip_end = _finite_nonnegative(getattr(data, "clip_end", 1000.0), 1000.0)
+        if clip_start <= 0 or clip_end <= clip_start:
+            return skill_error(
+                "Invalid camera clip range", "camera clip_start and clip_end must satisfy 0 < start < end."
+            )
+        # The camera sits at target - direction * distance, so its full depth
+        # span must fit between clip_start and clip_end.
+        depth = distance + (
+            sum(
+                max(
+                    abs(bounds["min"][axis] - target[axis]),
+                    abs(bounds["max"][axis] - target[axis]),
+                )
+                * abs(direction[axis])
+                for axis in range(3)
+            )
+            if bounds is not None
+            else 0.0
+        )
+        if depth >= clip_end - clip_start:
+            return skill_error(
+                "Camera clipping range too short",
+                "Increase distance or camera clip_end so the modeled scope stays inside the near/far planes.",
+            )
         sensor_fit = str(getattr(data, "sensor_fit", "AUTO"))
         if sensor_fit not in {"AUTO", "HORIZONTAL", "VERTICAL"}:
             sensor_fit = "AUTO"
@@ -212,12 +226,17 @@ def align_reference_view(
         if hasattr(existing, "rotation_mode"):
             existing.rotation_mode = "XYZ"
         parent = getattr(existing, "parent", None)
-        location = [target[axis] - direction[axis] * distance for axis in range(3)]
-        rotation = [float(component) for component in Vector(direction).to_track_quat("-Z", "Y").to_euler()]
+        # ``direction`` points from the model toward the camera, so the camera's
+        # local -Z viewing axis must track ``-direction``.
+        viewing = Vector([-component for component in direction])
+        location = [target[axis] + direction[axis] * distance for axis in range(3)]
+        rotation = [float(component) for component in viewing.to_track_quat("-Z", "Y").to_euler()]
         if parent is not None:
-            orientation = Vector(direction).to_track_quat("-Z", "Y").to_matrix().to_4x4()
+            orientation = viewing.to_track_quat("-Z", "Y").to_matrix().to_4x4()
             orientation.translation = Vector(location)
-            existing.matrix_world = parent.matrix_world.inverted() @ orientation
+            # matrix_world is already in world space; assigning the inverted
+            # parent product would apply the parent transform twice.
+            existing.matrix_world = orientation
             location = [float(component) for component in existing.location]
             rotation = [float(component) for component in existing.rotation_euler]
         else:

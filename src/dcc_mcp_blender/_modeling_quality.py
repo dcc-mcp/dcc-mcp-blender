@@ -201,7 +201,10 @@ def _reference_extent(reference: Dict[str, Any], view: str) -> Optional[float]:
 def _reference_center(reference: Dict[str, Any]) -> Optional[List[float]]:
     center = reference.get("center")
     if center is not None:
-        return _vector3(center)
+        resolved = _vector3(center)
+        if resolved is None:
+            raise ValueError("reference.center must contain three finite numbers.")
+        return resolved
     boxes = reference.get("bounds")
     if isinstance(boxes, dict) and "min" in boxes and "max" in boxes:
         return [(float(boxes["min"][axis]) + float(boxes["max"][axis])) / 2.0 for axis in range(3)]
@@ -382,6 +385,8 @@ def evaluate_model_quality(
         validate_spec_document(core_spec)
     result = validate_scene_vs_spec(state, core_spec).to_dict()
 
+    if "view_evidence" in spec and spec["view_evidence"] is None:
+        raise ValueError("spec.view_evidence must be an object, not null.")
     view_evidence = spec.get("view_evidence")
     if view_evidence is not None:
         if not isinstance(view_evidence, dict):
@@ -470,8 +475,10 @@ def evaluate_view_evidence(
             )
         target = capture.get("target")
         if target is None:
-            view_failures.append({"view": view, "check": "target", "message": "capture target is missing"})
-        elif str(target) != "active_viewport":
+            checks.append({"view": view, "status": "unknown"})
+            failures.append({"view": view, "check": "target", "message": "capture target is missing"})
+            continue
+        if str(target) != "active_viewport":
             view_failures.append(
                 {"view": view, "check": "target", "message": f"capture target must be active_viewport, got {target!r}"}
             )
@@ -482,9 +489,11 @@ def evaluate_view_evidence(
         if capture.get("blank") or capture.get("is_blank"):
             view_failures.append({"view": view, "check": "blank", "message": "capture is blank"})
         integrity = capture.get("integrity")
-        if integrity is None or not isinstance(integrity, dict):
-            view_failures.append({"view": view, "check": "integrity", "message": "PNG integrity evidence is missing"})
-        elif integrity.get("status") != "ok":
+        if integrity is None:
+            checks.append({"view": view, "status": "unknown"})
+            failures.append({"view": view, "check": "integrity", "message": "PNG integrity evidence is missing"})
+            continue
+        if not isinstance(integrity, dict) or integrity.get("status") != "ok":
             view_failures.append({"view": view, "check": "integrity", "message": "PNG integrity check failed"})
         failures.extend(view_failures)
         checks.append({"view": view, "status": "fail" if view_failures else "pass"})
@@ -521,7 +530,13 @@ def export_reference_fit_report(
     try:
         import bpy
 
-        objects, scope_issues = _objects_for_names(bpy, object_names)
+        if object_names:
+            objects, scope_issues = _objects_for_names(bpy, object_names)
+        else:
+            # Match export_model_state: an omitted scope defaults to the
+            # active scene, not every object in bpy.data.objects.
+            objects = [obj for obj in (getattr(getattr(bpy.context, "scene", None), "objects", []) or [])]
+            scope_issues = []
     except ImportError:
         return skill_error("Blender not available", "bpy could not be imported")
     except Exception as exc:
@@ -550,11 +565,19 @@ def export_reference_fit_report(
             return skill_error("Invalid model spec", "spec must be a JSON object.")
         evaluation_spec = dict(spec)
         if "view_evidence" not in evaluation_spec:
-            evaluation_spec["view_evidence"] = {
-                "captures": captures,
-                "resolution": view_resolution,
-                "views": view_names,
-            }
+            if captures is not None or view_resolution is not None or view_names is not None:
+                evaluation_spec["view_evidence"] = {
+                    "captures": captures,
+                    "resolution": view_resolution,
+                    "views": view_names,
+                }
+            else:
+                evaluation_spec["view_evidence"] = {"captures": []}
+        elif captures is not None or view_resolution is not None or view_names is not None:
+            return skill_error(
+                "Conflicting view evidence",
+                "Pass either spec.view_evidence or top-level captures/view_resolution/view_names, not both.",
+            )
         state = _build_model_state(objects)
         alignment = evaluate_reference_alignment(
             state,
@@ -590,7 +613,8 @@ def _safe_image_path(raw: Any) -> Tuple[Optional[str], Optional[dict]]:
     path = str(raw or "").strip()
     if not path:
         return None, skill_error("Missing image path", "Pass a local image path.")
-    if "://" in path or path.startswith("\\\\"):
+    normalized = path.replace("\\", "/")
+    if "://" in path or normalized.startswith("//"):
         return None, skill_error("Unsafe image path", "Use a local filesystem path, not a URL or UNC path.")
     return path, None
 
@@ -622,10 +646,13 @@ def inspect_image_integrity(image_path: str) -> dict:
         return error
     try:
         target = Path(path)
-        # Open the descriptor first and derive bounds from fstat: stat-then-open
-        # would block Blender's main thread on a FIFO and is a TOCTOU race.
-        with target.open("rb") as stream:
-            stat_result = os.fstat(stream.fileno())
+        # Open non-blocking first and derive every bound from fstat: a blocking
+        # open on a POSIX FIFO with no writer would hang Blender's main thread,
+        # and a separate stat() would be a TOCTOU race.
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "rb") as stream:
+            stat_result = os.fstat(fd)
             if not stat_module.S_ISREG(stat_result.st_mode):
                 return skill_error("PNG integrity check failed", "Image is not a regular file.", image_path=path)
             size = stat_result.st_size
@@ -634,7 +661,7 @@ def inspect_image_integrity(image_path: str) -> dict:
                     "PNG integrity check failed", "Image exceeds the bounded size limit.", image_path=path
                 )
             complete = is_complete_png(stream, size)
-            after = os.fstat(stream.fileno())
+            after = os.fstat(fd)
             current = target.stat()
             stable = (
                 complete

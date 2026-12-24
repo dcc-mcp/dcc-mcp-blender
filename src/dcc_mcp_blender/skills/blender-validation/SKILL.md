@@ -49,7 +49,18 @@ evidence explicitly so a later spec check can report `unknown`.
 
 `evaluate_reference_fit` combines the versioned `dcc-mcp/model-state@1`
 readback with `dcc-mcp/model-spec@1` checks, bounded reference alignment, and
-fixed-view evidence. It returns `pass`, `fail`, or `unknown` while keeping
+fixed-view evidence. Omit `target` or `integrity` from a capture only when the
+evidence is genuinely unavailable: each missing field yields `unknown` rather
+than a false `pass`, while invalid values yield `fail`. When building captures
+for `target="active_viewport"`, pair the reviewed view's PNG path with the
+`context.integrity` object returned by `inspect_image_integrity`:
+
+```json
+{"view": "front", "width": 1920, "height": 1080, "target": "active_viewport",
+ "camera_name": "DCC_MCP_ReviewCamera", "integrity": {"status": "ok", "bytes": 12345}}
+```
+
+It returns `pass`, `fail`, or `unknown` while keeping
 failed checks and missing evidence observable; it never blocks or rolls back
 a modeling mutation. Use `align_reference_view` to place one bounded
 orthographic camera for the front, side, top, or three-quarter review view
