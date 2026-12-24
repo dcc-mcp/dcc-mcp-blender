@@ -5,6 +5,7 @@ from __future__ import annotations
 import pathlib
 import re
 
+import pytest
 import yaml
 
 ROOT = pathlib.Path(__file__).parent.parent
@@ -16,9 +17,18 @@ RUN_DOCKER_E2E = SCRIPTS_DIR / "run_docker_blender_e2e.sh"
 START_MCP_SERVER = SCRIPTS_DIR / "start_mcp_server.py"
 
 
+def _e2e_matrix_entries(jobs):
+    entries = []
+    for job in jobs.values():
+        include = job.get("strategy", {}).get("matrix", {}).get("include", [])
+        if include and all("blender-version" in row and "os" in row for row in include):
+            os_value = "macos" if job["runs-on"] == "macos-latest" else job.get("os", "unknown")
+            entries.extend({"os": os_value, **row} for row in include)
+    return entries
+
+
 def test_supported_matrix_uses_official_verified_archives_on_all_platforms():
-    jobs = yaml.safe_load(E2E_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
-    entries = jobs["e2e"]["strategy"]["matrix"]["include"]
+    entries = _e2e_matrix_entries(yaml.safe_load(E2E_WORKFLOW.read_text(encoding="utf-8"))["jobs"])
     for version, python in (("4.5.13", "3.11"), ("5.2.1", "3.13")):
         rows = [row for row in entries if row["blender-version"] == version]
         assert {row["os"] for row in rows} == {"windows", "macos", "linux"}
@@ -45,15 +55,103 @@ def test_unit_matrix_covers_latest_blender_python():
     assert "3.13" in jobs["test"]["strategy"]["matrix"]["python-version"]
 
 
-def test_macos_jobs_are_opt_in_on_pull_requests():
-    ci_test = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["test"]
-    e2e = yaml.safe_load(E2E_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["e2e"]
-    for job in (ci_test, e2e):
-        condition = job["if"]
-        assert "github.event_name != 'pull_request'" in condition
-        assert "contains(github.event.pull_request.labels.*.name, 'ci:macos')" in condition
-    assert "macos-latest" in ci_test["strategy"]["matrix"]["os"]
-    assert {row["os"] for row in e2e["strategy"]["matrix"]["include"]} >= {"windows", "macos", "linux"}
+GATE_CONDITION = "github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:macos')"
+
+
+def _unit_matrix_combinations(jobs):
+    """Expand declarative `os` x `python-version` matrices with their excludes."""
+    combinations = set()
+    for job in jobs.values():
+        matrix = job.get("strategy", {}).get("matrix", {})
+        if "python-version" not in matrix:
+            continue
+        exclude = matrix.get("exclude", [])
+        os_values = matrix.get("os", ["macos-latest"] if job["runs-on"] == "macos-latest" else [])
+        for os_value in os_values:
+            for version in matrix["python-version"]:
+                if any(
+                    (row.get("os") in (None, os_value)) and (row.get("python-version") in (None, version))
+                    for row in exclude
+                ):
+                    continue
+                combinations.add((os_value, version))
+    return combinations
+
+
+def _scheduled(condition, event, has_label):
+    """Evaluate the GitHub Actions job-level `if` for the supported scenarios."""
+    assert "matrix." not in condition
+    normalized = " ".join(condition.split())
+    assert normalized == GATE_CONDITION, normalized
+    return event != "pull_request" or has_label
+
+
+@pytest.mark.parametrize(
+    ("event", "has_label", "expected_macos"),
+    [
+        ("push", False, True),
+        ("workflow_dispatch", False, True),
+        ("pull_request", False, False),
+        ("pull_request", True, True),
+    ],
+)
+def test_macos_jobs_are_opt_in_on_pull_requests(event, has_label, expected_macos):
+    ci_jobs = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    e2e_jobs = yaml.safe_load(E2E_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    ci_test = ci_jobs["test"]
+    ci_macos = ci_jobs["test-macos"]
+    e2e = e2e_jobs["e2e"]
+    e2e_macos = e2e_jobs["e2e-macos"]
+
+    # Non-macOS jobs keep an unconditional schedule (no `if`), so unlabeled
+    # pull requests still run Linux and Windows coverage.
+    assert "if" not in ci_test and "if" not in e2e
+    assert "macos-latest" not in ci_test["strategy"]["matrix"]["os"]
+    assert {row["os"] for row in e2e["strategy"]["matrix"]["include"]} == {"windows", "linux"}
+    assert ci_test["runs-on"] == "${{ matrix.os }}"
+
+    for macos_job in (ci_macos, e2e_macos):
+        assert macos_job["runs-on"] == "macos-latest"
+        assert _scheduled(macos_job["if"], event, has_label) is expected_macos
+
+    # Splitting macOS out must preserve the exact original unit-test coverage:
+    # 3.10 runs only on Linux; 3.11-3.13 run on all three platforms.
+    assert _unit_matrix_combinations(ci_jobs) == {
+        ("ubuntu-latest", "3.10"),
+        ("ubuntu-latest", "3.11"),
+        ("ubuntu-latest", "3.12"),
+        ("ubuntu-latest", "3.13"),
+        ("windows-latest", "3.11"),
+        ("windows-latest", "3.12"),
+        ("windows-latest", "3.13"),
+        ("macos-latest", "3.11"),
+        ("macos-latest", "3.12"),
+        ("macos-latest", "3.13"),
+    }
+    assert set(ci_test["strategy"]["matrix"]["os"]) == {"ubuntu-latest", "windows-latest"}
+    assert set(ci_macos["strategy"]["matrix"]["python-version"]) == {"3.11", "3.12", "3.13"}
+    assert ci_macos["needs"] == "test-precondition"
+    assert e2e_macos["needs"] == "e2e-precondition"
+
+    assert {(row["os"], row["blender-version"]) for row in _e2e_matrix_entries(e2e_jobs)} == {
+        ("windows", "4.5.13"),
+        ("windows", "5.2.1"),
+        ("linux", "4.5.13"),
+        ("linux", "5.2.1"),
+        ("macos", "4.5.13"),
+        ("macos", "5.2.1"),
+    }
+
+    # The shared E2E steps are anchored onto both split jobs, so `matrix.os`
+    # is defined for every job that evaluates those steps.
+    e2e_steps = yaml.safe_load(E2E_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["e2e"]["steps"]
+    assert e2e_steps == e2e_macos["steps"]
+
+
+def test_workflows_subscribe_to_ci_macos_label_additions():
+    for workflow in (CI_WORKFLOW, E2E_WORKFLOW):
+        on = yaml.safe_load(workflow.read_text(encoding="utf-8"))[True]
+        assert on["pull_request"]["types"] == ["opened", "synchronize", "reopened", "labeled"]
 
 
 def test_multi_instance_smoke_requires_second_listener():

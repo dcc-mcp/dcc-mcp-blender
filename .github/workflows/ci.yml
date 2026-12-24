@@ -8,6 +8,7 @@ on:
       - "release-please--branches--**"
   pull_request:
     branches: ["main"]
+    types: [opened, synchronize, reopened, labeled]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -75,8 +76,35 @@ jobs:
       - name: Validate SKILL.md and tool metadata
         run: python tools/lint_skills.py --warnings-as-errors
 
+  test-precondition:
+    # GitHub Actions evaluates job-level `if` before matrix expansion, so
+    # `matrix` cannot gate a job directly. Split macOS into its own job whose
+    # condition uses only supported contexts; that job is never materialized
+    # (and never acquires a macOS runner) on unlabeled PRs.
+    name: Verify macOS PR gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce ci:macos gate on pull_request events
+        if: github.event_name == 'pull_request'
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+
+          labels = json.loads(os.environ["LABELS"])
+          if "ci:macos" in labels:
+              print("ci:macos label present: macOS jobs are enabled")
+          else:
+              print("::error::Pull requests targeting macOS jobs must carry the ci:macos label")
+              sys.exit(1)
+          PY
+
   test:
     name: Test Python ${{ matrix.python-version }} on ${{ matrix.os }}
+    needs: test-precondition
     runs-on: ${{ matrix.os }}
     # GitHub-hosted macOS arm64 runners (macos-latest) are capacity constrained.
     # A job that is never acquired is reported as "cancelled" with no steps or
@@ -84,24 +112,44 @@ jobs:
     # a stalled job cannot hold a PR indefinitely; re-run a capacity-cancelled
     # check instead of treating it as a product failure.
     timeout-minutes: 30
-    # macOS arm64 runners are capacity-constrained, so PRs only use them when
-    # explicitly opted in with the ci:macos label. Non-matching macOS jobs still
-    # appear in the UI but complete immediately without acquiring a runner.
-    if: >-
-      matrix.os != 'macos-latest'
-      || github.event_name != 'pull_request'
-      || contains(github.event.pull_request.labels.*.name, 'ci:macos')
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
         exclude:
           # Reduce CI time — only test 3.10 on linux
           - os: windows-latest
             python-version: "3.10"
-          - os: macos-latest
-            python-version: "3.10"
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package with dev dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run unit tests
+        run: pytest tests/ -v --tb=short -m "not e2e and not packaging"
+
+  test-macos:
+    name: Test Python ${{ matrix.python-version }} on macos-latest
+    needs: test-precondition
+    if: >-
+      github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'ci:macos')
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
 
     steps:
       - uses: actions/checkout@v6
