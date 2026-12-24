@@ -308,6 +308,100 @@ class TestFixedViewEvidence:
 
         assert result["success"] is False
 
+    def test_missing_target_and_integrity_fail_instead_of_passing(self):
+        captures = _captures()
+        del captures[0]["target"]
+        del captures[1]["integrity"]
+
+        result = load_and_call(
+            "blender-validation/scripts/evaluate_fixed_view_evidence.py",
+            captures=captures,
+        )
+
+        assert result["success"] is True
+        assert result["context"]["status"] == "fail"
+        codes = {(item["view"], item["check"]) for item in result["context"]["evidence"]["failures"]}
+        assert ("front", "target") in codes
+        assert ("side", "integrity") in codes
+
+    def test_image_integrity_rejects_fifo_without_blocking(self, tmp_path):
+        fifo = tmp_path / "pipe.png"
+        import os
+
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(fifo)
+            result = load_and_call(
+                "blender-validation/scripts/inspect_image_integrity.py",
+                image_path=str(fifo),
+            )
+            assert result["success"] is False
+
+
+class TestStrictSpecValidation:
+    def test_misspelled_spec_key_is_rejected(self):
+        state = _valid_state()
+        with pytest.raises(ValueError, match="unsupported keys"):
+            quality.evaluate_model_quality(state, {"checks": ["parts"], "required_part": ["Hero"]})
+
+    def test_offset_and_three_quarter_extent_are_translation_invariant(self):
+        original = _reference()
+        translated_bounds = {
+            "min": [original["bounds"]["min"][axis] + 5.0 for axis in range(3)],
+            "max": [original["bounds"]["max"][axis] + 5.0 for axis in range(3)],
+        }
+        reference = {"center": [5.0, 5.0, 5.0], "bounds": translated_bounds}
+        alignment = quality.evaluate_reference_alignment(_valid_state(), reference=reference, tolerance=0.01)
+        assert alignment["bounds"]["offset"] == [-5.0, -5.0, -5.0]
+        assert all(item["status"] == "pass" for item in alignment["bounds"]["views"].values())
+        assert alignment["bounds"]["views"]["three_quarter"]["absolute_error"] == 0.0
+
+    def test_fail_is_not_overwritten_by_missing_evidence(self):
+        alignment = quality.evaluate_reference_alignment(
+            _valid_state(),
+            reference={
+                "center": [10.0, 0.0, 0.0],
+                "bounds": {"min": [9.0, -0.5, -1.5], "max": [11.0, 0.5, 1.5]},
+                "width": 2.0,
+                "height": 1.0,
+            },
+            tolerance=0.01,
+        )
+        assert alignment["status"] == "fail"
+        assert alignment["bounds"]["center_status"] == "fail"
+        assert all(item["status"] == "pass" for item in alignment["bounds"]["views"].values())
+
+    def test_explicit_spec_view_evidence_is_preserved(self):
+        bpy = _make_bpy(_mesh())
+        import sys
+        from unittest.mock import patch
+
+        explicit = {
+            "captures": [
+                {
+                    "view": view,
+                    "width": 1920,
+                    "height": 1080,
+                    "target": "active_viewport",
+                    "integrity": {"status": "ok"},
+                }
+                for view in quality.REVIEW_VIEWS
+            ],
+            "resolution": [1920, 1080],
+            "views": list(quality.REVIEW_VIEWS),
+        }
+        spec = {"checks": ["parts"], "required_parts": ["Hero"], "view_evidence": explicit}
+        with patch.dict(sys.modules, {"bmesh": _bmesh_stub()}):
+            result = load_and_call(
+                "blender-validation/scripts/evaluate_reference_fit.py",
+                bpy,
+                object_names=["Hero"],
+                spec=spec,
+            )
+
+        assert result["success"] is True
+        assert result["context"]["spec"]["view_evidence"] == explicit
+        assert result["context"]["evaluation"]["views"]["status"] == "pass"
+
 
 class TestReferenceCameraAlignment:
     @pytest.mark.parametrize("view", ["front", "side", "top", "three_quarter"])
@@ -370,3 +464,105 @@ class TestReferenceCameraAlignment:
         )
 
         assert result["success"] is False
+
+    @pytest.mark.parametrize("sensor_fit", ["AUTO", "HORIZONTAL", "VERTICAL"])
+    def test_landscape_ortho_scale_never_crops(self, sensor_fit):
+        from dcc_mcp_blender._review_camera_ops import _direction, _ortho_scale
+
+        bounds = {"min": [-2.0, -1.0, -3.0], "max": [2.0, 1.0, 3.0]}
+        direction = _direction("front")
+        scale = _ortho_scale(bounds, direction, 1920 / 1080, sensor_fit=sensor_fit)
+        required_vertical = bounds["max"][2] - bounds["min"][2]
+        required_horizontal = bounds["max"][0] - bounds["min"][0]
+        if sensor_fit == "VERTICAL":
+            assert scale >= required_vertical
+            assert scale * (1920 / 1080) >= required_horizontal
+        else:
+            assert scale >= required_vertical * (1920 / 1080)
+            assert scale * (1080 / 1920) >= required_vertical
+            assert scale >= required_horizontal
+
+    def test_ortho_scale_uses_target_relative_projection(self):
+        from dcc_mcp_blender._review_camera_ops import _direction, _ortho_scale
+
+        bounds = {"min": [-1.0, -0.5, -1.5], "max": [1.0, 0.5, 1.5]}
+        direction = _direction("front")
+        centered = _ortho_scale(bounds, direction, 16 / 9, target=[0.0, 0.0, 0.0])
+        shifted = _ortho_scale(bounds, direction, 16 / 9, target=[10.0, 0.0, 0.0])
+        assert shifted > centered
+
+    def test_ortho_scale_accounts_for_camera_shift(self):
+        from dcc_mcp_blender._review_camera_ops import _direction, _ortho_scale
+
+        bounds = {"min": [-1.0, -0.5, -1.5], "max": [1.0, 0.5, 1.5]}
+        direction = _direction("front")
+        plain = _ortho_scale(bounds, direction, 16 / 9)
+        shifted = _ortho_scale(bounds, direction, 16 / 9, shift_x=0.25)
+        assert shifted >= plain
+
+    def test_unscoped_alignment_ignores_other_scene_objects(self):
+        obj = _mesh(name="Hero")
+        other = _mesh(name="HiddenArchive", dimensions=(100.0, 100.0, 100.0))
+        bpy = _make_bpy(obj, other, scene_objects=[obj])
+
+        def _Camera():
+            return SimpleNamespace(
+                type="CAMERA",
+                data=SimpleNamespace(type="PERSP", ortho_scale=0.0, sensor_fit="AUTO", shift_x=0.0, shift_y=0.0),
+                location=(0.0, 0.0, 0.0),
+                rotation_euler=(0.0, 0.0, 0.0),
+            )
+
+        camera = _Camera()
+        camera.name = "DCC_MCP_ReviewCamera"
+        bpy.context.scene.objects = [obj, camera]
+
+        class _Vector:
+            def __init__(self, values):
+                self.values = tuple(float(value) for value in values)
+
+            def to_track_quat(self, track, up):
+                return SimpleNamespace(to_euler=lambda: (0.0, 0.0, 0.0))
+
+            def __iter__(self):
+                return iter(self.values)
+
+        import sys
+        from unittest.mock import patch
+
+        bpy.context.scene.render.resolution_x = 1920
+        bpy.context.scene.render.resolution_y = 1080
+        with patch.dict(sys.modules, {"bmesh": _bmesh_stub(), "mathutils": SimpleNamespace(Vector=_Vector)}):
+            result = load_and_call(
+                "blender-validation/scripts/align_reference_view.py",
+                bpy,
+                view="front",
+            )
+
+        assert result["success"] is True
+        assert result["context"]["ortho_scale"] < 20.0
+
+    def test_clip_range_too_short_is_rejected(self):
+        bpy = _make_bpy(_mesh())
+        camera = SimpleNamespace(
+            type="CAMERA",
+            data=SimpleNamespace(type="PERSP", ortho_scale=0.0, sensor_fit="AUTO", shift_x=0.0, shift_y=0.0),
+            location=(0.0, 0.0, 0.0),
+            rotation_euler=(0.0, 0.0, 0.0),
+        )
+        camera.name = "DCC_MCP_ReviewCamera"
+        bpy.context.scene.objects = [camera]
+        bpy.context.scene.render.clip_end = 5.0
+        bpy.context.scene.render.resolution_x = 1920
+        bpy.context.scene.render.resolution_y = 1080
+
+        result = load_and_call(
+            "blender-validation/scripts/align_reference_view.py",
+            bpy,
+            view="front",
+            distance=10.0,
+            center=[0.0, 0.0, 0.0],
+        )
+
+        assert result["success"] is False
+        assert result["message"] == "Camera clipping range too short"

@@ -52,10 +52,16 @@ readback with `dcc-mcp/model-spec@1` checks, bounded reference alignment, and
 fixed-view evidence. It returns `pass`, `fail`, or `unknown` while keeping
 failed checks and missing evidence observable; it never blocks or rolls back
 a modeling mutation. Use `align_reference_view` to place one bounded
-orthographic camera for the front, side, top, or three-quarter review view;
-capture the viewport through `blender-render.capture_viewport`, inspect PNG
-completeness with `inspect_image_integrity`, and pass capture metadata to
-`evaluate_fixed_view_evidence` or `evaluate_reference_fit.captures`.
+orthographic camera for the front, side, top, or three-quarter review view
+(create the camera through `blender-camera` first). Activate that camera as
+`scene.camera` and switch to camera view before capturing the viewport through
+`blender-render.capture_viewport`, inspect PNG completeness with
+`inspect_image_integrity`, and pass the capture metadata (including `camera_name`
+and `view`) to `evaluate_fixed_view_evidence` or
+`evaluate_reference_fit.captures`. `capture_viewport` reports only the file
+path, dimensions, and capture method; PNG integrity alone does not prove the
+capture came from the intended camera or view, so record the active camera and
+review view as part of the capture metadata.
 
 `validate_photographic_shot` checks the complete real-toy contract before a
 render. Supply the hero, eye-focus target, background, floor, wall, and

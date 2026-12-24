@@ -9,6 +9,8 @@ modeling mutation that produced the state always succeeds.
 from __future__ import annotations
 
 import math
+import os
+import stat as stat_module
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -20,12 +22,17 @@ from ._model_state import CHECK_NAMES, _build_model_state
 from ._png_integrity import is_complete_png
 
 try:
-    from dcc_mcp_core.verification import validate_scene_vs_spec
+    from dcc_mcp_core.verification import validate_scene_vs_spec, validate_spec_document
     from dcc_mcp_core.verification.schemas import SCHEMA_MODEL_STATE, validate_state_export
 except ImportError:
     validate_scene_vs_spec = None  # type: ignore[assignment]
+    validate_spec_document = None  # type: ignore[assignment]
     SCHEMA_MODEL_STATE = "dcc-mcp/model-state"  # type: ignore[assignment]
     validate_state_export = None  # type: ignore[assignment]
+
+# Identities compared between fstat calls and the path's current stat so a
+# concurrent write or path replacement cannot make a stale PNG read pass.
+_FILE_IDENTITY_FIELDS = ("st_dev", "st_ino", "st_size", "st_mtime_ns")
 
 require_compatible_core()
 
@@ -157,7 +164,16 @@ def _view_bounds(view: str, bounds: Dict[str, List[float]]) -> Optional[Tuple[fl
     if view == "top":
         return low[2], high[2]
     if view == "three_quarter":
-        return min(low), max(high)
+        # Project all eight corners onto the diagonal viewing plane instead of
+        # mixing the min/max of unrelated axes, which changes with translation.
+        direction = (1.0, -1.0, 0.65)
+        length = math.sqrt(sum(component * component for component in direction))
+        axis = tuple(component / length for component in direction)
+        extents = [(high[axis_index] - low[axis_index]) / 2.0 for axis_index in range(3)]
+        center = [(high[axis_index] + low[axis_index]) / 2.0 for axis_index in range(3)]
+        half = sum(extents[axis_index] * abs(axis[axis_index]) for axis_index in range(3))
+        projected_center = sum(center[axis_index] * axis[axis_index] for axis_index in range(3))
+        return projected_center - half, projected_center + half
     return None
 
 
@@ -213,25 +229,26 @@ def _bounds_alignment(
         return {"status": "unknown", "reason": "scene bounds unavailable"}
     center = _reference_center(reference) if reference else None
     if center is not None:
-        offset = [bounds["min"][axis] + bounds["max"][axis] - 2.0 * center[axis] for axis in range(3)]
+        offset = [(bounds["min"][axis] + bounds["max"][axis]) / 2.0 - center[axis] for axis in range(3)]
         reference_distance = max(abs(value) for value in offset)
     else:
         offset = [0.0, 0.0, 0.0]
         reference_distance = 0.0
 
     views: Dict[str, Dict[str, Any]] = {}
-    status = "pass"
+    has_unknown = False
+    has_fail = False
     for view in REVIEW_VIEWS:
         model_extent = _model_extent(bounds, view)
         expected_extent = _reference_extent(reference, view) if reference else None
         if expected_extent is None:
             views[view] = {"model_extent": round(model_extent, 9), "status": "unknown"}
-            status = "unknown"
+            has_unknown = True
             continue
         difference = abs(model_extent - expected_extent)
         view_status = "pass" if difference <= tolerance else "fail"
         if view_status == "fail":
-            status = "fail"
+            has_fail = True
         views[view] = {
             "model_extent": round(model_extent, 9),
             "expected_extent": round(expected_extent, 9),
@@ -240,7 +257,8 @@ def _bounds_alignment(
         }
     center_pass = reference_distance <= tolerance
     if not center_pass:
-        status = "fail"
+        has_fail = True
+    status = "fail" if has_fail else "unknown" if has_unknown else "pass"
     return {
         "status": status,
         "tolerance": tolerance,
@@ -357,7 +375,11 @@ def evaluate_model_quality(
     if validate_scene_vs_spec is None:
         return {"status": "unknown", "passed": False, "reason": "core scene spec validator unavailable"}
 
-    core_spec = {key: value for key, value in spec.items() if key != "view_evidence" and key != "reference_alignment"}
+    core_spec = {key: value for key, value in spec.items() if key not in {"view_evidence", "reference_alignment"}}
+    if validate_spec_document is not None:
+        # Reject misspelled or unsupported model-spec@1 keys instead of letting
+        # the permissive evaluator silently ignore them and report a false pass.
+        validate_spec_document(core_spec)
     result = validate_scene_vs_spec(state, core_spec).to_dict()
 
     view_evidence = spec.get("view_evidence")
@@ -447,7 +469,9 @@ def evaluate_view_evidence(
                 }
             )
         target = capture.get("target")
-        if target is not None and str(target) != "active_viewport":
+        if target is None:
+            view_failures.append({"view": view, "check": "target", "message": "capture target is missing"})
+        elif str(target) != "active_viewport":
             view_failures.append(
                 {"view": view, "check": "target", "message": f"capture target must be active_viewport, got {target!r}"}
             )
@@ -458,7 +482,9 @@ def evaluate_view_evidence(
         if capture.get("blank") or capture.get("is_blank"):
             view_failures.append({"view": view, "check": "blank", "message": "capture is blank"})
         integrity = capture.get("integrity")
-        if integrity is not None and integrity.get("status") != "ok":
+        if integrity is None or not isinstance(integrity, dict):
+            view_failures.append({"view": view, "check": "integrity", "message": "PNG integrity evidence is missing"})
+        elif integrity.get("status") != "ok":
             view_failures.append({"view": view, "check": "integrity", "message": "PNG integrity check failed"})
         failures.extend(view_failures)
         checks.append({"view": view, "status": "fail" if view_failures else "pass"})
@@ -522,12 +548,13 @@ def export_reference_fit_report(
             spec = {"checks": list(CHECK_NAMES)}
         if not isinstance(spec, dict):
             return skill_error("Invalid model spec", "spec must be a JSON object.")
-        spec = dict(spec)
-        spec["view_evidence"] = {
-            "captures": captures,
-            "resolution": view_resolution,
-            "views": view_names,
-        }
+        evaluation_spec = dict(spec)
+        if "view_evidence" not in evaluation_spec:
+            evaluation_spec["view_evidence"] = {
+                "captures": captures,
+                "resolution": view_resolution,
+                "views": view_names,
+            }
         state = _build_model_state(objects)
         alignment = evaluate_reference_alignment(
             state,
@@ -538,7 +565,7 @@ def export_reference_fit_report(
             tolerance=tolerance,
             bpy=bpy,
         )
-        evaluation = evaluate_model_quality(state, spec, alignment=alignment)
+        evaluation = evaluate_model_quality(state, evaluation_spec, alignment=alignment)
         message = (
             "Reference-driven modeling checks passed."
             if evaluation["status"] == "pass"
@@ -547,7 +574,7 @@ def export_reference_fit_report(
         return skill_success(
             message,
             state=state,
-            spec=spec,
+            spec=evaluation_spec,
             evaluation=evaluation,
             status=evaluation["status"],
             passed=evaluation["passed"],
@@ -595,12 +622,29 @@ def inspect_image_integrity(image_path: str) -> dict:
         return error
     try:
         target = Path(path)
-        size = target.stat().st_size
-        if size > 100_000_000:
-            return skill_error("PNG integrity check failed", "Image exceeds the bounded size limit.", image_path=path)
+        # Open the descriptor first and derive bounds from fstat: stat-then-open
+        # would block Blender's main thread on a FIFO and is a TOCTOU race.
         with target.open("rb") as stream:
+            stat_result = os.fstat(stream.fileno())
+            if not stat_module.S_ISREG(stat_result.st_mode):
+                return skill_error("PNG integrity check failed", "Image is not a regular file.", image_path=path)
+            size = stat_result.st_size
+            if size > 100_000_000:
+                return skill_error(
+                    "PNG integrity check failed", "Image exceeds the bounded size limit.", image_path=path
+                )
             complete = is_complete_png(stream, size)
-        if not complete:
+            after = os.fstat(stream.fileno())
+            current = target.stat()
+            stable = (
+                complete
+                and all(
+                    getattr(stat_result, field) == getattr(after, field)
+                    for field in _FILE_IDENTITY_FIELDS + ("st_ctime_ns",)
+                )
+                and all(getattr(after, field) == getattr(current, field) for field in _FILE_IDENTITY_FIELDS)
+            )
+        if not stable:
             return skill_error("PNG integrity check failed", "Image is not a complete PNG.", image_path=path)
         return skill_success("PNG integrity verified", image_path=path, integrity={"status": "ok", "bytes": size})
     except (OSError, ValueError) as exc:
