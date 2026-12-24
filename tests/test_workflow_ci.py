@@ -22,8 +22,7 @@ def _e2e_matrix_entries(jobs):
     for job in jobs.values():
         include = job.get("strategy", {}).get("matrix", {}).get("include", [])
         if include and all("blender-version" in row and "os" in row for row in include):
-            os_value = "macos" if job["runs-on"] == "macos-latest" else job.get("os", "unknown")
-            entries.extend({"os": os_value, **row} for row in include)
+            entries.extend(include)
     return entries
 
 
@@ -106,6 +105,9 @@ def test_macos_jobs_are_opt_in_on_pull_requests(event, has_label, expected_macos
     # Non-macOS jobs keep an unconditional schedule (no `if`), so unlabeled
     # pull requests still run Linux and Windows coverage.
     assert "if" not in ci_test and "if" not in e2e
+    assert "test-precondition" not in ci_jobs and "e2e-precondition" not in e2e_jobs
+    assert "needs" not in ci_test and "needs" not in ci_macos
+    assert "needs" not in e2e and "needs" not in e2e_macos
     assert "macos-latest" not in ci_test["strategy"]["matrix"]["os"]
     assert {row["os"] for row in e2e["strategy"]["matrix"]["include"]} == {"windows", "linux"}
     assert ci_test["runs-on"] == "${{ matrix.os }}"
@@ -130,8 +132,6 @@ def test_macos_jobs_are_opt_in_on_pull_requests(event, has_label, expected_macos
     }
     assert set(ci_test["strategy"]["matrix"]["os"]) == {"ubuntu-latest", "windows-latest"}
     assert set(ci_macos["strategy"]["matrix"]["python-version"]) == {"3.11", "3.12", "3.13"}
-    assert ci_macos["needs"] == "test-precondition"
-    assert e2e_macos["needs"] == "e2e-precondition"
 
     assert {(row["os"], row["blender-version"]) for row in _e2e_matrix_entries(e2e_jobs)} == {
         ("windows", "4.5.13"),

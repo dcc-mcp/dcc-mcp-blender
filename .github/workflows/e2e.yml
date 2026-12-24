@@ -64,29 +64,6 @@ jobs:
             "${{ matrix.blender-image }}" \
             .github/scripts/run_docker_blender_e2e.sh
 
-  e2e-precondition:
-    # Job-level `if` is evaluated before matrix expansion, so macOS is split
-    # into its own gated job and this step verifies the opt-in label on PRs.
-    name: Verify macOS E2E PR gate
-    runs-on: ubuntu-latest
-    steps:
-      - name: Enforce ci:macos gate on pull_request events
-        if: github.event_name == 'pull_request'
-        env:
-          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: |
-          python - <<'PY'
-          import json
-          import os
-          import sys
-
-          labels = json.loads(os.environ["LABELS"])
-          if "ci:macos" in labels:
-              print("ci:macos label present: macOS E2E jobs are enabled")
-          else:
-              print("No ci:macos label: macOS E2E jobs are skipped on this PR")
-          PY
-
   e2e:
     name: E2E Blender ${{ matrix.blender-version }} (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
@@ -536,12 +513,11 @@ jobs:
           kill $SERVER_PID 2>/dev/null || true
           echo "All MCP connectivity tests: PASSED"
 
-  # GitHub Actions evaluates job-level `if` before matrix expansion, so macOS
-  # is split into its own gated job. On PRs without ci:macos this job is never
-  # materialized and therefore never acquires a macOS runner.
+  # GitHub Actions evaluates job-level `if` before matrix expansion, so
+  # `matrix` cannot gate a job directly. On PRs without ci:macos this job
+  # is never materialized and therefore never acquires a macOS runner.
   e2e-macos:
     name: E2E Blender ${{ matrix.blender-version }} (macos)
-    needs: e2e-precondition
     if: >-
       github.event_name != 'pull_request'
       || contains(github.event.pull_request.labels.*.name, 'ci:macos')
