@@ -63,6 +63,61 @@ tools:
       destructive_hint: false
       idempotent_hint: false
       open_world_hint: false
+
+  - name: frame_selected
+    description: >-
+      Frame exactly one object in the current 3D View. Requires the exact
+      expected_selection_ref from list_objects with outliner enabled and a
+      confirmed single-object selection. The operation never changes selection
+      and reports viewport readback.
+    source_file: scripts/frame_selected.py
+    execution: sync
+    affinity: main
+    enforce_thread_affinity: true
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, expected_selection_ref]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        expected_selection_ref:
+          type: string
+          minLength: 64
+          maxLength: 64
+          pattern: '^[0-9a-f]{64}$'
+          description: Use the selection_ref from the exact outliner row in list_objects with outliner enabled.
+    output_schema:
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success: {type: boolean}
+        message: {type: string}
+        error: {type: [string, 'null']}
+        prompt: {type: ['string', 'null']}
+        context:
+          type: object
+          properties:
+            object_name: {type: string}
+            framed: {type: boolean}
+        postcondition:
+          type: object
+          properties:
+            method: {type: string}
+            verified: {type: boolean}
+            expected: {type: object}
+            actual: {type: object}
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
   - name: delete_object
     description: "Delete an object from the scene"
     source_file: scripts/delete_object.py
