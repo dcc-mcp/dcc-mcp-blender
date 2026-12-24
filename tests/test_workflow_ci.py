@@ -45,6 +45,17 @@ def test_unit_matrix_covers_latest_blender_python():
     assert "3.13" in jobs["test"]["strategy"]["matrix"]["python-version"]
 
 
+def test_macos_jobs_are_opt_in_on_pull_requests():
+    ci_test = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["test"]
+    e2e = yaml.safe_load(E2E_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["e2e"]
+    for job in (ci_test, e2e):
+        condition = job["if"]
+        assert "github.event_name != 'pull_request'" in condition
+        assert "contains(github.event.pull_request.labels.*.name, 'ci:macos')" in condition
+    assert "macos-latest" in ci_test["strategy"]["matrix"]["os"]
+    assert {row["os"] for row in e2e["strategy"]["matrix"]["include"]} >= {"windows", "macos", "linux"}
+
+
 def test_multi_instance_smoke_requires_second_listener():
     text = E2E_WORKFLOW.read_text(encoding="utf-8")
     assert "skipping multi-instance test" not in text
