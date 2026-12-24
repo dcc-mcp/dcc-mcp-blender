@@ -84,10 +84,17 @@ jobs:
     # a stalled job cannot hold a PR indefinitely; re-run a capacity-cancelled
     # check instead of treating it as a product failure.
     timeout-minutes: 30
+    # macOS arm64 runners are capacity-constrained, so PRs only use them when
+    # explicitly opted in with the ci:macos label. Non-matching macOS jobs still
+    # appear in the UI but complete immediately without acquiring a runner.
+    if: >-
+      matrix.os != 'macos-latest'
+      || github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'ci:macos')
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:macos')) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
         exclude:
           # Reduce CI time — only test 3.10 on linux
