@@ -31,6 +31,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
 jobs:
@@ -72,7 +73,6 @@ jobs:
     # Re-run the affected check when that happens rather than treating it as a
     # Blender/product failure.
     timeout-minutes: 60
-
     strategy:
       fail-fast: false
       matrix:
@@ -94,25 +94,6 @@ jobs:
             blender-dir: "blender-5.2.1-windows-x64"
             blender-sha256: "0e631dad7d0cad6d5d18abdd2e2550f6c0213215334eda00ddbd3d22b96ecb2c"
 
-          # ── macOS ──────────────────────────────
-          # macos-13 was retired Dec 2025; macos-latest is now macOS 15 (arm64)
-          # Use arm64 Blender build to match the runner architecture
-          - os: macos
-            runner: macos-latest
-            blender-version: "4.5.13"
-            blender-python: "3.11"
-            blender-url: "https://download.blender.org/release/Blender4.5/blender-4.5.13-macos-arm64.dmg"
-            blender-dir: "blender-4.5.13-macos-arm64"
-            blender-sha256: "663ce944257c61ff1d6aa09e15c8f57bbd8d59023adb2fa7edde33a9ed960b53"
-
-          - os: macos
-            runner: macos-latest
-            blender-version: "5.2.1"
-            blender-python: "3.13"
-            blender-url: "https://download.blender.org/release/Blender5.2/blender-5.2.1-macos-arm64.dmg"
-            blender-dir: "blender-5.2.1-macos-arm64"
-            blender-sha256: "6409e21de80994db5f4c4a34486b6fd43cea21085b912f7491c53e923acb65a3"
-
           # ── linux ──────────────────────────────
           - os: linux
             runner: ubuntu-24.04
@@ -130,7 +111,7 @@ jobs:
             blender-dir: "blender-5.2.1-linux-x64"
             blender-sha256: "a31f524fa99a527d3d52b7f5aaa68c34e1a19d5a1c9473f79c5cc610fd5b10e9"
 
-    steps:
+    steps: &e2e-steps
       - uses: actions/checkout@v6
 
       # python3.dll must match the bundled CPython minor version, including
@@ -531,3 +512,37 @@ jobs:
           sleep 3
           kill $SERVER_PID 2>/dev/null || true
           echo "All MCP connectivity tests: PASSED"
+
+  # GitHub Actions evaluates job-level `if` before matrix expansion, so
+  # `matrix` cannot gate a job directly. On PRs without ci:macos this job
+  # is never materialized and therefore never acquires a macOS runner.
+  e2e-macos:
+    name: E2E Blender ${{ matrix.blender-version }} (macos)
+    if: >-
+      github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'ci:macos')
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # ── macOS ──────────────────────────────
+          # macos-13 was retired Dec 2025; macos-latest is now macOS 15 (arm64)
+          # Use arm64 Blender build to match the runner architecture
+          - os: macos
+            blender-version: "4.5.13"
+            blender-python: "3.11"
+            blender-url: "https://download.blender.org/release/Blender4.5/blender-4.5.13-macos-arm64.dmg"
+            blender-dir: "blender-4.5.13-macos-arm64"
+            blender-sha256: "663ce944257c61ff1d6aa09e15c8f57bbd8d59023adb2fa7edde33a9ed960b53"
+
+          - os: macos
+            blender-version: "5.2.1"
+            blender-python: "3.13"
+            blender-url: "https://download.blender.org/release/Blender5.2/blender-5.2.1-macos-arm64.dmg"
+            blender-dir: "blender-5.2.1-macos-arm64"
+            blender-sha256: "6409e21de80994db5f4c4a34486b6fd43cea21085b912f7491c53e923acb65a3"
+
+    steps: *e2e-steps

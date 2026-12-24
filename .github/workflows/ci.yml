@@ -8,6 +8,7 @@ on:
       - "release-please--branches--**"
   pull_request:
     branches: ["main"]
+    types: [opened, synchronize, reopened, labeled]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -87,14 +88,44 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
         exclude:
           # Reduce CI time — only test 3.10 on linux
           - os: windows-latest
             python-version: "3.10"
-          - os: macos-latest
-            python-version: "3.10"
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package with dev dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run unit tests
+        run: pytest tests/ -v --tb=short -m "not e2e and not packaging"
+
+  test-macos:
+    name: Test Python ${{ matrix.python-version }} on macos-latest
+    # GitHub Actions evaluates job-level `if` before matrix expansion, so
+    # `matrix` cannot gate a job directly. macOS is split into its own job
+    # whose condition uses only supported contexts; that job is never
+    # materialized (and never acquires a macOS runner) on unlabeled PRs.
+    if: >-
+      github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'ci:macos')
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
 
     steps:
       - uses: actions/checkout@v6
