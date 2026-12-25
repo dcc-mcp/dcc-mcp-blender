@@ -1,0 +1,332 @@
+tools:
+  - name: inspect_linked_libraries
+    description: "Inspect linked libraries, direct/indirect usage, nested parent libraries, and missing references."
+    source_file: scripts/inspect_linked_libraries.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        data_types:
+          type: array
+          items: &datablock_type_schema
+            type: string
+            enum: [objects, collections, materials, meshes, lights, cameras, worlds, node_groups, actions, armatures]
+          description: Optional list of data-block collection names to scan for usage counts.
+    output_schema: &override_result_schema
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        context:
+          type: object
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: &read_only_annotations
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: inspect_library_overrides
+    description: "Inspect override editability, resync flags, properties, and unresolved references with separated identities."
+    source_file: scripts/inspect_library_overrides.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        data_types:
+          type: array
+          items: *datablock_type_schema
+        data_type: *datablock_type_schema
+        name:
+          type: string
+          minLength: 1
+        include_linked_non_overrides:
+          type: boolean
+          default: true
+    output_schema: *override_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only_annotations
+
+  - name: create_library_override
+    description: "Create a local library override for a linked data-block."
+    source_file: scripts/create_library_override.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [data_type, name]
+      properties:
+        data_type: *datablock_type_schema
+        name:
+          type: string
+          minLength: 1
+        create_hierarchy:
+          type: boolean
+          default: true
+        fully_editable:
+          type: boolean
+          default: false
+        remap_local_usages:
+          type: boolean
+          default: true
+        scene_name:
+          type: string
+          minLength: 1
+        library_name:
+          type: string
+          minLength: 1
+          description: Optional source library name or filepath to disambiguate same-name linked data-blocks.
+    output_schema: *override_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: resync_library_override
+    description: "Resync a library override hierarchy with its source library (enforce=true discards local conflicts and requires confirm_enforce=true)."
+    source_file: scripts/resync_library_override.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [data_type, name]
+      properties:
+        data_type: *datablock_type_schema
+        name:
+          type: string
+          minLength: 1
+        enforce:
+          type: boolean
+          default: false
+        confirm_enforce:
+          type: boolean
+          default: false
+          description: Must be explicitly true when enforce=true.
+        scene_name:
+          type: string
+          minLength: 1
+    output_schema: *override_result_schema
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: reset_library_override
+    description: "Destructively reset overridden properties back to source library values (requires confirm_reset=true)."
+    source_file: scripts/reset_library_override.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [data_type, name, confirm_reset]
+      properties:
+        data_type: *datablock_type_schema
+        name:
+          type: string
+          minLength: 1
+        confirm_reset:
+          type: boolean
+          description: Must be explicitly true to reset local override edits.
+        reset_hierarchy:
+          type: boolean
+          default: false
+    output_schema: *override_result_schema
+    read_only: false
+    destructive: true
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: clear_library_override
+    description: "Destructively clear a library override back to its linked reference (requires confirm_clear=true)."
+    source_file: scripts/clear_library_override.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [data_type, name, confirm_clear]
+      properties:
+        data_type: *datablock_type_schema
+        name:
+          type: string
+          minLength: 1
+        confirm_clear:
+          type: boolean
+          description: Must be explicitly true to clear the library override.
+        clear_hierarchy:
+          type: boolean
+          default: false
+    output_schema: *override_result_schema
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: make_datablock_local
+    description: "Destructively convert a linked or overridden data-block to local data (requires confirm_make_local=true)."
+    source_file: scripts/make_datablock_local.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [data_type, name, confirm_make_local]
+      properties:
+        data_type: *datablock_type_schema
+        name:
+          type: string
+          minLength: 1
+        confirm_make_local:
+          type: boolean
+          description: Must be explicitly true to break the upstream library link.
+        clear_proxy:
+          type: boolean
+          default: false
+        clear_liboverride:
+          type: boolean
+          default: true
+        clear_asset_data:
+          type: boolean
+          default: false
+        library_name:
+          type: string
+          minLength: 1
+          description: Optional source library name or filepath to disambiguate same-name linked data-blocks.
+    output_schema: *override_result_schema
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: instantiate_linked_collection
+    description: "Instantiate a collection as a collection-instance Empty with separated ownership readback."
+    source_file: scripts/instantiate_linked_collection.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [collection_name]
+      properties:
+        collection_name:
+          type: string
+          minLength: 1
+        target_collection:
+          type: string
+          minLength: 1
+        instance_name:
+          type: string
+          minLength: 1
+        location:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+        scene_name:
+          type: string
+          minLength: 1
+        create_override:
+          type: boolean
+          default: false
+        library_name:
+          type: string
+          minLength: 1
+          description: Optional source library name or filepath to disambiguate same-name linked collections.
+    output_schema: *override_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: import_library_hierarchy
+    description: "Append or link data-blocks via scene assembly and return separated ownership readback."
+    source_file: scripts/import_library_hierarchy.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [filepath]
+      properties:
+        filepath:
+          type: string
+          minLength: 1
+        mode:
+          type: string
+          enum: [append, link]
+          default: link
+        data_type: *datablock_type_schema
+        names:
+          type: array
+          items:
+            type: string
+        link_to_scene:
+          type: boolean
+          default: false
+        target_collection:
+          type: string
+          minLength: 1
+        create_override:
+          type: boolean
+          default: false
+        scene_name:
+          type: string
+          minLength: 1
+    output_schema: *override_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false

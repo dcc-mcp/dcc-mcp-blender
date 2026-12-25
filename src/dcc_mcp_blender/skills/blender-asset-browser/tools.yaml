@@ -1,0 +1,320 @@
+tools:
+  - name: list_asset_libraries
+    description: "List configured Blender Asset Browser libraries with path and catalog status."
+    source_file: scripts/list_asset_libraries.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties: {}
+    output_schema: &asset_browser_result_schema
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        context:
+          type: object
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: &read_only_annotations
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: configure_asset_library
+    description: "Create or update a named Asset Browser library in Blender preferences."
+    source_file: scripts/configure_asset_library.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [name, path]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Display name for the asset library registration.
+        path:
+          type: string
+          minLength: 1
+          description: Directory path for the asset library.
+        import_method:
+          type: string
+          enum: [LINK, APPEND, APPEND_REUSE, PACK]
+          description: Optional default import method (validated against host UserAssetLibrary RNA enum; PACK requires Blender 5.0+).
+        use_relative_path:
+          type: boolean
+          description: Optional relative path flag (version-checked for Blender 4.0+).
+        allow_missing_path:
+          type: boolean
+          default: false
+          description: Allow registering a directory path that does not currently exist on disk.
+        save_preferences:
+          type: boolean
+          default: false
+          description: Persist Blender user preferences after updating the library entry.
+    output_schema: *asset_browser_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: list_asset_catalogs
+    description: "Parse Asset Browser catalogs from blender_assets.cats.txt without modifying disk."
+    source_file: scripts/list_asset_catalogs.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        library_name:
+          type: string
+          minLength: 1
+          description: Name of a configured asset library to inspect.
+        library_path:
+          type: string
+          minLength: 1
+          description: Explicit directory path containing blender_assets.cats.txt.
+    output_schema: *asset_browser_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only_annotations
+
+  - name: upsert_asset_catalog
+    description: "Create or update an Asset Browser catalog entry in blender_assets.cats.txt atomically."
+    source_file: scripts/upsert_asset_catalog.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [catalog_path]
+      properties:
+        catalog_path:
+          type: string
+          minLength: 1
+          description: Slash-delimited catalog path (e.g. Props/Furniture/Chairs).
+        catalog_uuid:
+          type: string
+          minLength: 1
+          description: Optional UUID to reuse or update; generated automatically when omitted.
+        simple_name:
+          type: string
+          minLength: 1
+          description: Optional simple display name; defaults to the last path segment.
+        library_name:
+          type: string
+          minLength: 1
+          description: Name of a configured asset library to update.
+        library_path:
+          type: string
+          minLength: 1
+          description: Explicit directory path containing blender_assets.cats.txt.
+    output_schema: *asset_browser_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: mark_datablock_asset
+    description: "Mark an explicit local data-block as a Blender asset and optionally assign metadata and preview."
+    source_file: scripts/mark_datablock_asset.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [data_type, name]
+      properties:
+        data_type: &datablock_type_schema
+          type: string
+          enum: [objects, collections, materials, meshes, lights, cameras, worlds, node_groups, actions, armatures]
+          description: Blender data-block collection name.
+        name:
+          type: string
+          minLength: 1
+          description: Exact name of the data-block in bpy.data.<data_type>.
+        description:
+          type: string
+        author:
+          type: string
+        copyright_text:
+          type: string
+        license_text:
+          type: string
+        catalog_id:
+          type: string
+          description: Catalog UUID from blender_assets.cats.txt (Blender derives catalog_simple_name read-only from this ID).
+        tags:
+          type: array
+          items:
+            type: string
+        generate_preview:
+          type: boolean
+          default: false
+        preview_filepath:
+          type: string
+          minLength: 1
+    output_schema: *asset_browser_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: update_datablock_asset_metadata
+    description: "Edit metadata, catalog assignment, tags, or preview on an asset-marked data-block."
+    source_file: scripts/update_datablock_asset_metadata.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [data_type, name]
+      properties:
+        data_type: *datablock_type_schema
+        name:
+          type: string
+          minLength: 1
+        description:
+          type: string
+        author:
+          type: string
+        copyright_text:
+          type: string
+        license_text:
+          type: string
+        catalog_id:
+          type: string
+          description: Catalog UUID from blender_assets.cats.txt (Blender derives catalog_simple_name read-only from this ID).
+        add_tags:
+          type: array
+          items:
+            type: string
+        remove_tags:
+          type: array
+          items:
+            type: string
+        generate_preview:
+          type: boolean
+          default: false
+        preview_filepath:
+          type: string
+          minLength: 1
+    output_schema: *asset_browser_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: clear_datablock_asset
+    description: "Destructively clear the asset mark from an explicit local data-block (requires confirm_clear=true)."
+    source_file: scripts/clear_datablock_asset.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [data_type, name, confirm_clear]
+      properties:
+        data_type: *datablock_type_schema
+        name:
+          type: string
+          minLength: 1
+        confirm_clear:
+          type: boolean
+          description: Must be explicitly true to clear the asset mark.
+        fake_user:
+          type: boolean
+          default: false
+          description: Set use_fake_user=true before clearing the asset mark.
+    output_schema: *asset_browser_result_schema
+    read_only: false
+    destructive: true
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: inspect_datablock_asset
+    description: "Inspect a data-block's asset metadata, preview state, and separated source/local identity."
+    source_file: scripts/inspect_datablock_asset.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [data_type, name]
+      properties:
+        data_type: *datablock_type_schema
+        name:
+          type: string
+          minLength: 1
+    output_schema: *asset_browser_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only_annotations
+
+  - name: list_marked_assets
+    description: "List asset-marked data-blocks with separated source-library and local-override identities."
+    source_file: scripts/list_marked_assets.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        data_types:
+          type: array
+          items: *datablock_type_schema
+          description: Optional list of data-block collection names to scan.
+        catalog_id:
+          type: string
+          minLength: 1
+          description: Optional catalog UUID filter.
+        tag:
+          type: string
+          minLength: 1
+          description: Optional tag name filter.
+    output_schema: *asset_browser_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only_annotations
