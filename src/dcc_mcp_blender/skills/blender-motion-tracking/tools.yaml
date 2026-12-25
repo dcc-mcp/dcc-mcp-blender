@@ -1,0 +1,584 @@
+tools:
+  - name: load_movie_clip
+    description: "Load an explicit movie file or image sequence into the session and detect missing frames."
+    source_file: scripts/load_movie_clip.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [filepath]
+      properties:
+        filepath: {type: string, minLength: 1}
+        clip_name: {type: string, minLength: 1}
+        frame_start: {type: integer}
+        check_existing: {type: boolean, default: false}
+    output_schema: &mt_result_schema
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success: {type: boolean}
+        message: {type: string}
+        code: {type: string}
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: list_movie_clips
+    description: "List all movie clips with frame spans, marker counts, and solve status (read-only)."
+    source_file: scripts/list_movie_clips.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties: {}
+    output_schema: *mt_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: inspect_movie_clip
+    description: "Read-only diagnostic summary of a movie clip, missing frames, markers, camera data, settings, stabilization, and reconstruction without starting a solve."
+    source_file: scripts/inspect_movie_clip.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name]
+      properties:
+        clip_name: {type: string, minLength: 1}
+        include_tracks: {type: boolean, default: true}
+        include_markers: {type: boolean, default: false}
+        frame_start: {type: integer}
+        frame_end: {type: integer}
+    output_schema: *mt_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: reload_movie_clip
+    description: "Reload a movie clip from disk and return updated frame and missing-frame diagnostics."
+    source_file: scripts/reload_movie_clip.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name]
+      properties:
+        clip_name: {type: string, minLength: 1}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: remove_movie_clip
+    description: "Remove an explicitly named movie clip datablock from the session."
+    source_file: scripts/remove_movie_clip.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name]
+      properties:
+        clip_name: {type: string, minLength: 1}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: add_tracking_track
+    description: "Create a named tracking track and keyed marker at a validated frame."
+    source_file: scripts/add_tracking_track.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name, track_name, frame, co]
+      properties:
+        clip_name: {type: string, minLength: 1}
+        track_name: {type: string, minLength: 1}
+        frame: {type: integer}
+        co:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: {type: number}
+        tracking_object: {type: string, minLength: 1}
+        motion_model:
+          type: string
+          enum: [Perspective, Affine, LocRotScale, LocScale, LocRot, Loc]
+        pattern_match:
+          type: string
+          enum: [KEYFRAME, PREV_FRAME]
+        pattern_size: {type: integer, minimum: 3}
+        search_size: {type: integer, minimum: 3}
+        weight: {type: number, minimum: 0, maximum: 1}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: set_tracking_marker
+    description: "Create or update a marker on an existing track at a validated frame."
+    source_file: scripts/set_tracking_marker.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name, track_name, frame]
+      properties:
+        clip_name: {type: string, minLength: 1}
+        track_name: {type: string, minLength: 1}
+        frame: {type: integer}
+        co:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: {type: number}
+        mute: {type: boolean}
+        is_keyed: {type: boolean}
+        tracking_object: {type: string, minLength: 1}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: mute_tracking_markers
+    description: "Mute or unmute markers on a track across an optional bounded frame range."
+    source_file: scripts/mute_tracking_markers.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name, track_name]
+      properties:
+        clip_name: {type: string, minLength: 1}
+        track_name: {type: string, minLength: 1}
+        mute: {type: boolean, default: true}
+        frame_start: {type: integer}
+        frame_end: {type: integer}
+        tracking_object: {type: string, minLength: 1}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: delete_tracking_marker
+    description: "Delete a marker at an explicit frame or delete the entire named track."
+    source_file: scripts/delete_tracking_marker.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name, track_name]
+      properties:
+        clip_name: {type: string, minLength: 1}
+        track_name: {type: string, minLength: 1}
+        frame: {type: integer}
+        delete_track: {type: boolean, default: false}
+        tracking_object: {type: string, minLength: 1}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: list_tracking_tracks
+    description: "List tracks, marker counts, solve errors, and optional markers for a tracking object (read-only)."
+    source_file: scripts/list_tracking_tracks.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name]
+      properties:
+        clip_name: {type: string, minLength: 1}
+        tracking_object: {type: string, minLength: 1}
+        include_markers: {type: boolean, default: false}
+        frame_start: {type: integer}
+        frame_end: {type: integer}
+    output_schema: *mt_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: configure_tracking_settings
+    description: "Validate and update movie clip tracking settings and camera intrinsics/distortion parameters."
+    source_file: scripts/configure_tracking_settings.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name]
+      properties:
+        clip_name: {type: string, minLength: 1}
+        settings: {type: object, additionalProperties: true}
+        camera: {type: object, additionalProperties: true}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: create_tracking_object
+    description: "Create a named object tracking container on a movie clip."
+    source_file: scripts/create_tracking_object.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name, name]
+      properties:
+        clip_name: {type: string, minLength: 1}
+        name: {type: string, minLength: 1}
+        scale: {type: number, exclusiveMinimum: 0, default: 1.0}
+        keyframe_a: {type: integer}
+        keyframe_b: {type: integer}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: set_solver_keyframes
+    description: "Set validated distinct solver keyframes (keyframe_a, keyframe_b) on a tracking object."
+    source_file: scripts/set_solver_keyframes.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name, keyframe_a, keyframe_b]
+      properties:
+        clip_name: {type: string, minLength: 1}
+        keyframe_a: {type: integer}
+        keyframe_b: {type: integer}
+        tracking_object: {type: string, minLength: 1}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: detect_tracking_features
+    description: "Detect candidate tracking features on an explicit validated frame."
+    source_file: scripts/detect_tracking_features.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name, frame]
+      properties:
+        clip_name: {type: string, minLength: 1}
+        frame: {type: integer}
+        placement:
+          type: string
+          enum: [FRAME, INSIDE_GPENCIL, OUTSIDE_GPENCIL]
+          default: FRAME
+        margin: {type: integer, minimum: 0, default: 16}
+        threshold: {type: number, exclusiveMinimum: 0, default: 0.5}
+        min_distance: {type: integer, minimum: 1, default: 120}
+        tracking_object: {type: string, minLength: 1}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: track_markers_bounded
+    description: "Track selected markers forward or backward step-by-step strictly within a validated frame range."
+    source_file: scripts/track_markers_bounded.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name, frame_start, frame_end]
+      properties:
+        clip_name: {type: string, minLength: 1}
+        frame_start: {type: integer}
+        frame_end: {type: integer}
+        direction:
+          type: string
+          enum: [forward, backward]
+          default: forward
+        track_names:
+          type: array
+          minItems: 1
+          items: {type: string, minLength: 1}
+        tracking_object: {type: string, minLength: 1}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: solve_camera_motion
+    description: "Solve camera or object motion for a movie clip and return reconstruction error and camera data."
+    source_file: scripts/solve_camera_motion.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name]
+      properties:
+        clip_name: {type: string, minLength: 1}
+        tracking_object: {type: string, minLength: 1}
+        clear_existing: {type: boolean, default: false}
+        setup_scene: {type: boolean, default: false}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: clear_tracking_solution
+    description: "Clear solved reconstruction data from a camera or object tracking target."
+    source_file: scripts/clear_tracking_solution.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name]
+      properties:
+        clip_name: {type: string, minLength: 1}
+        tracking_object: {type: string, minLength: 1}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: true
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: start_tracking_job
+    description: "Launch an isolated background Blender worker for bounded tracking or camera solving with progress and cancellation."
+    source_file: scripts/start_tracking_job.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [job_type, clip_name]
+      properties:
+        job_type:
+          type: string
+          enum: [track, solve]
+        clip_name: {type: string, minLength: 1}
+        frame_start: {type: integer}
+        frame_end: {type: integer}
+        direction:
+          type: string
+          enum: [forward, backward]
+          default: forward
+        track_names:
+          type: array
+          minItems: 1
+          items: {type: string, minLength: 1}
+        tracking_object: {type: string, minLength: 1}
+        clear_existing: {type: boolean, default: false}
+        setup_scene: {type: boolean, default: false}
+        blend_filepath: {type: string, minLength: 1}
+        output_blend: {type: string, minLength: 1}
+        timeout_seconds: {type: integer, minimum: 5, maximum: 3600, default: 300}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: get_tracking_job
+    description: "Inspect status, progress, and final receipt for a background tracking or solving job (read-only)."
+    source_file: scripts/get_tracking_job.py
+    execution: sync
+    affinity: any
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [job_id]
+      properties:
+        job_id: {type: string, minLength: 1}
+    output_schema: *mt_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: cancel_tracking_job
+    description: "Cancel a running background tracking or solving job and terminate its worker process."
+    source_file: scripts/cancel_tracking_job.py
+    execution: sync
+    affinity: any
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [job_id]
+      properties:
+        job_id: {type: string, minLength: 1}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: configure_stabilization
+    description: "Configure 2D footage stabilization settings and explicit location/rotation tracks by name."
+    source_file: scripts/configure_stabilization.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name]
+      properties:
+        clip_name: {type: string, minLength: 1}
+        enabled: {type: boolean}
+        use_autoscale: {type: boolean}
+        use_stabilize_rotation: {type: boolean}
+        use_stabilize_scale: {type: boolean}
+        anchor_frame: {type: integer}
+        filter_type:
+          type: string
+          enum: [NEAREST, BILINEAR, BICUBIC]
+        influence_location: {type: number, minimum: 0, maximum: 1}
+        influence_rotation: {type: number, minimum: 0, maximum: 1}
+        influence_scale: {type: number, minimum: 0, maximum: 1}
+        scale_max: {type: number, minimum: 1}
+        location_tracks:
+          type: array
+          items: {type: string, minLength: 1}
+        rotation_tracks:
+          type: array
+          items: {type: string, minLength: 1}
+    output_schema: *mt_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: get_stabilization_status
+    description: "Read-only summary of a movie clip's 2D stabilization settings and bound tracks."
+    source_file: scripts/get_stabilization_status.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [clip_name]
+      properties:
+        clip_name: {type: string, minLength: 1}
+    output_schema: *mt_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
