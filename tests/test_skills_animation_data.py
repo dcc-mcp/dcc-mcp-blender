@@ -321,6 +321,32 @@ class TestManageAnimationAction:
         assert obj.animation_data.action_slot is action.slots[0]
         assert result["context"]["object"]["action_slot"]["identifier"] == "OB7"
 
+    def test_assign_preserves_existing_valid_slot_and_replaces_foreign_slot(self):
+        shared = _LayeredAction(
+            "Shared",
+            slot_handles=(1, 2),
+            fcurves_by_handle={
+                1: [_FcurveEx("location", 0, [1, 10])],
+                2: [_FcurveEx("location", 0, [5, 15])],
+            },
+        )
+        other = _LayeredAction("Other", slot_handles=(9,), fcurves_by_handle={9: [_FcurveEx("scale", 0, [1])]})
+        data = _animation_data(action=shared)
+        data.action_slot = shared.slots[1]
+        cube2 = _make_object("Cube2", data)
+        bpy = _bpy_ex(cube2, actions=[shared, other])
+
+        preserved = _call("manage_animation_action", bpy, operation="assign", action_name="Shared", object_name="Cube2")
+        assert preserved["success"] is True, preserved.get("error")
+        assert cube2.animation_data.action_slot is shared.slots[1]
+        assert preserved["context"]["object"]["action_slot"]["identifier"] == "OB2"
+
+        switched = _call("manage_animation_action", bpy, operation="assign", action_name="Other", object_name="Cube2")
+        assert switched["success"] is True, switched.get("error")
+        assert cube2.animation_data.action is other
+        assert cube2.animation_data.action_slot is other.slots[0]
+        assert switched["context"]["object"]["action_slot"]["identifier"] == "OB9"
+
     def test_create_rejects_duplicate_and_invalid_operation(self):
         action = _ActionEx("Walk")
         bpy = _bpy_ex(actions=[action])
@@ -380,6 +406,26 @@ class TestInspectAnimationFcurves:
         result = _call("inspect_animation_fcurves", bpy, action_name="Layered", slot_identifier="Ghost")
         assert result["success"] is False
         assert "slot not found" in result["message"].lower()
+
+    def test_blender_45_hybrid_layered_action_does_not_stop_at_legacy_first_slot_fcurves(self):
+        curve_ob1 = _FcurveEx("location", 0, [1, 10])
+        curve_ob2 = _FcurveEx("scale", 2, [3, 18])
+        action = _LayeredAction(
+            "Hybrid45",
+            slot_handles=(1, 2),
+            fcurves_by_handle={1: [curve_ob1], 2: [curve_ob2]},
+        )
+        # Blender 4.4 / 4.5 LTS exposes both is_action_layered=True and the
+        # legacy Action.fcurves collection containing only slot 1's curves.
+        action.is_action_layered = True
+        action.fcurves = [curve_ob1]
+        bpy = _bpy_ex(actions=[action])
+
+        inspected = _call("inspect_animation_fcurves", bpy, action_name="Hybrid45")
+        assert inspected["success"] is True, inspected.get("error")
+        assert inspected["context"]["count"] == 2
+        assert inspected["context"]["action"]["fcurve_count"] == 2
+        assert [c["data_path"] for c in inspected["context"]["fcurves"]] == ["location", "scale"]
 
 
 class TestSetActionFcurveModifier:
@@ -483,6 +529,43 @@ class TestSetActionFcurveModifier:
         assert rejected["success"] is False
         assert "unavailable" in rejected["message"].lower()
 
+    def test_multi_curve_remove_and_update_are_atomic_when_one_curve_fails_preflight(self):
+        c0 = _FcurveEx("location", 0, [1, 10])
+        c0.modifiers.new("CYCLES")
+        c0.modifiers.new("NOISE")
+        c1 = _FcurveEx("location", 1, [1, 10])
+        action = _ActionEx("Walk", [c0, c1])
+        bpy = _bpy_ex(actions=[action])
+
+        failed_remove = _call(
+            "set_action_fcurve_modifier",
+            bpy,
+            action_name="Walk",
+            operation="remove",
+            data_path="location",
+            modifier_index=0,
+        )
+        assert failed_remove["success"] is False
+        assert "modifier not found" in failed_remove["message"].lower()
+        assert [m.type for m in c0.modifiers] == ["CYCLES", "NOISE"]
+
+        c1_mod = c1.modifiers.new("CYCLES")
+        del c1_mod.blend_mode
+        failed_update = _call(
+            "set_action_fcurve_modifier",
+            bpy,
+            action_name="Walk",
+            operation="update",
+            data_path="location",
+            modifier_index=0,
+            mode="ADD",
+            muted=True,
+        )
+        assert failed_update["success"] is False
+        assert "unavailable" in failed_update["message"].lower()
+        assert c0.modifiers[0].blend_mode == "REPLACE"
+        assert c0.modifiers[0].mute is False
+
 
 class TestSetNlaTrack:
     def test_mute_solo_and_reorder_by_name_on_modern_blender(self):
@@ -544,10 +627,92 @@ class TestSetNlaTrack:
 
         # A TRANSITION/META/SOUND strip has no Action and cannot be rebuilt.
         del rebuilt.strips[0].action
-        refused = _call("set_nla_track", bpy, object_name="Cube", track_name="Base", move_to_index=0)
+        refused = _call("set_nla_track", bpy, object_name="Cube", track_name="Base", is_solo=True, move_to_index=0)
         assert refused["success"] is False
         assert "no action" in refused["message"].lower()
+        assert rebuilt.is_solo is False
         assert [t.name for t in tracks] == ["Overlay", "Base"]
+
+    def test_prevalidates_before_mutating_flags_refuses_strip_fcurves_and_rolls_back_on_error(self):
+        action = _ActionEx("Walk")
+        tracks = _TrackCollection()
+        base = tracks.new()
+        base.name = "Base"
+        s1 = base.strips.new("First", 1.0, action)
+        s1.action_frame_start = 2.0
+        s1.action_frame_end = 12.0
+        s1.repeat = 2.0
+        s1.scale = 0.07
+        s1.frame_start = 1.0
+        s1.frame_end = 2.4
+        s2 = base.strips.new("Second", 2.5, action)
+        s2.frame_start = 2.5
+        s2.frame_end = 4.0
+        overlay = tracks.new()
+        overlay.name = "Overlay"
+        overlay.strips.new("Top", 1.0, action)
+        obj = _make_object("Cube", _animation_data(tracks=tracks))
+        bpy = _bpy_ex(obj)
+
+        bad_idx = _call("set_nla_track", bpy, object_name="Cube", track_name="Base", muted=True, move_to_index=9)
+        assert bad_idx["success"] is False
+        assert base.mute is False
+
+        # Strip-owned F-curves cannot be recreated via strips.new; refuse upfront.
+        s1.fcurves = [_FcurveEx("influence", 0, [1, 2])]
+        refused_anim = _call(
+            "set_nla_track", bpy, object_name="Cube", track_name="Base", muted=True, is_solo=True, move_to_index=1
+        )
+        assert refused_anim["success"] is False
+        assert "strip-owned" in refused_anim["message"].lower()
+        assert base.mute is False
+        assert base.is_solo is False
+        assert [t.name for t in tracks] == ["Base", "Overlay"]
+        s1.fcurves = []
+
+        # Mid-rebuild failure rolls back the entire original NLA stack and flags.
+        real_new = tracks.new
+        calls = [0]
+
+        def _flaky_new():
+            calls[0] += 1
+            created = real_new()
+            if calls[0] == 2:
+                real_strip_new = created.strips.new
+
+                def _boom(name, start, act):
+                    if name == "Second":
+                        raise RuntimeError("Simulated strip overlap")
+                    return real_strip_new(name, start, act)
+
+                created.strips.new = _boom
+            return created
+
+        tracks.new = _flaky_new
+        rolled_back = _call("set_nla_track", bpy, object_name="Cube", track_name="Base", muted=True, move_to_index=1)
+        tracks.new = real_new
+        assert rolled_back["success"] is False
+        assert [t.name for t in tracks] == ["Base", "Overlay"]
+        restored_base = tracks.get("Base")
+        assert restored_base.mute is False
+        assert [st.name for st in restored_base.strips] == ["First", "Second"]
+        assert restored_base.strips[0].frame_start == 1.0
+        assert restored_base.strips[0].frame_end == 2.4
+        assert restored_base.strips[1].frame_start == 2.5
+        assert restored_base.strips[1].frame_end == 4.0
+
+        # Normal rebuild preserves tightly adjacent float strips and custom names.
+        reordered = _call("set_nla_track", bpy, object_name="Cube", track_name="Base", muted=True, move_to_index=1)
+        assert reordered["success"] is True, reordered.get("error")
+        assert [t.name for t in tracks] == ["Overlay", "Base"]
+        rebuilt_base = tracks.get("Base")
+        assert rebuilt_base.mute is True
+        assert [(st.name, st.frame_start, st.frame_end) for st in rebuilt_base.strips] == [
+            ("First", 1.0, 2.4),
+            ("Second", 2.5, 4.0),
+        ]
+        assert rebuilt_base.strips[0].scale == 0.07
+        assert rebuilt_base.strips[0].repeat == 2.0
 
 
 class TestManageAnimationData:
@@ -639,7 +804,9 @@ class TestRetimeAnimation:
     def test_layered_action_retime(self):
         curve = _FcurveEx("location", 0, [1, 5])
         action = _LayeredAction("Layered", slot_handles=(1,), fcurves_by_handle={1: [curve]})
-        obj = _make_object("Cube", _animation_data(action=action))
+        data = _animation_data(action=action)
+        data.action_slot = action.slots[0]
+        obj = _make_object("Cube", data)
         bpy = _bpy_ex(obj, actions=[action])
 
         result = _call(
@@ -653,6 +820,94 @@ class TestRetimeAnimation:
         )
         assert result["success"] is True, result.get("error")
         assert [point.co.x for point in curve.keyframe_points] == [11.0, 15.0]
+
+    def test_shared_layered_action_retimes_only_assigned_slot_by_default(self):
+        c1_curve = _FcurveEx("location", 0, [1, 5])
+        c2_curve = _FcurveEx("location", 0, [1, 5])
+        shared = _LayeredAction(
+            "Shared",
+            slot_handles=(1, 2),
+            fcurves_by_handle={1: [c1_curve], 2: [c2_curve]},
+        )
+        shared.is_action_layered = True
+        shared.fcurves = [c1_curve]
+        d1 = _animation_data(action=shared)
+        d1.action_slot = shared.slots[0]
+        d2 = _animation_data(action=shared)
+        d2.action_slot = shared.slots[1]
+        cube1 = _make_object("Cube1", d1)
+        cube2 = _make_object("Cube2", d2)
+        bpy = _bpy_ex(cube1, cube2, actions=[shared])
+
+        scoped = _call(
+            "retime_animation",
+            bpy,
+            object_name="Cube1",
+            frame_start=1,
+            frame_end=5,
+            scale=1.0,
+            offset=10.0,
+        )
+        assert scoped["success"] is True, scoped.get("error")
+        assert scoped["context"]["changed_count"] == 2
+        assert [p.co.x for p in c1_curve.keyframe_points] == [11.0, 15.0]
+        assert [p.co.x for p in c2_curve.keyframe_points] == [1.0, 5.0]
+
+        explicit = _call(
+            "retime_animation",
+            bpy,
+            object_name="Cube1",
+            action_name="Shared",
+            frame_start=1,
+            frame_end=5,
+            scale=1.0,
+            offset=20.0,
+        )
+        assert explicit["success"] is True, explicit.get("error")
+        assert explicit["context"]["changed_count"] == 2
+        assert [p.co.x for p in c1_curve.keyframe_points] == [11.0, 15.0]
+        assert [p.co.x for p in c2_curve.keyframe_points] == [21.0, 25.0]
+
+    def test_rejects_keyframe_collision_and_reads_back_after_update_resorts(self):
+        curve = _FcurveEx("location", 0, [1.0, 10.0])
+
+        def _sorting_update():
+            # Real Blender's FCurve.update() sorts BezTriple coordinates in place.
+            coords = sorted((p.co.x, p.co.y) for p in curve.keyframe_points)
+            for pt, (fx, fy) in zip(curve.keyframe_points, coords):
+                pt.co.x = fx
+                pt.co.y = fy
+
+        curve.update = _sorting_update
+        action = _ActionEx("Walk", [curve])
+        obj = _make_object("Cube", _animation_data(action=action))
+        bpy = _bpy_ex(obj, actions=[action])
+
+        collided = _call(
+            "retime_animation",
+            bpy,
+            object_name="Cube",
+            frame_start=1,
+            frame_end=1,
+            scale=1.0,
+            offset=9.0,
+        )
+        assert collided["success"] is False
+        assert "collision" in collided["message"].lower()
+        assert [p.co.x for p in curve.keyframe_points] == [1.0, 10.0]
+
+        moved_past = _call(
+            "retime_animation",
+            bpy,
+            object_name="Cube",
+            frame_start=1,
+            frame_end=1,
+            scale=1.0,
+            offset=14.0,
+        )
+        assert moved_past["success"] is True, moved_past.get("error")
+        assert [p.co.x for p in curve.keyframe_points] == [10.0, 15.0]
+        assert moved_past["context"]["readback"] == [{"data_path": "location", "array_index": 0, "frame": 15.0}]
 
     def test_rejects_invalid_bounds(self):
         obj = _make_object("Cube", _animation_data())

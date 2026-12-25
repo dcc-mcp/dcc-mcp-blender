@@ -132,20 +132,29 @@ Action ownership, keyframe edits, and NLA strip edits are separate contracts:
 | `inspect_animation_dependencies` | Read timeline ranges, markers, drivers, and Action users |
 | `retime_animation` | Scale or offset keyframes inside a bounded frame range with readback |
 
-Every one of these tools returns data-block user counts plus the object's active
-Action and NLA state. Check `users` before calling `manage_animation_action` with
-`operation="remove"`: a shared Action with `users > 0` or `use_fake_user=True` is
-refused rather than deleted. To clean up an orphan safely, unassign or clear the
-owning animation data first, then remove the zero-user Action. `manage_animation_data`
-with `operation="clear"` detaches the Action and drops NLA tracks but never
-deletes Action data-blocks.
+All seven tools report Action user counts (`users`). Object-scoped tools
+(`manage_animation_action`, `set_nla_track`, `manage_animation_data`,
+`inspect_animation_dependencies`, and `retime_animation`) also return the target
+object's active Action, assigned slot, and NLA track state; Action-only curve
+tools (`inspect_animation_fcurves` and `set_action_fcurve_modifier`) inspect or
+edit an Action directly without `object_name` — call
+`inspect_animation_dependencies(object_name=...)` first when you need to confirm
+which data-blocks share that Action. Check `users` before calling
+`manage_animation_action` with `operation="remove"`: a shared Action with
+`users > 0` or `use_fake_user=True` is refused rather than deleted. To clean up
+an orphan safely, unassign or clear the owning animation data first, then remove
+the zero-user Action. `manage_animation_data` with `operation="clear"` detaches
+the Action and drops NLA tracks but never deletes Action data-blocks.
 
 Blender 4.4+ layered Actions can be shared across data-blocks through slots:
-`manage_animation_action(operation="assign")` selects the matching Action slot
-for the object's ID type, and `inspect_animation_fcurves` / `retime_animation`
-read channelbags across `action.layers[].strips[].channelbags[].fcurves` when
-`Action.fcurves` is absent (Blender 5.x). `slot_identifier` restricts curve
-inspection and modifier edits to one slot.
+`manage_animation_action(operation="assign")` preserves an existing compatible
+slot on the target Action and otherwise selects a matching Action slot for the
+object's ID type. `inspect_animation_fcurves` traverses channelbags across
+`action.layers[].strips[].channelbags[].fcurves` on both Blender 4.4+/4.5 LTS
+and 5.x; `retime_animation` defaults to the target object's assigned
+`action_slot` and retimes every slot only when `action_name` is passed
+explicitly. `slot_identifier` restricts curve inspection and modifier edits to
+one slot.
 
 F-curve modifiers differ across Blender versions: `mode` (`blend_mode`) and
 `value` are legacy fields, so on hosts that no longer expose them the modifier
@@ -153,8 +162,10 @@ tool returns an explicit error rather than silently ignoring them; `muted` and
 `CYCLES` looping work on both legacy and layered Actions.
 
 `set_nla_track` can mute, solo, and reorder tracks. Blender 5.x removed
-`NlaTracks.move`, so reordering there rebuilds the track stack by name while
-keeping every track's name and strips intact.
+`NlaTracks.move`, so reordering there rebuilds the track stack from a validated
+snapshot while preserving track flags and CLIP strip bounds; strips carrying
+strip-owned F-curves or modifiers are refused upfront rather than dropped.
 
-`retime_animation` changes explicit keyframe coordinates only; it does not
-rescale NLA strip bounds. Use `set_nla_strip` for strip timing.
+`retime_animation` changes explicit keyframe coordinates only (rejecting moves
+that would collide with another keyframe on the same curve); it does not rescale
+NLA strip bounds. Use `set_nla_strip` for strip timing.

@@ -196,34 +196,79 @@ class TestAnimationDataE2E:
         base_track = obj.animation_data.nla_tracks["Base"]
         base_track.lock = True
         base_strip = base_track.strips[0]
+        base_strip.name = "Custom Base Strip"
         base_strip.use_reverse = True
         base_strip.use_auto_blend = True
-        muted_track = self._skill("set_nla_track").set_nla_track(
-            object_name=obj.name, track_name="Base", muted=True, move_to_index=1
-        )
+        base_strip.frame_start = 1.0
+        base_strip.frame_end = 2.4
+        second_base = base_track.strips.new("Adjacent Float Strip", 3, action)
+        second_base.frame_start = 2.5
+        second_base.frame_end = 4.0
+
+        # Snapshot expected values into plain Python dicts before set_nla_track:
+        # rebuilding the stack frees the original NlaStrip C structs.
+        expected_first = {
+            "name": str(base_strip.name),
+            "frame_start": float(base_strip.frame_start),
+            "frame_end": float(base_strip.frame_end),
+            "blend_type": str(base_strip.blend_type),
+            "influence": float(base_strip.influence),
+            "mute": bool(base_strip.mute),
+        }
+        expected_second = {
+            "name": str(second_base.name),
+            "frame_start": float(second_base.frame_start),
+            "frame_end": float(second_base.frame_end),
+        }
+
+        set_track = self._skill("set_nla_track")
+        bad_move = set_track.set_nla_track(object_name=obj.name, track_name="Base", muted=True, move_to_index=99)
+        assert bad_move["success"] is False
+        assert obj.animation_data.nla_tracks["Base"].mute is False
+
+        muted_track = set_track.set_nla_track(object_name=obj.name, track_name="Base", muted=True, move_to_index=1)
         assert muted_track["success"] is True, muted_track.get("error")
         assert obj.animation_data.nla_tracks["Base"].mute is True
         assert [t.name for t in obj.animation_data.nla_tracks] == ["Overlay", "Base"]
         assert len(obj.animation_data.nla_tracks["Overlay"].strips) == 1
-        assert len(obj.animation_data.nla_tracks["Base"].strips) == 1
+        assert len(obj.animation_data.nla_tracks["Base"].strips) == 2
 
         # Reorder fidelity: every track flag and strip property survives rebuild.
         rebuilt_base = obj.animation_data.nla_tracks["Base"]
         assert rebuilt_base.mute is True
         assert rebuilt_base.lock is True
         rebuilt_strip = rebuilt_base.strips[0]
-        assert rebuilt_strip.name == base_strip.name
+        assert rebuilt_strip.name == expected_first["name"]
         assert rebuilt_strip.action == action
-        assert rebuilt_strip.frame_start == pytest.approx(base_strip.frame_start)
-        assert rebuilt_strip.blend_type == base_strip.blend_type
-        assert rebuilt_strip.influence == pytest.approx(base_strip.influence)
-        assert rebuilt_strip.mute == base_strip.mute
+        assert rebuilt_strip.frame_start == pytest.approx(expected_first["frame_start"])
+        assert rebuilt_strip.frame_end == pytest.approx(expected_first["frame_end"])
+        assert rebuilt_strip.blend_type == expected_first["blend_type"]
+        assert rebuilt_strip.influence == pytest.approx(expected_first["influence"])
+        assert rebuilt_strip.mute is expected_first["mute"]
         assert rebuilt_strip.use_reverse is True
         assert rebuilt_strip.use_auto_blend is True
+        rebuilt_second = rebuilt_base.strips[1]
+        assert rebuilt_second.name == expected_second["name"]
+        assert rebuilt_second.frame_start == pytest.approx(expected_second["frame_start"])
+        assert rebuilt_second.frame_end == pytest.approx(expected_second["frame_end"])
         overlay_strip = obj.animation_data.nla_tracks["Overlay"].strips[0]
         assert overlay_strip.blend_type == "ADD"
         assert overlay_strip.influence == pytest.approx(0.25)
         assert overlay_strip.mute is True
+
+        # Strip-owned animated influence must not be silently wiped on hosts
+        # without NlaTracks.move (Blender 5.x).
+        if not callable(getattr(obj.animation_data.nla_tracks, "move", None)):
+            overlay_strip.use_animated_influence = True
+            overlay_strip.influence = 0.2
+            overlay_strip.keyframe_insert(data_path="influence", frame=1)
+            overlay_strip.influence = 0.9
+            overlay_strip.keyframe_insert(data_path="influence", frame=5)
+            refused = set_track.set_nla_track(object_name=obj.name, track_name="Overlay", is_solo=True, move_to_index=1)
+            assert refused["success"] is False
+            assert obj.animation_data.nla_tracks["Overlay"].is_solo is False
+            assert [t.name for t in obj.animation_data.nla_tracks] == ["Overlay", "Base"]
+            assert len(obj.animation_data.nla_tracks["Overlay"].strips[0].fcurves[0].keyframe_points) == 2
 
     def test_markers_dependencies_and_animation_data_create(self):
         obj = _cube()
@@ -243,3 +288,117 @@ class TestAnimationDataE2E:
         assert created["success"] is True, created.get("error")
         assert created["context"]["has_animation_data"] is True
         assert obj.animation_data is not None
+
+    def test_shared_layered_slots_collision_guard_and_atomic_modifiers(self):
+        cube1 = _cube("Cube1")
+        cube2 = _cube("Cube2")
+        shared = bpy.data.actions.new("SharedLayered")
+        cube1.animation_data_create()
+        cube1.animation_data.action = shared
+        cube2.animation_data_create()
+        cube2.animation_data.action = shared
+
+        slots = getattr(shared, "slots", None)
+        if slots is not None and callable(getattr(slots, "new", None)):
+            if cube1.animation_data.action_slot is None:
+                cube1.animation_data.action_slot = slots.new(id_type="OBJECT", name="Cube1")
+            slot2 = slots.new(id_type="OBJECT", name="Cube2")
+            cube2.animation_data.action_slot = slot2
+            slot2_id = slot2.identifier
+
+            cube1.location = (0.0, 0.0, 0.0)
+            cube1.keyframe_insert(data_path="location", index=0, frame=1)
+            cube1.location = (4.0, 0.0, 0.0)
+            cube1.keyframe_insert(data_path="location", index=0, frame=10)
+
+            cube2.location = (1.0, 0.0, 0.0)
+            cube2.keyframe_insert(data_path="location", index=0, frame=1)
+            cube2.location = (5.0, 0.0, 0.0)
+            cube2.keyframe_insert(data_path="location", index=0, frame=10)
+
+            # Re-assigning the same shared Action must preserve Cube2's second slot.
+            manage = self._skill("manage_animation_action")
+            reassigned = manage.manage_animation_action(
+                operation="assign", action_name=shared.name, object_name=cube2.name
+            )
+            assert reassigned["success"] is True, reassigned.get("error")
+            assert cube2.animation_data.action_slot.identifier == slot2_id
+
+            inspect = self._skill("inspect_animation_fcurves")
+            all_slots = inspect.inspect_animation_fcurves(action_name=shared.name, include_keyframes=True)
+            assert all_slots["success"] is True, all_slots.get("error")
+            assert all_slots["context"]["count"] == 2
+
+            # Object-scoped retiming only moves Cube1's assigned slot.
+            retime = self._skill("retime_animation")
+            retimed_c1 = retime.retime_animation(
+                object_name=cube1.name, frame_start=1, frame_end=10, scale=1.0, offset=20.0
+            )
+            assert retimed_c1["success"] is True, retimed_c1.get("error")
+            assert retimed_c1["context"]["changed_count"] == 2
+            c2_after = inspect.inspect_animation_fcurves(
+                action_name=shared.name, slot_identifier=slot2_id, include_keyframes=True
+            )
+            assert [k["frame"] for k in c2_after["context"]["fcurves"][0]["keyframes"]] == [
+                pytest.approx(1.0),
+                pytest.approx(10.0),
+            ]
+
+            # Keyframe collision guard prevents FCurve.update() from merging keys.
+            collided = retime.retime_animation(
+                object_name=cube2.name, frame_start=1, frame_end=1, scale=1.0, offset=9.0
+            )
+            assert collided["success"] is False
+            assert "collision" in collided["message"].lower()
+            c2_intact = inspect.inspect_animation_fcurves(
+                action_name=shared.name, slot_identifier=slot2_id, include_keyframes=True
+            )
+            assert len(c2_intact["context"]["fcurves"][0]["keyframes"]) == 2
+
+            # Moving frame 1 past frame 10 triggers BezTriple sorting; readback must
+            # report the moved frame (15.0), not the stationary frame (10.0).
+            sorted_move = retime.retime_animation(
+                object_name=cube2.name, frame_start=1, frame_end=1, scale=1.0, offset=14.0
+            )
+            assert sorted_move["success"] is True, sorted_move.get("error")
+            assert sorted_move["context"]["readback"][0]["frame"] == pytest.approx(15.0)
+
+        # Multi-curve modifier removal must pre-check every target curve before mutating.
+        cube1.keyframe_insert(data_path="location", index=1, frame=1)
+        modifier = self._skill("set_action_fcurve_modifier")
+        slot1_id = getattr(cube1.animation_data.action_slot, "identifier", None)
+        assert (
+            modifier.set_action_fcurve_modifier(
+                action_name=shared.name,
+                operation="add",
+                data_path="location",
+                array_index=0,
+                modifier_type="CYCLES",
+                slot_identifier=slot1_id,
+            )["success"]
+            is True
+        )
+        assert (
+            modifier.set_action_fcurve_modifier(
+                action_name=shared.name,
+                operation="add",
+                data_path="location",
+                array_index=0,
+                modifier_type="NOISE",
+                slot_identifier=slot1_id,
+            )["success"]
+            is True
+        )
+        atomic_fail = modifier.set_action_fcurve_modifier(
+            action_name=shared.name,
+            operation="remove",
+            data_path="location",
+            modifier_index=0,
+            slot_identifier=slot1_id,
+        )
+        assert atomic_fail["success"] is False
+        inspect = self._skill("inspect_animation_fcurves")
+        x_curve = inspect.inspect_animation_fcurves(
+            action_name=shared.name, data_path="location", array_index=0, slot_identifier=slot1_id
+        )
+        assert [m["type"] for m in x_curve["context"]["fcurves"][0]["modifiers"]] == ["CYCLES", "NOISE"]
