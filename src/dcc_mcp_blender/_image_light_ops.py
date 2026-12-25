@@ -448,6 +448,27 @@ def _validate_image_color(value: Any, label: str = "color") -> Tuple[Optional[Li
     return rgba, None
 
 
+def _allowed_image_sources(image: Any) -> set:
+    """Return valid ``image.source`` values for this specific image datablock."""
+    current = str(getattr(image, "source", "") or "").upper()
+    if current == "VIEWER":
+        return {"VIEWER"}
+    bl_rna = getattr(image, "bl_rna", None)
+    props = getattr(bl_rna, "properties", None) if bl_rna is not None else None
+    getter = getattr(props, "get", None) if props is not None else None
+    rna_prop = getter("source") if callable(getter) else None
+    enum_items = getattr(rna_prop, "enum_items", None) if rna_prop is not None else None
+    if enum_items:
+        allowed = {str(getattr(item, "identifier", "")).upper() for item in enum_items}
+        allowed.discard("")
+        allowed.discard("VIEWER")
+        if allowed:
+            return allowed
+    allowed = set(_VALID_IMAGE_SOURCES)
+    allowed.discard("VIEWER")
+    return allowed
+
+
 def _validate_positive_dim(value: Any, label: str) -> Tuple[Optional[int], Optional[dict]]:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         return None, skill_error(f"Invalid {label}", f"{label} must be a positive integer.")
@@ -591,7 +612,7 @@ def create_generated_image(
             applied["generated_type"] = getattr(image, "generated_type", gen_type)
         if rgba is not None and hasattr(image, "generated_color"):
             image.generated_color = rgba
-            applied["generated_color"] = list(rgba)
+            applied["generated_color"] = list(getattr(image, "generated_color", rgba))
         if wanted_alpha_mode is not None:
             if hasattr(image, "alpha_mode"):
                 image.alpha_mode = wanted_alpha_mode
@@ -703,6 +724,15 @@ def configure_image(
         image, error = _resolve_image(bpy, image_name)
         if error:
             return error
+
+        if wanted_source is not None:
+            allowed_sources = _allowed_image_sources(image)
+            if wanted_source not in allowed_sources:
+                current_source = getattr(image, "source", None)
+                return skill_error(
+                    f"Unsupported image source transition: {current_source} -> {wanted_source}",
+                    f"Image '{image_name}' allows sources: {', '.join(sorted(allowed_sources))}.",
+                )
 
         applied: Dict[str, Any] = {}
         skipped: List[str] = []

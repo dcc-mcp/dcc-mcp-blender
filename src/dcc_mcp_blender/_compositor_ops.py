@@ -335,6 +335,8 @@ def _ensure_output_socket(tree: Any) -> None:
 
 def _group_output_input(tree: Any, node: Any) -> Any:
     outputs = [item for item in tree.interface.items_tree if getattr(item, "in_out", None) == "OUTPUT"]
+    if not outputs:
+        return None
     return _get_socket(node.inputs, outputs[0].identifier) or _get_socket(node.inputs, outputs[0].name)
 
 
@@ -997,6 +999,60 @@ def _is_compositor_tree_group(group: Any) -> bool:
     return _node_group_type(group) in {"CompositorNodeTree", "COMPOSITING"}
 
 
+def _json_safe_value(value: Any) -> Any:
+    """Convert Blender array/mathutils readbacks into JSON-serializable values."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    if isinstance(value, dict):
+        return {str(k): _json_safe_value(v) for k, v in value.items()}
+    if isinstance(value, Sequence):
+        return [_json_safe_value(item) for item in value]
+    try:
+        iterator = iter(value)
+    except TypeError:
+        return repr(value)
+    return [_json_safe_value(item) for item in iterator]
+
+
+def _scene_using_root_tree(bpy: Any, group: Any, *, exclude_tree: Any = None) -> str | None:
+    """Return the name of a scene that uses *group* as its root compositor tree."""
+    if group is None or group is exclude_tree:
+        return None
+    for scene in _iter_collection(getattr(getattr(bpy, "data", None), "scenes", [])):
+        try:
+            tree = compositor_tree(bpy, scene)
+        except ValueError:
+            continue
+        if tree is group:
+            return getattr(scene, "name", "<unknown>")
+    return None
+
+
+def _primary_output_links(node_tree: Any, node: Any, incoming: list) -> list:
+    """Filter incoming links to the node's primary compositor output socket."""
+    bl_idname = _node_type(node)
+    if bl_idname == "NodeGroupOutput":
+        interface = getattr(node_tree, "interface", None)
+        primary = _group_output_input(node_tree, node) if interface is not None else None
+    else:
+        primary = _get_socket(getattr(node, "inputs", ()), "Image")
+    if primary is None:
+        return []
+    primary_ident = getattr(primary, "identifier", None)
+    primary_name = getattr(primary, "name", None)
+    matched = []
+    for item in incoming:
+        link_ident = item.get("to_socket_identifier")
+        if primary_ident and link_ident:
+            if link_ident == primary_ident:
+                matched.append(item)
+        elif primary_name and item.get("to_socket") == primary_name:
+            matched.append(item)
+    return matched
+
+
 def _group_contains_tree(root: Any, target: Any, visited: set | None = None) -> bool:
     """Return True if *root* is *target* or transitively references *target*."""
     if root is None or target is None:
@@ -1186,6 +1242,7 @@ def get_compositor_summary(scene_name: str | None = None) -> dict:
                 output_nodes.append(entry)
                 if bl_idname in _ACTIVE_OUTPUT_TYPES and is_active:
                     has_active_output = True
+                    primary_incoming = _primary_output_links(node_tree, node, incoming)
                     if muted:
                         issues.append(
                             {
@@ -1195,22 +1252,22 @@ def get_compositor_summary(scene_name: str | None = None) -> dict:
                                 "message": f"Active output node '{name}' is muted.",
                             }
                         )
-                    if not incoming:
+                    if not primary_incoming:
                         issues.append(
                             {
                                 "code": "unlinked_output",
                                 "severity": "warning",
                                 "node": name,
-                                "message": f"Active output node '{name}' has no incoming link.",
+                                "message": f"Active output node '{name}' has no incoming link on its primary output socket.",
                             }
                         )
-                    elif all(item["is_muted"] for item in incoming):
+                    elif all(item["is_muted"] for item in primary_incoming):
                         issues.append(
                             {
                                 "code": "muted_output_link",
                                 "severity": "warning",
                                 "node": name,
-                                "message": f"All incoming links to active output node '{name}' are muted.",
+                                "message": f"All incoming links to the primary output socket of '{name}' are muted.",
                             }
                         )
 
@@ -1290,12 +1347,14 @@ def configure_compositor_node(
     try:
         import bpy
 
-        node_tree, resolved, error = _resolve_compositor_tree(bpy, scene_name, ensure=True, write=True)
+        node_tree, resolved, error = _resolve_compositor_tree(bpy, scene_name, write=True)
         if error:
             return error
         node = _collection_get(node_tree.nodes, str(node_name))
         if node is None:
             return skill_error(f"Node not found: {node_name}", f"No compositor node named '{node_name}'.")
+
+        rna_props = getattr(getattr(node, "bl_rna", None), "properties", None)
 
         # Preflight every property before mutating anything on the node.
         staged: list = []
@@ -1325,6 +1384,12 @@ def configure_compositor_node(
                 return skill_error(
                     f"Unknown property: {key}",
                     f"Compositor node '{node_name}' ({_node_type(node)}) has no property '{key}'.",
+                )
+            rna_prop = _collection_get(rna_props, key) if rna_props is not None else None
+            if rna_prop is not None and getattr(rna_prop, "is_readonly", False):
+                return skill_error(
+                    f"Property is read-only: {key}",
+                    f"Compositor node '{node_name}' ({_node_type(node)}) property '{key}' is read-only.",
                 )
             if key == "scene":
                 if raw_value is None:
@@ -1369,6 +1434,12 @@ def configure_compositor_node(
                             "Cyclic compositor node group",
                             f"Assigning '{raw_value}' would introduce a cycle in the compositor tree.",
                         )
+                    owner_scene = _scene_using_root_tree(bpy, target_group, exclude_tree=node_tree)
+                    if owner_scene is not None:
+                        return skill_error(
+                            "Cannot assign scene compositor tree as node group",
+                            f"Node group '{raw_value}' is the root compositor tree of scene '{owner_scene}'.",
+                        )
                     staged.append((key, target_group))
                 continue
             if key == "mute":
@@ -1376,18 +1447,50 @@ def configure_compositor_node(
                     return skill_error("Invalid mute value", "mute must be a boolean.")
                 staged.append((key, raw_value))
                 continue
+            if rna_prop is not None:
+                prop_type = getattr(rna_prop, "type", None)
+                if prop_type == "BOOLEAN" and not isinstance(raw_value, bool):
+                    return skill_error(f"Invalid boolean value for {key}", f"'{key}' must be a boolean.")
+                if prop_type == "ENUM":
+                    if not isinstance(raw_value, str):
+                        return skill_error(f"Invalid enum value for {key}", f"'{key}' must be a string identifier.")
+                    enum_items = _iter_collection(getattr(rna_prop, "enum_items", None))
+                    if enum_items:
+                        valid_ids = {getattr(item, "identifier", None) for item in enum_items}
+                        valid_ids.discard(None)
+                        if valid_ids and raw_value not in valid_ids:
+                            return skill_error(
+                                f"Invalid enum value for {key}: {raw_value}",
+                                f"Allowed values for '{key}': {', '.join(sorted(valid_ids))}.",
+                            )
             staged.append((key, raw_value))
 
+        previous: list = []
         applied = {}
-        for key, value in staged:
-            setattr(node, key, value)
-            actual = getattr(node, key)
-            if key in {"scene", "image", "node_tree"}:
-                applied[key] = getattr(actual, "name", None) if actual is not None else None
-            elif key == "location":
-                applied[key] = list(actual)
-            else:
-                applied[key] = actual
+        try:
+            for key, value in staged:
+                before = getattr(node, key)
+                if key not in {"scene", "image", "node_tree"} and not isinstance(
+                    before, (bool, int, float, str, bytes, type(None))
+                ):
+                    try:
+                        before = tuple(before)
+                    except TypeError:
+                        pass
+                previous.append((key, before))
+                setattr(node, key, value)
+                actual = getattr(node, key)
+                if key in {"scene", "image", "node_tree"}:
+                    applied[key] = getattr(actual, "name", None) if actual is not None else None
+                else:
+                    applied[key] = _json_safe_value(actual)
+        except Exception:
+            for prev_key, prev_value in reversed(previous):
+                try:
+                    setattr(node, prev_key, prev_value)
+                except Exception:
+                    pass
+            raise
 
         return skill_success(
             f"Configured {len(applied)} propert(ies) on {node_name}",
@@ -1487,7 +1590,9 @@ def list_compositor_node_groups(scene_name: str | None = None) -> dict:
         import bpy
 
         active_tree = None
-        scene, _scene_err = _resolve_scene(bpy, scene_name)
+        scene, scene_err = _resolve_scene(bpy, scene_name)
+        if scene_err and scene_name:
+            return scene_err
         if scene is not None:
             try:
                 active_tree = compositor_tree(bpy, scene)
@@ -1559,7 +1664,7 @@ def create_compositor_node_group(
 
         target_node = None
         if assign_to_node:
-            scene_tree, _resolved, error = _resolve_compositor_tree(bpy, scene_name, ensure=True, write=True)
+            scene_tree, _resolved, error = _resolve_compositor_tree(bpy, scene_name, write=True)
             if error:
                 return error
             target_node = _collection_get(scene_tree.nodes, str(assign_to_node))
@@ -1575,24 +1680,39 @@ def create_compositor_node_group(
                 )
 
         created_group = bpy.data.node_groups.new(group_name, "CompositorNodeTree")
+        created_inputs: list = []
+        created_outputs: list = []
         for sock_name, sock_type in input_specs:
-            _add_group_socket(created_group, sock_name, sock_type, "INPUT")
+            actual_name = _add_group_socket(created_group, sock_name, sock_type, "INPUT")
+            if actual_name is None:
+                raise RuntimeError(f"Could not create group input socket: {sock_name}")
+            created_inputs.append((sock_name, actual_name, sock_type))
         for sock_name, sock_type in output_specs:
-            _add_group_socket(created_group, sock_name, sock_type, "OUTPUT")
+            actual_name = _add_group_socket(created_group, sock_name, sock_type, "OUTPUT")
+            if actual_name is None:
+                raise RuntimeError(f"Could not create group output socket: {sock_name}")
+            created_outputs.append((sock_name, actual_name, sock_type))
 
         wired = False
         if passthrough:
-            group_in = _ensure_group_node(created_group, "NodeGroupInput", {"Group Input"})
-            group_out = _ensure_group_node(created_group, "NodeGroupOutput", {"Group Output"})
-            if group_in is not None and group_out is not None:
-                input_names = {item[0] for item in input_specs}
-                for out_name, _out_type in output_specs:
-                    if out_name in input_names:
-                        src = _get_socket(group_in.outputs, out_name)
-                        dst = _get_socket(group_out.inputs, out_name)
-                        if src is not None and dst is not None:
-                            created_group.links.new(src, dst)
-                            wired = True
+            inputs_by_key = {(req_name, sock_type): actual_name for req_name, actual_name, sock_type in created_inputs}
+            pairs = []
+            for req_name, out_actual, out_type in created_outputs:
+                in_actual = inputs_by_key.get((req_name, out_type))
+                if in_actual is not None:
+                    pairs.append((in_actual, out_actual))
+            if pairs:
+                group_in = _ensure_group_node(created_group, "NodeGroupInput", {"Group Input"})
+                group_out = _ensure_group_node(created_group, "NodeGroupOutput", {"Group Output"})
+                if group_in is None or group_out is None:
+                    raise RuntimeError("Could not create Group Input/Output nodes for passthrough wiring.")
+                for in_actual, out_actual in pairs:
+                    src = _get_socket(group_in.outputs, in_actual)
+                    dst = _get_socket(group_out.inputs, out_actual)
+                    if src is None or dst is None:
+                        raise RuntimeError(f"Could not resolve passthrough sockets '{in_actual}' -> '{out_actual}'.")
+                    created_group.links.new(src, dst)
+                wired = True
 
         assigned_node_name = None
         if target_node is not None:
@@ -1633,7 +1753,7 @@ def assign_compositor_node_group(
     try:
         import bpy
 
-        node_tree, resolved, error = _resolve_compositor_tree(bpy, scene_name, ensure=True, write=True)
+        node_tree, resolved, error = _resolve_compositor_tree(bpy, scene_name, write=True)
         if error:
             return error
         node = _collection_get(node_tree.nodes, str(node_name))
@@ -1656,6 +1776,12 @@ def assign_compositor_node_group(
             return skill_error(
                 "Cyclic compositor node group",
                 f"Assigning '{group_name}' would introduce a cycle in the compositor tree.",
+            )
+        owner_scene = _scene_using_root_tree(bpy, group, exclude_tree=node_tree)
+        if owner_scene is not None:
+            return skill_error(
+                "Cannot assign scene compositor tree as node group",
+                f"Node group '{group_name}' is the root compositor tree of scene '{owner_scene}'.",
             )
         node.node_tree = group
         assigned = getattr(node, "node_tree", None)

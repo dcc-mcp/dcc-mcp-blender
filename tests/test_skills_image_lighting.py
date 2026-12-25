@@ -825,3 +825,68 @@ def test_configure_image_updates_and_reports_not_applied():
     assert ok["context"]["applied"]["generated_width"] == 512
     assert ok["context"]["applied"]["generated_height"] == 256
     assert ok["context"]["applied"]["use_generated_float"] is True
+
+
+def test_configure_image_rejects_invalid_viewer_source_atomically():
+    file_img = _make_detailed_image(name="FileImg", filepath="/tmp/a.png", source="FILE")
+    viewer_img = _make_detailed_image(name="ViewerImg", filepath="", source="VIEWER")
+    bpy = _bpy_with_images(file_img, viewer_img)
+
+    bad = _call(LIBRARY, "configure_image", bpy, image_name="FileImg", alpha_mode="PREMUL", source="VIEWER")
+    assert bad["success"] is False
+    assert file_img.alpha_mode == "STRAIGHT"
+    assert file_img.source == "FILE"
+
+    bad_viewer = _call(LIBRARY, "configure_image", bpy, image_name="ViewerImg", alpha_mode="PREMUL", source="FILE")
+    assert bad_viewer["success"] is False
+    assert viewer_img.alpha_mode == "STRAIGHT"
+    assert viewer_img.source == "VIEWER"
+
+    ok_viewer = _call(LIBRARY, "configure_image", bpy, image_name="ViewerImg", alpha_mode="PREMUL", source="VIEWER")
+    assert ok_viewer["success"] is True
+    assert viewer_img.alpha_mode == "PREMUL"
+
+
+def test_create_generated_image_reads_back_generated_color():
+    bpy = _bpy_with_images()
+
+    class _ClampingColorImage:
+        def __init__(self, name, width, height, alpha=True, float_buffer=False):
+            self.name = name
+            self.filepath = ""
+            self.filepath_raw = ""
+            self.size = (width, height)
+            self.source = "GENERATED"
+            self.packed_file = None
+            self.is_dirty = False
+            self.has_data = False
+            self.alpha_mode = "STRAIGHT"
+            self.colorspace_settings = SimpleNamespace(name="sRGB")
+            self.file_format = "PNG"
+            self.depth = 32
+            self.channels = 4
+            self.users = 1
+            self.tiles = ()
+            self.generated_type = "BLANK"
+            self.generated_width = width
+            self.generated_height = height
+            self._generated_color = [0.0, 0.0, 0.0, 1.0]
+            self.use_generated_float = float_buffer
+
+        @property
+        def generated_color(self):
+            return self._generated_color
+
+        @generated_color.setter
+        def generated_color(self, value):
+            self._generated_color = [min(1.0, max(0.0, float(v))) for v in value]
+
+    def _new_image(name, width, height, alpha=True, float_buffer=False):
+        img = _ClampingColorImage(name, width, height, alpha=alpha, float_buffer=float_buffer)
+        bpy.data.images.append(img)
+        return img
+
+    bpy.data.images.new = MagicMock(side_effect=_new_image)
+    res = _call(LIBRARY, "create_generated_image", bpy, name="Clamped", width=16, height=16, color=[1.5, -0.5, 0.25])
+    assert res["success"] is True
+    assert res["context"]["applied"]["generated_color"] == [1.0, 0.0, 0.25, 1.0]

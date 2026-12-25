@@ -526,6 +526,7 @@ tools:
         source:
           type: string
           enum: [FILE, SEQUENCE, MOVIE, GENERATED, VIEWER, TILED]
+          description: "Target image source. Normal images cannot switch to VIEWER, and existing VIEWER images permit only VIEWER."
         filepath:
           type: string
           minLength: 1

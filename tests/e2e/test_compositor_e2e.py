@@ -314,6 +314,22 @@ def test_native_compositor_summary_mute_group_and_image_processing(tmp_path):
     cfg = _ok(comp.configure_compositor_node("PlateIn", {"image": "CompPlate", "label": "Plate Input"}))
     assert cfg["applied"]["image"] == "CompPlate"
 
+    # Array-valued readbacks (e.g. ColorBalance.lift or node.color) must be JSON-serializable.
+    _ok(comp.create_compositor_node("color_balance", name="GradeBal"))
+    bal_cfg = _ok(comp.configure_compositor_node("GradeBal", {"color": [0.2, 0.4, 0.6]}))
+    assert len(bal_cfg["applied"]["color"]) == 3
+    json.dumps(bal_cfg)
+
+    # Read-only RNA property must fail before mutating sibling properties.
+    ro_fail = comp.configure_compositor_node("PlateIn", {"label": "ShouldNotStick", "dimensions": [1.0, 2.0]})
+    assert not ro_fail["success"]
+    assert _tree().nodes.get("PlateIn").label == "Plate Input"
+
+    # Invalid VIEWER source transition on a normal image must not mutate alpha_mode.
+    viewer_fail = img_ops.configure_image(image_name="CompPlate", alpha_mode="PREMUL", source="VIEWER")
+    assert not viewer_fail["success"]
+    assert bpy.data.images["CompPlate"].alpha_mode == "STRAIGHT"
+
     muted = _ok(comp.set_compositor_mute(muted=True, node_name="PlateIn"))
     assert muted["muted"] is True
     after_mute = _ok(comp.get_compositor_summary())
