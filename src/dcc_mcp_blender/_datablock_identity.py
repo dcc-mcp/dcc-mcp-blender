@@ -76,6 +76,7 @@ def detect_api_capabilities(bpy_mod: Any) -> Dict[str, Any]:
 
     ops = getattr(bpy_mod, "ops", None)
     ed_ops = getattr(ops, "ed", None)
+    has_custom_preview_op = ed_ops is not None and "lib_id_load_custom_preview" in dir(ed_ops)
     return {
         "blender_version": "{}.{}.{}".format(version[0], version[1], version[2]),
         "min_supported_met": version >= (3, 6, 0) if version != (0, 0, 0) else False,
@@ -88,7 +89,7 @@ def detect_api_capabilities(bpy_mod: Any) -> Dict[str, Any]:
         ),
         "asset_catalogs_available": version >= (3, 1, 0) if version != (0, 0, 0) else True,
         "asset_copyright_license_available": version >= (3, 6, 0) if version != (0, 0, 0) else True,
-        "custom_preview_operator_available": hasattr(ed_ops, "lib_id_load_custom_preview"),
+        "custom_preview_operator_available": has_custom_preview_op,
         "override_hierarchy_supported": version >= (3, 2, 0) if version != (0, 0, 0) else True,
         "system_override_flag_supported": version >= (3, 2, 0) if version != (0, 0, 0) else True,
         "override_resync_enforce_supported": version >= (3, 5, 0) if version != (0, 0, 0) else True,
@@ -143,8 +144,49 @@ def is_library_missing(bpy_mod: Any, lib: Any) -> Tuple[Optional[str], bool]:
     return resolved, not library_file_exists(resolved)
 
 
-def get_datablock(bpy_mod: Any, data_type: str, name: str) -> Tuple[Optional[str], Any, Optional[str]]:
-    """Look up ``bpy.data.<data_type>.get(name)``.
+def _library_matches(bpy_mod: Any, lib: Any, library_name: str) -> bool:
+    """Return True when *lib* matches a library name, raw filepath, or resolved path."""
+    if lib is None or not library_name:
+        return False
+    target = str(library_name).strip()
+    lib_name = getattr(lib, "name", "") or ""
+    raw_path = getattr(lib, "filepath", "") or ""
+    if target == lib_name or target == raw_path:
+        return True
+    resolved_lib = resolve_blend_path(bpy_mod, raw_path)
+    resolved_target = resolve_blend_path(bpy_mod, target)
+    if resolved_lib and resolved_target:
+        return os.path.normcase(resolved_lib) == os.path.normcase(resolved_target)
+    return False
+
+
+def find_datablocks_by_name(
+    container: Any,
+    name: str,
+) -> List[Any]:
+    """Return every data-block in *container* whose ``.name`` equals *name*."""
+    matches: List[Any] = []
+    for item in container:
+        if getattr(item, "name", None) == name:
+            matches.append(item)
+    return matches
+
+
+def get_datablock(
+    bpy_mod: Any,
+    data_type: str,
+    name: str,
+    *,
+    library_name: Optional[str] = None,
+    linked_only: bool = False,
+    local_only: bool = False,
+) -> Tuple[Optional[str], Any, Optional[str]]:
+    """Look up a data-block in ``bpy.data.<data_type>`` with library disambiguation.
+
+    In Blender, a linked data-block and a local/override data-block can share
+    the same ``.name``; ``container.get(name)`` silently prefers the local one.
+    Pass ``library_name``, ``linked_only=True``, or ``local_only=True`` to
+    resolve the intended identity unambiguously.
 
     Returns ``(normalized_type, datablock, error_message)``.
     """
@@ -162,6 +204,49 @@ def get_datablock(bpy_mod: Any, data_type: str, name: str) -> Tuple[Optional[str
     container = getattr(getattr(bpy_mod, "data", None), dtype, None)
     if container is None:
         return dtype, None, "bpy.data.{} is not available on this Blender host.".format(dtype)
+
+    if library_name:
+        matches = [
+            item
+            for item in find_datablocks_by_name(container, name)
+            if _library_matches(bpy_mod, getattr(item, "library", None), library_name)
+        ]
+        if not matches:
+            return dtype, None, "No linked {} named '{}' from library '{}'.".format(dtype, name, library_name)
+        if len(matches) > 1:
+            return dtype, None, "Multiple {} named '{}' matched library '{}'.".format(dtype, name, library_name)
+        return dtype, matches[0], None
+
+    if linked_only:
+        linked_matches = [
+            item for item in find_datablocks_by_name(container, name) if getattr(item, "library", None) is not None
+        ]
+        if len(linked_matches) == 1:
+            return dtype, linked_matches[0], None
+        if len(linked_matches) > 1:
+            lib_names = sorted({getattr(item.library, "name", "") for item in linked_matches})
+            return (
+                dtype,
+                None,
+                "Multiple linked {} named '{}' exist (libraries: {}); pass library_name.".format(
+                    dtype, name, ", ".join(lib_names)
+                ),
+            )
+        # Fall back to single local entry only when explicitly inspected? No:
+        # return None with clear message so callers distinguish missing linked ID.
+        local_matches = find_datablocks_by_name(container, name)
+        if local_matches:
+            return dtype, local_matches[0], None
+        return dtype, None, "No {} data-block named '{}'.".format(dtype, name)
+
+    if local_only:
+        local_matches = [
+            item for item in find_datablocks_by_name(container, name) if getattr(item, "library", None) is None
+        ]
+        if local_matches:
+            return dtype, local_matches[0], None
+        return dtype, None, "No local {} data-block named '{}'.".format(dtype, name)
+
     item = container.get(name)
     if item is None:
         return dtype, None, "No {} data-block named '{}'.".format(dtype, name)

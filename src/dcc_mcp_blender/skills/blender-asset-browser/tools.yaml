@@ -167,8 +167,7 @@ tools:
           type: string
         catalog_id:
           type: string
-        catalog_simple_name:
-          type: string
+          description: Catalog UUID from blender_assets.cats.txt (Blender derives catalog_simple_name read-only from this ID).
         tags:
           type: array
           items:
@@ -214,8 +213,7 @@ tools:
           type: string
         catalog_id:
           type: string
-        catalog_simple_name:
-          type: string
+          description: Catalog UUID from blender_assets.cats.txt (Blender derives catalog_simple_name read-only from this ID).
         add_tags:
           type: array
           items:

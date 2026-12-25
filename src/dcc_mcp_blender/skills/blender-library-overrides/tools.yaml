@@ -88,6 +88,10 @@ tools:
         scene_name:
           type: string
           minLength: 1
+        library_name:
+          type: string
+          minLength: 1
+          description: Optional source library name or filepath to disambiguate same-name linked data-blocks.
     output_schema: *override_result_schema
     read_only: false
     destructive: false
@@ -222,6 +226,10 @@ tools:
         clear_asset_data:
           type: boolean
           default: false
+        library_name:
+          type: string
+          minLength: 1
+          description: Optional source library name or filepath to disambiguate same-name linked data-blocks.
     output_schema: *override_result_schema
     read_only: false
     destructive: true
@@ -264,6 +272,10 @@ tools:
         create_override:
           type: boolean
           default: false
+        library_name:
+          type: string
+          minLength: 1
+          description: Optional source library name or filepath to disambiguate same-name linked collections.
     output_schema: *override_result_schema
     read_only: false
     destructive: false

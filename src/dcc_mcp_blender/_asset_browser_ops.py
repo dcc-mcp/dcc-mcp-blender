@@ -182,6 +182,72 @@ def _read_asset_data_dict(datablock: Any) -> Dict[str, Any]:
     }
 
 
+def _is_rna_property_readonly(obj: Any, attr: str) -> bool:
+    """Return True when Blender RNA metadata marks *attr* as read-only."""
+    bl_rna = getattr(obj, "bl_rna", None)
+    props = getattr(bl_rna, "properties", None)
+    if props is None or not hasattr(props, "get"):
+        return False
+    prop = props.get(attr)
+    return bool(getattr(prop, "is_readonly", False)) if prop is not None else False
+
+
+def _has_custom_preview_operator(bpy_mod: Any) -> Tuple[Any, bool]:
+    """Return ``(operator_callable_or_none, available)`` using ``dir(bpy.ops.ed)``."""
+    ed_ops = getattr(getattr(bpy_mod, "ops", None), "ed", None)
+    if ed_ops is None or "lib_id_load_custom_preview" not in dir(ed_ops):
+        return None, False
+    op = getattr(ed_ops, "lib_id_load_custom_preview", None)
+    return op, callable(op)
+
+
+def _validate_asset_metadata_updates(
+    bpy_mod: Any,
+    datablock: Any,
+    *,
+    description: Optional[str] = None,
+    author: Optional[str] = None,
+    copyright_text: Optional[str] = None,
+    license_text: Optional[str] = None,
+    catalog_id: Optional[str] = None,
+    add_tags: Optional[List[str]] = None,
+    remove_tags: Optional[List[str]] = None,
+    preview_filepath: Optional[str] = None,
+) -> Optional[str]:
+    """Validate metadata arguments before mutating the data-block (including pre-mark)."""
+    asset_data = getattr(datablock, "asset_data", None)
+    scalar_updates: List[Tuple[str, str, Any]] = [
+        ("description", "description", description),
+        ("author", "author", author),
+        ("copyright", "copyright", copyright_text),
+        ("license", "license", license_text),
+        ("catalog_id", "catalog_id", catalog_id),
+    ]
+    if asset_data is not None:
+        for label, attr, value in scalar_updates:
+            if value is None:
+                continue
+            if not hasattr(asset_data, attr):
+                return "Asset metadata field '{}' is unavailable in Blender {}.".format(
+                    label, format_blender_version(bpy_mod)
+                )
+            if _is_rna_property_readonly(asset_data, attr):
+                return "Asset metadata field '{}' is read-only in Blender {}.".format(
+                    label, format_blender_version(bpy_mod)
+                )
+        tags_container = getattr(asset_data, "tags", None)
+        if add_tags and (tags_container is None or not hasattr(tags_container, "new")):
+            return "Asset tags API is unavailable on this Blender host."
+        if remove_tags and (tags_container is None or not hasattr(tags_container, "remove")):
+            return "Asset tags removal API is unavailable on this Blender host."
+
+    if preview_filepath:
+        resolved_preview = resolve_blend_path(bpy_mod, preview_filepath)
+        if not resolved_preview or not Path(resolved_preview).is_file():
+            return "Preview file not found: '{}'.".format(preview_filepath)
+    return None
+
+
 def _apply_asset_metadata(
     bpy_mod: Any,
     datablock: Any,
@@ -191,7 +257,6 @@ def _apply_asset_metadata(
     copyright_text: Optional[str] = None,
     license_text: Optional[str] = None,
     catalog_id: Optional[str] = None,
-    catalog_simple_name: Optional[str] = None,
     add_tags: Optional[List[str]] = None,
     remove_tags: Optional[List[str]] = None,
     generate_preview: bool = False,
@@ -205,6 +270,21 @@ def _apply_asset_metadata(
     if asset_data is None:
         return [], [], "Data-block '{}' is not marked as an asset.".format(getattr(datablock, "name", ""))
 
+    validation_err = _validate_asset_metadata_updates(
+        bpy_mod,
+        datablock,
+        description=description,
+        author=author,
+        copyright_text=copyright_text,
+        license_text=license_text,
+        catalog_id=catalog_id,
+        add_tags=add_tags,
+        remove_tags=remove_tags,
+        preview_filepath=preview_filepath,
+    )
+    if validation_err:
+        return [], [], validation_err
+
     updated: List[str] = []
     warnings: List[str] = []
 
@@ -214,26 +294,15 @@ def _apply_asset_metadata(
         ("copyright", "copyright", copyright_text),
         ("license", "license", license_text),
         ("catalog_id", "catalog_id", catalog_id),
-        ("catalog_simple_name", "catalog_simple_name", catalog_simple_name),
     ]
     for label, attr, value in scalar_updates:
         if value is None:
             continue
-        if not hasattr(asset_data, attr):
-            return (
-                updated,
-                warnings,
-                "Asset metadata field '{}' is unavailable in Blender {}.".format(
-                    label, format_blender_version(bpy_mod)
-                ),
-            )
         setattr(asset_data, attr, value)
         updated.append(label)
 
     tags_container = getattr(asset_data, "tags", None)
     if add_tags:
-        if tags_container is None or not hasattr(tags_container, "new"):
-            return updated, warnings, "Asset tags API is unavailable on this Blender host."
         for tag in add_tags:
             tag_name = str(tag).strip()
             if not tag_name:
@@ -247,8 +316,6 @@ def _apply_asset_metadata(
         updated.append("tags")
 
     if remove_tags:
-        if tags_container is None or not hasattr(tags_container, "remove"):
-            return updated, warnings, "Asset tags removal API is unavailable on this Blender host."
         remove_set = {str(tag).strip() for tag in remove_tags if str(tag).strip()}
         for tag_obj in list(tags_container):
             if getattr(tag_obj, "name", "") in remove_set:
@@ -258,11 +325,8 @@ def _apply_asset_metadata(
 
     if preview_filepath:
         resolved_preview = resolve_blend_path(bpy_mod, preview_filepath)
-        if not resolved_preview or not Path(resolved_preview).is_file():
-            return updated, warnings, "Preview file not found: '{}'.".format(preview_filepath)
-        ed_ops = getattr(getattr(bpy_mod, "ops", None), "ed", None)
-        load_preview = getattr(ed_ops, "lib_id_load_custom_preview", None)
-        if not callable(load_preview):
+        load_preview, available = _has_custom_preview_operator(bpy_mod)
+        if not available or load_preview is None:
             warnings.append("Custom preview operator lib_id_load_custom_preview is unavailable on this host.")
         else:
             temp_override = getattr(getattr(bpy_mod, "context", None), "temp_override", None)
@@ -497,11 +561,12 @@ def upsert_asset_catalog(
     if path_err:
         return skill_error("Invalid catalog_path", path_err)
 
-    resolved_uuid = str(catalog_uuid).strip() if catalog_uuid else str(uuid.uuid4())
-    try:
-        uuid.UUID(resolved_uuid)
-    except ValueError:
-        return skill_error("Invalid catalog_uuid", "'{}' is not a valid UUID.".format(resolved_uuid))
+    explicit_uuid = str(catalog_uuid).strip() if catalog_uuid else None
+    if explicit_uuid:
+        try:
+            uuid.UUID(explicit_uuid)
+        except ValueError:
+            return skill_error("Invalid catalog_uuid", "'{}' is not a valid UUID.".format(explicit_uuid))
 
     if simple_name is not None and any(ch in simple_name for ch in ("\n", "\r")):
         return skill_error("Invalid simple_name", "simple_name must not contain newline characters.")
@@ -517,6 +582,15 @@ def upsert_asset_catalog(
             return skill_error("Cannot resolve asset library directory", err)
 
         catalog_file = lib_dir / CATALOG_FILENAME
+        existing_uuid: Optional[str] = None
+        if catalog_file.is_file():
+            parsed_existing = _parse_catalog_file(catalog_file)
+            for entry in parsed_existing["catalogs"]:
+                if entry["path"] == norm_path:
+                    existing_uuid = entry["uuid"]
+                    break
+
+        resolved_uuid = explicit_uuid or existing_uuid or str(uuid.uuid4())
         new_line = "{}:{}:{}".format(resolved_uuid, norm_path, final_simple)
         created = True
         if catalog_file.is_file():
@@ -569,7 +643,6 @@ def mark_datablock_asset(
     copyright_text: Optional[str] = None,
     license_text: Optional[str] = None,
     catalog_id: Optional[str] = None,
-    catalog_simple_name: Optional[str] = None,
     tags: Optional[List[str]] = None,
     generate_preview: bool = False,
     preview_filepath: Optional[str] = None,
@@ -578,9 +651,12 @@ def mark_datablock_asset(
     try:
         import bpy
 
-        dtype, datablock, err = get_datablock(bpy, data_type, name)
+        dtype, datablock, err = get_datablock(bpy, data_type, name, local_only=True)
         if err:
-            return skill_error("Data-block not found", err)
+            # Fall back to general lookup so linked-only targets return the clearer ownership error.
+            dtype, datablock, err = get_datablock(bpy, data_type, name)
+            if err:
+                return skill_error("Data-block not found", err)
 
         identity = build_datablock_identity(bpy, datablock, dtype)
         if getattr(datablock, "library", None) is not None:
@@ -589,6 +665,14 @@ def mark_datablock_asset(
                 "Data-block '{}' is owned by external library '{}'. Make a local copy or override first.".format(
                     name, identity["source_library"]["library_name"]
                 ),
+                source_library=identity["source_library"],
+                local_override=identity["local_override"],
+            )
+        if getattr(datablock, "override_library", None) is not None:
+            return skill_error(
+                "Cannot mark library override data-block as an asset",
+                "Data-block '{}' is a library override; Blender ignores asset_mark() on overrides. "
+                "Mark the source library data-block or make a local copy first.".format(name),
                 source_library=identity["source_library"],
                 local_override=identity["local_override"],
             )
@@ -604,6 +688,26 @@ def mark_datablock_asset(
                 local_override=identity["local_override"],
             )
 
+        pre_err = _validate_asset_metadata_updates(
+            bpy,
+            datablock,
+            description=description,
+            author=author,
+            copyright_text=copyright_text,
+            license_text=license_text,
+            catalog_id=catalog_id,
+            add_tags=tags,
+            preview_filepath=preview_filepath,
+        )
+        if pre_err:
+            return skill_error(
+                "Invalid asset metadata request",
+                pre_err,
+                source_library=identity["source_library"],
+                local_override=identity["local_override"],
+            )
+
+        was_marked = getattr(datablock, "asset_data", None) is not None
         mark_fn()
         updated_fields, warnings, meta_err = _apply_asset_metadata(
             bpy,
@@ -613,14 +717,15 @@ def mark_datablock_asset(
             copyright_text=copyright_text,
             license_text=license_text,
             catalog_id=catalog_id,
-            catalog_simple_name=catalog_simple_name,
             add_tags=tags,
             generate_preview=generate_preview,
             preview_filepath=preview_filepath,
         )
         if meta_err:
+            if not was_marked and callable(getattr(datablock, "asset_clear", None)):
+                datablock.asset_clear()
             return skill_error(
-                "Marked asset but metadata update failed",
+                "Asset metadata update failed",
                 meta_err,
                 source_library=identity["source_library"],
                 local_override=identity["local_override"],
@@ -653,7 +758,6 @@ def update_datablock_asset_metadata(
     copyright_text: Optional[str] = None,
     license_text: Optional[str] = None,
     catalog_id: Optional[str] = None,
-    catalog_simple_name: Optional[str] = None,
     add_tags: Optional[List[str]] = None,
     remove_tags: Optional[List[str]] = None,
     generate_preview: bool = False,
@@ -663,9 +767,11 @@ def update_datablock_asset_metadata(
     try:
         import bpy
 
-        dtype, datablock, err = get_datablock(bpy, data_type, name)
+        dtype, datablock, err = get_datablock(bpy, data_type, name, local_only=True)
         if err:
-            return skill_error("Data-block not found", err)
+            dtype, datablock, err = get_datablock(bpy, data_type, name)
+            if err:
+                return skill_error("Data-block not found", err)
 
         identity = build_datablock_identity(bpy, datablock, dtype)
         if getattr(datablock, "library", None) is not None:
@@ -686,7 +792,6 @@ def update_datablock_asset_metadata(
             copyright_text=copyright_text,
             license_text=license_text,
             catalog_id=catalog_id,
-            catalog_simple_name=catalog_simple_name,
             add_tags=add_tags,
             remove_tags=remove_tags,
             generate_preview=generate_preview,
@@ -758,9 +863,10 @@ def clear_datablock_asset(
             )
 
         was_asset = getattr(datablock, "asset_data", None) is not None
+        clear_fn()
+        # Blender's ID.asset_clear() resets use_fake_user to False, so restore it afterward.
         if fake_user and hasattr(datablock, "use_fake_user"):
             datablock.use_fake_user = True
-        clear_fn()
 
         return skill_success(
             "Cleared asset mark from {} '{}'".format(dtype, name),

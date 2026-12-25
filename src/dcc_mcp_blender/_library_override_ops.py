@@ -13,9 +13,11 @@ from typing import Any, Dict, List, Optional, Tuple
 from dcc_mcp_core.skill import skill_error, skill_exception, skill_success
 
 from dcc_mcp_blender._datablock_identity import (
+    _library_matches,
     build_datablock_identity,
     call_with_supported_kwargs,
     detect_api_capabilities,
+    find_datablocks_by_name,
     format_blender_version,
     get_datablock,
     is_library_missing,
@@ -240,12 +242,19 @@ def create_library_override(
     fully_editable: bool = False,
     remap_local_usages: bool = True,
     scene_name: Optional[str] = None,
+    library_name: Optional[str] = None,
 ) -> dict:
     """Create a local library override for a linked data-block."""
     try:
         import bpy
 
-        dtype, datablock, err = get_datablock(bpy, data_type, name)
+        dtype, datablock, err = get_datablock(
+            bpy,
+            data_type,
+            name,
+            library_name=library_name,
+            linked_only=not bool(library_name),
+        )
         if err:
             return skill_error("Data-block not found", err)
 
@@ -554,6 +563,7 @@ def make_datablock_local(
     clear_proxy: bool = False,
     clear_liboverride: bool = True,
     clear_asset_data: bool = False,
+    library_name: Optional[str] = None,
 ) -> dict:
     """Destructively convert a linked or overridden data-block to local data (fail-closed)."""
     if not is_strict_true(confirm_make_local):
@@ -565,7 +575,7 @@ def make_datablock_local(
     try:
         import bpy
 
-        dtype, datablock, err = get_datablock(bpy, data_type, name)
+        dtype, datablock, err = get_datablock(bpy, data_type, name, library_name=library_name)
         if err:
             return skill_error("Data-block not found", err)
 
@@ -622,6 +632,7 @@ def instantiate_linked_collection(
     location: Optional[List[float]] = None,
     scene_name: Optional[str] = None,
     create_override: bool = False,
+    library_name: Optional[str] = None,
 ) -> dict:
     """Instantiate a collection as a collection-instance Empty with ownership readback."""
     if not collection_name or not isinstance(collection_name, str):
@@ -632,9 +643,15 @@ def instantiate_linked_collection(
     try:
         import bpy
 
-        collection = bpy.data.collections.get(collection_name)
-        if collection is None:
-            return skill_error("Collection not found", "No collection named '{}'.".format(collection_name))
+        _, collection, col_err = get_datablock(
+            bpy,
+            "collections",
+            collection_name,
+            library_name=library_name,
+            linked_only=bool(create_override and not library_name),
+        )
+        if col_err:
+            return skill_error("Collection not found", col_err)
 
         scene, view_layer, scene_err = resolve_scene_and_view_layer(bpy, scene_name=scene_name)
         if scene_err:
@@ -700,6 +717,34 @@ def instantiate_linked_collection(
         return skill_exception(exc, message="Failed to instantiate collection '{}'".format(collection_name))
 
 
+def _resolve_loaded_datablock(
+    bpy_mod: Any,
+    container: Any,
+    item_name: str,
+    *,
+    mode_key: str,
+    source_filepath: str,
+    before_ids: set,
+) -> Any:
+    """Locate the exact ID loaded by ``_append_common`` without shadowing by same-name local blocks."""
+    if container is None:
+        return None
+    matches = find_datablocks_by_name(container, item_name)
+    if mode_key == "link":
+        for candidate in matches:
+            if _library_matches(bpy_mod, getattr(candidate, "library", None), source_filepath):
+                return candidate
+        return None
+
+    for candidate in matches:
+        if getattr(candidate, "library", None) is None and id(candidate) not in before_ids:
+            return candidate
+    for candidate in matches:
+        if getattr(candidate, "library", None) is None:
+            return candidate
+    return None
+
+
 def import_library_hierarchy(
     filepath: str,
     mode: str = "link",
@@ -718,21 +763,13 @@ def import_library_hierarchy(
     if create_override and mode_key != "link":
         return skill_error("Invalid option", "create_override=true is only valid when mode='link'.")
 
-    base = _append_common(filepath=filepath, data_type=data_type, names=names, link=(mode_key == "link"))
-    if not base.get("success"):
-        return base
-
     try:
         import bpy
-
-        context = base.get("context") or {}
-        loaded_names = list(context.get("names") or [])
-        dtype = context.get("data_type") or data_type.lower()
-        container = getattr(bpy.data, dtype, None)
 
         scene = None
         view_layer = None
         parent_col = None
+        # Validate target scene and collection BEFORE importing so failures leave no dirty data.
         if link_to_scene or create_override:
             scene, view_layer, scene_err = resolve_scene_and_view_layer(bpy, scene_name=scene_name)
             if scene_err:
@@ -746,9 +783,30 @@ def import_library_hierarchy(
                     )
                 parent_col = found
 
+        dtype_hint = data_type.lower()
+        pre_container = getattr(bpy.data, dtype_hint, None)
+        before_ids = {id(item) for item in pre_container} if pre_container is not None else set()
+
+        base = _append_common(filepath=filepath, data_type=data_type, names=names, link=(mode_key == "link"))
+        if not base.get("success"):
+            return base
+
+        context = base.get("context") or {}
+        loaded_names = list(context.get("names") or [])
+        dtype = context.get("data_type") or dtype_hint
+        source_filepath = str(context.get("filepath") or filepath)
+        container = getattr(bpy.data, dtype, None)
+
         items: List[Dict[str, Any]] = []
         for item_name in loaded_names:
-            datablock = container.get(item_name) if container is not None else None
+            datablock = _resolve_loaded_datablock(
+                bpy,
+                container,
+                item_name,
+                mode_key=mode_key,
+                source_filepath=source_filepath,
+                before_ids=before_ids,
+            )
             if datablock is None:
                 continue
             final_id = datablock
@@ -777,11 +835,11 @@ def import_library_hierarchy(
             linked_to_scene = False
             if link_to_scene and parent_col is not None:
                 if dtype == "objects" and hasattr(parent_col, "objects"):
-                    if final_id.name not in parent_col.objects:
+                    if final_id not in list(parent_col.objects):
                         parent_col.objects.link(final_id)
                     linked_to_scene = True
                 elif dtype == "collections" and hasattr(parent_col, "children"):
-                    if final_id.name not in parent_col.children:
+                    if final_id not in list(parent_col.children):
                         parent_col.children.link(final_id)
                     linked_to_scene = True
 
@@ -799,7 +857,7 @@ def import_library_hierarchy(
                 "Linked" if mode_key == "link" else "Appended", len(items), dtype
             ),
             mode=mode_key,
-            filepath=context.get("filepath"),
+            filepath=source_filepath,
             data_type=dtype,
             items=items,
             count=len(items),
