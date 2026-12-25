@@ -416,24 +416,29 @@ def manage_animation_action(
             old = getattr(data, "action", None) if data is not None else None
             if old is None:
                 return skill_error("No active action", f"{object_name} has no active Action to unassign.")
+            if getattr(old, "name", None) != action_name:
+                return skill_error(
+                    "Action is not assigned",
+                    f"{object_name} has active Action '{getattr(old, 'name', None)}', not '{action_name}'.",
+                )
             state["previous_action"] = getattr(old, "name", None)
             state["previous_action_users"] = _users_of(old)
             data.action = None
             action = old
         elif op == "remove":
-            # A shared or active Action is refused; callers must unassign or
-            # explicitly set use_fake_user first so removal is deliberate.
+            # A fake user keeps an Action alive (users >= 1 in real Blender), so
+            # check it first; then refuse any remaining real user.
+            if bool(getattr(action, "use_fake_user", False)):
+                return skill_error(
+                    "Action has a fake user",
+                    f"Action '{action_name}' has use_fake_user=True; clear it before removal.",
+                )
             users = _users_of(action)
             if users is not None and users > 0:
                 return skill_error(
                     "Action still in use",
                     f"Action '{action_name}' has {users} user(s). Unassign it from every owner "
                     "before removal; use manage_animation_data for orphan cleanup.",
-                )
-            if bool(getattr(action, "use_fake_user", False)):
-                return skill_error(
-                    "Action has a fake user",
-                    f"Action '{action_name}' has use_fake_user=True; clear it before removal.",
                 )
             removed = _action_summary(action, source="removed")
             actions.remove(action)
@@ -545,6 +550,11 @@ def inspect_animation_fcurves(
         return skill_exception(exc, message=f"Failed to inspect fcurves in {action_name}")
 
 
+def _modifier_summary(mod: Any) -> Dict[str, Any]:
+    """Snapshot RNA fields before a modifier can be invalidated by removal."""
+    return {"type": getattr(mod, "type", None), "mute": bool(getattr(mod, "mute", False))}
+
+
 def _apply_modifier_settings(
     mod: Any, mode: Optional[str], value: Optional[float], muted: Optional[bool]
 ) -> Optional[str]:
@@ -552,10 +562,10 @@ def _apply_modifier_settings(
     if mode is not None:
         try:
             current = getattr(mod, "blend_mode")
+            if current is None:
+                return "Blender's F-curve modifier no longer exposes blend_mode; omit mode on this version."
             setattr(mod, "blend_mode", str(mode).upper())
         except (AttributeError, TypeError):
-            return "Blender's F-curve modifier no longer exposes blend_mode; omit mode on this version."
-        if current is None:
             return "Blender's F-curve modifier no longer exposes blend_mode; omit mode on this version."
     if value is not None:
         if not hasattr(mod, "value"):
@@ -588,10 +598,10 @@ def set_action_fcurve_modifier(
         return skill_error("Unsupported modifier_type", f"Supported values: {', '.join(_MODIFIER_TYPES)}.")
     if mode is not None and str(mode).upper() not in _BLEND_MODES:
         return skill_error("Unsupported mode", f"Supported values: {', '.join(_BLEND_MODES)}.")
+    if op in {"update", "remove"} and modifier_index is None:
+        return skill_error("Invalid modifier_index", f"{op} requires modifier_index.")
     if op == "update" and all(v is None for v in (mode, value, muted)):
         return skill_error("No modifier changes supplied", "Provide at least one of mode, value, or muted.")
-    if op == "remove" and modifier_index is None:
-        return skill_error("Invalid modifier_index", "remove requires modifier_index.")
 
     try:
         import bpy
@@ -614,16 +624,13 @@ def set_action_fcurve_modifier(
                 if problem:
                     mods.remove(mod)
                     return skill_error("Modifier setting unavailable", problem)
-                affected.append(
-                    {
-                        "data_path": getattr(fcurve, "data_path", ""),
-                        "array_index": getattr(fcurve, "array_index", None),
-                        "modifier": {"type": getattr(mod, "type", None), "mute": bool(getattr(mod, "mute", False))},
-                    }
-                )
+                summary = _modifier_summary(mod)
             else:
                 items = _iter_items(mods)
-                idx = int(modifier_index)
+                try:
+                    idx = int(modifier_index)
+                except (TypeError, ValueError):
+                    return skill_error("Invalid modifier_index", "modifier_index must be an integer.")
                 if idx < 0 or idx >= len(items):
                     return skill_error(
                         "Modifier not found",
@@ -635,15 +642,17 @@ def set_action_fcurve_modifier(
                     problem = _apply_modifier_settings(mod, mode, value, muted)
                     if problem:
                         return skill_error("Modifier setting unavailable", problem)
+                    summary = _modifier_summary(mod)
                 else:
+                    summary = _modifier_summary(mod)
                     mods.remove(mod)
-                affected.append(
-                    {
-                        "data_path": getattr(fcurve, "data_path", ""),
-                        "array_index": getattr(fcurve, "array_index", None),
-                        "modifier": {"type": getattr(mod, "type", None), "mute": bool(getattr(mod, "mute", False))},
-                    }
-                )
+            affected.append(
+                {
+                    "data_path": getattr(fcurve, "data_path", ""),
+                    "array_index": getattr(fcurve, "array_index", None),
+                    "modifier": summary,
+                }
+            )
 
         return skill_success(
             f"{op.capitalize()} fcurve modifier on {len(affected)} curve(s)",
@@ -695,7 +704,6 @@ def set_nla_track(
 
         items = _iter_items(tracks)
         old_index = items.index(track)
-        new_order = list(items)
         applied: Dict[str, Any] = {}
         if muted is not None:
             track.mute = bool(muted)
@@ -715,66 +723,87 @@ def set_nla_track(
                 else:
                     # Blender 5.x removed NlaTracks.move; rebuild the stack from
                     # a full snapshot so track flags and strips are preserved.
-                    new_order.pop(old_index)
-                    new_order.insert(target, track)
+                    # Snapshot every strip before removing any track: deleting a
+                    # track invalidates its RNA strips, so reading action/type
+                    # afterwards raises ReferenceError in real Blender.
                     remove_fn = getattr(tracks, "remove", None)
                     add_fn = getattr(tracks, "new", None)
                     if not callable(remove_fn) or not callable(add_fn):
                         return skill_error("Track reorder unavailable", "This Blender build cannot reorder NLA tracks.")
-                    snapshot = [
-                        {
-                            "name": getattr(item, "name", ""),
-                            "mute": bool(getattr(item, "mute", False)),
-                            "is_solo": bool(getattr(item, "is_solo", False)),
-                            "strips": [
+                    track_fields = ("mute", "is_solo", "lock", "select")
+                    strip_fields = (
+                        "frame_end",
+                        "action_frame_start",
+                        "action_frame_end",
+                        "blend_type",
+                        "extrapolation",
+                        "blend_in",
+                        "blend_out",
+                        "influence",
+                        "repeat",
+                        "scale",
+                        "use_reverse",
+                        "use_auto_blend",
+                        "use_sync_length",
+                        "use_animated_influence",
+                        "use_animated_time",
+                        "use_animated_time_cyclic",
+                        "mute",
+                        "select",
+                        "action_slot",
+                    )
+                    snapshot = []
+                    for item in items:
+                        strips_snapshot = []
+                        for strip in _iter_items(getattr(item, "strips", [])):
+                            action = getattr(strip, "action", None)
+                            if action is None:
+                                # Non-CLIP strips (TRANSITION/META/SOUND) have no
+                                # Action to recreate; refuse before mutating the
+                                # track stack instead of silently dropping them.
+                                return skill_error(
+                                    f"Cannot reorder NLA track '{track_name}': "
+                                    f"strip '{getattr(strip, 'name', '')}' has no Action.",
+                                    "Track reorder unavailable",
+                                )
+                            strips_snapshot.append(
                                 {
                                     "name": getattr(strip, "name", ""),
-                                    "action": getattr(strip, "action", None),
+                                    "type": getattr(strip, "type", None),
+                                    "action": action,
                                     "frame_start": getattr(strip, "frame_start", 1),
-                                    "frame_end": getattr(strip, "frame_end", None),
-                                    "action_frame_start": getattr(strip, "action_frame_start", None),
-                                    "action_frame_end": getattr(strip, "action_frame_end", None),
-                                    "blend_type": getattr(strip, "blend_type", None),
-                                    "extrapolation": getattr(strip, "extrapolation", None),
-                                    "mute": bool(getattr(strip, "mute", False)),
-                                    "influence": getattr(strip, "influence", None),
-                                    "repeat": getattr(strip, "repeat", None),
-                                    "scale": getattr(strip, "scale", None),
-                                    "action_slot": getattr(strip, "action_slot", None),
+                                    "fields": {name: getattr(strip, name, None) for name in strip_fields},
                                 }
-                                for strip in _iter_items(getattr(item, "strips", []))
-                            ],
-                        }
-                        for item in new_order
-                    ]
+                            )
+                        snapshot.append(
+                            {
+                                "name": getattr(item, "name", ""),
+                                "fields": {name: getattr(item, name, None) for name in track_fields},
+                                "strips": strips_snapshot,
+                            }
+                        )
+                    moved = snapshot.pop(old_index)
+                    snapshot.insert(target, moved)
                     for item in list(items):
                         remove_fn(item)
                     for spec in snapshot:
                         created = add_fn()
                         created.name = spec["name"]
-                        created.mute = spec["mute"]
-                        created.is_solo = spec["is_solo"]
+                        for name, value in spec["fields"].items():
+                            if value is not None:
+                                setattr(created, name, value)
                         for strip_spec in spec["strips"]:
-                            action = strip_spec["action"]
-                            if action is None:
-                                continue
+                            start = strip_spec["frame_start"]
                             created_strip = created.strips.new(
-                                strip_spec["name"], int(strip_spec["frame_start"]), action
+                                strip_spec["name"],
+                                start if isinstance(start, int) else int(start),
+                                strip_spec["action"],
                             )
-                            for field in (
-                                "frame_end",
-                                "action_frame_start",
-                                "action_frame_end",
-                                "blend_type",
-                                "extrapolation",
-                                "influence",
-                                "repeat",
-                                "scale",
-                                "action_slot",
-                            ):
-                                if strip_spec[field] is not None:
-                                    setattr(created_strip, field, strip_spec[field])
-                            created_strip.mute = strip_spec["mute"]
+                            for name, value in strip_spec["fields"].items():
+                                if value is not None:
+                                    setattr(created_strip, name, value)
+                            if not isinstance(start, int) and float(start) != float(created_strip.frame_start):
+                                created_strip.frame_start = float(start)
             applied["move_to_index"] = target
 
         current_items = _iter_items(tracks)

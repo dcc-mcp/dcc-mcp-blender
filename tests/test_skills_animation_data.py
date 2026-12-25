@@ -41,6 +41,10 @@ class _ModifierCollection(list):
 
     def remove(self, mod):
         list.remove(self, mod)
+        # Real Blender invalidates the removed FModifier RNA struct so reading
+        # its properties afterwards raises ReferenceError.
+        mod.type = None
+        mod.mute = None
 
 
 class _FcurveEx(_Fcurve):
@@ -281,21 +285,30 @@ class TestManageAnimationAction:
         assert blocked["success"] is False
         assert "still in use" in blocked["message"].lower()
 
+        other = _ActionEx("Other", users=1)
+        self.actions.append(other)
+        wrong = _call("manage_animation_action", bpy, operation="unassign", action_name="Other", object_name="Cube")
+        assert wrong["success"] is False
+        assert "not assigned" in wrong["message"].lower()
+        assert obj.animation_data.action is action
+
         unassigned = _call("manage_animation_action", bpy, operation="unassign", action_name="Idle", object_name="Cube")
         assert unassigned["success"] is True, unassigned.get("error")
         assert obj.animation_data.action is None
         assert action.users == 0
-        # A fake user also guards removal.
+        # A fake user also guards removal (and keeps users >= 1 in real Blender).
         action.use_fake_user = True
+        action.users = 1
         guarded = _call("manage_animation_action", bpy, operation="remove", action_name="Idle")
         assert guarded["success"] is False
         assert "fake user" in guarded["message"].lower()
 
         action.use_fake_user = False
+        action.users = 0
         removed = _call("manage_animation_action", bpy, operation="remove", action_name="Idle")
         assert removed["success"] is True, removed.get("error")
         assert bpy.data.actions.get("Idle") is None
-        assert removed["context"]["remaining_actions"] == []
+        assert [a["name"] for a in removed["context"]["remaining_actions"]] == ["Other"]
 
     def test_assign_to_layered_action_selects_a_slot(self):
         action = _LayeredAction("Layered", slot_handles=(7,), fcurves_by_handle={7: [_FcurveEx("location", 0, [1])]})
@@ -406,7 +419,37 @@ class TestSetActionFcurveModifier:
             modifier_index=0,
         )
         assert removed["success"] is True, removed.get("error")
+        assert removed["context"]["affected"][0]["modifier"] == {"type": "CYCLES", "mute": False}
         assert len(curve.modifiers) == 0
+
+    def test_update_requires_modifier_index_and_rejects_legacy_mode(self):
+        curve = _FcurveEx("location", 0, [1, 10])
+        action = _ActionEx("Walk", [curve])
+        bpy = _bpy_ex(actions=[action])
+
+        missing = _call(
+            "set_action_fcurve_modifier",
+            bpy,
+            action_name="Walk",
+            operation="update",
+            muted=False,
+        )
+        assert missing["success"] is False
+        assert "modifier_index" in missing["message"]
+
+        # Blender 5.x dropped blend_mode on FModifier: readiness must be checked
+        # before setattr, otherwise the modifier is left mutated on error.
+        del curve.modifiers.new("CYCLES").blend_mode
+        rejected = _call(
+            "set_action_fcurve_modifier",
+            bpy,
+            action_name="Walk",
+            operation="update",
+            modifier_index=0,
+            mode="ADD",
+        )
+        assert rejected["success"] is False
+        assert "unavailable" in rejected["message"].lower()
 
     def test_unsupported_host_attribute_is_not_silently_ignored(self):
         class _NoBlendMode:
@@ -476,6 +519,35 @@ class TestSetNlaTrack:
         bad = _call("set_nla_track", bpy, object_name="Cube", track_name="Base", move_to_index=5)
         assert bad["success"] is False
         assert "invalid move_to_index" in bad["message"].lower()
+
+    def test_reorder_preserves_strip_fields_and_refuses_actionless_strips(self):
+        action = _ActionEx("Walk")
+        tracks = _TrackCollection()
+        first = tracks.new()
+        first.name = "Base"
+        first.mute = True
+        first.strips.new("Walk Strip", 2.5, action)
+        second = tracks.new()
+        second.name = "Overlay"
+        second.strips.new("Overlay Strip", 1.0, action)
+        obj = _make_object("Cube", _animation_data(tracks=tracks))
+        bpy = _bpy_ex(obj)
+
+        result = _call("set_nla_track", bpy, object_name="Cube", track_name="Base", move_to_index=1)
+        assert result["success"] is True, result.get("error")
+        assert [t.name for t in tracks] == ["Overlay", "Base"]
+        rebuilt = tracks.get("Base")
+        assert rebuilt.mute is True
+        assert rebuilt.strips[0].name == "Walk Strip"
+        assert rebuilt.strips[0].frame_start == 2.5
+        assert rebuilt.strips[0].action is action
+
+        # A TRANSITION/META/SOUND strip has no Action and cannot be rebuilt.
+        del rebuilt.strips[0].action
+        refused = _call("set_nla_track", bpy, object_name="Cube", track_name="Base", move_to_index=0)
+        assert refused["success"] is False
+        assert "no action" in refused["message"].lower()
+        assert [t.name for t in tracks] == ["Overlay", "Base"]
 
 
 class TestManageAnimationData:
@@ -625,10 +697,12 @@ class TestExpandedToolContracts:
             assert tools[name]["read_only"] is True
             assert tools[name]["destructive"] is False
         assert tools["manage_animation_data"]["destructive"] is True
+        assert tools["manage_animation_action"]["destructive"] is True
         for name in self.EXPECTED - {
             "inspect_animation_fcurves",
             "inspect_animation_dependencies",
             "manage_animation_data",
+            "manage_animation_action",
         }:
             assert tools[name]["read_only"] is False
             assert tools[name]["destructive"] is False

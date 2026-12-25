@@ -525,9 +525,13 @@ tools:
           type: boolean
           description: Protect an Action from orphan cleanup; supported for create, rename, duplicate, and assign.
     read_only: false
-    destructive: false
+    destructive: true
     idempotent: false
-    annotations: *mutating_annotations
+    annotations:
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: false
+      open_world_hint: false
 
   - name: inspect_animation_fcurves
     description: "Inspect Action F-curves, groups, slots, keyframe ranges, extrapolation, and modifiers."

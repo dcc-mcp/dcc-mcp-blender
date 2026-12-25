@@ -62,6 +62,21 @@ class TestAnimationDataE2E:
         assert blocked["success"] is False
         assert "still in use" in blocked["message"].lower()
 
+        wrong_unassign = manage.manage_animation_action(
+            operation="unassign", action_name="RunCopy", object_name=obj.name
+        )
+        assert wrong_unassign["success"] is False
+        assert obj.animation_data.action.name == "Run"
+
+        fake_user = manage.manage_animation_action(operation="unassign", action_name="Run", object_name=obj.name)
+        assert fake_user["success"] is True, fake_user.get("error")
+        obj.animation_data.action = bpy.data.actions["Run"]
+        bpy.data.actions["Run"].use_fake_user = True
+        guarded = manage.manage_animation_action(operation="remove", action_name="Run")
+        assert guarded["success"] is False
+        assert "fake user" in guarded["message"].lower()
+        bpy.data.actions["Run"].use_fake_user = False
+
         cleared = self._skill("manage_animation_data").manage_animation_data(object_name=obj.name, operation="clear")
         assert cleared["success"] is True, cleared.get("error")
         assert obj.animation_data.action is None
@@ -107,6 +122,39 @@ class TestAnimationDataE2E:
             m["type"] == "CYCLES" and m["mute"] is True for f in read_back["context"]["fcurves"] for m in f["modifiers"]
         )
 
+        missing_index = modifier.set_action_fcurve_modifier(
+            action_name=action.name, operation="update", data_path="location", muted=False
+        )
+        assert missing_index["success"] is False
+        assert "modifier_index" in missing_index["message"]
+
+        updated = modifier.set_action_fcurve_modifier(
+            action_name=action.name,
+            operation="update",
+            data_path="location",
+            modifier_index=0,
+            muted=False,
+        )
+        assert updated["success"] is True, updated.get("error")
+        assert updated["context"]["affected"][0]["modifier"] == {"type": "CYCLES", "mute": False}
+
+        removed = modifier.set_action_fcurve_modifier(
+            action_name=action.name,
+            operation="remove",
+            data_path="location",
+            modifier_index=0,
+        )
+        assert removed["success"] is True, removed.get("error")
+        assert removed["context"]["affected"][0]["modifier"] == {"type": "CYCLES", "mute": False}
+        after_remove = inspect.inspect_animation_fcurves(action_name=action.name, data_path="location")
+        assert all(f["modifiers"] == [] for f in after_remove["context"]["fcurves"])
+
+        # Re-add a CYCLES modifier so the remaining E2E assertions still apply.
+        readded = modifier.set_action_fcurve_modifier(
+            action_name=action.name, operation="add", data_path="location", modifier_type="CYCLES", muted=True
+        )
+        assert readded["success"] is True, readded.get("error")
+
         retimed = self._skill("retime_animation").retime_animation(
             object_name=obj.name, frame_start=1, frame_end=10, scale=2.0, offset=5.0
         )
@@ -145,6 +193,11 @@ class TestAnimationDataE2E:
         assert overlay.influence == pytest.approx(0.25)
         assert overlay.mute is True
 
+        base_track = obj.animation_data.nla_tracks["Base"]
+        base_track.lock = True
+        base_strip = base_track.strips[0]
+        base_strip.use_reverse = True
+        base_strip.use_auto_blend = True
         muted_track = self._skill("set_nla_track").set_nla_track(
             object_name=obj.name, track_name="Base", muted=True, move_to_index=1
         )
@@ -153,6 +206,24 @@ class TestAnimationDataE2E:
         assert [t.name for t in obj.animation_data.nla_tracks] == ["Overlay", "Base"]
         assert len(obj.animation_data.nla_tracks["Overlay"].strips) == 1
         assert len(obj.animation_data.nla_tracks["Base"].strips) == 1
+
+        # Reorder fidelity: every track flag and strip property survives rebuild.
+        rebuilt_base = obj.animation_data.nla_tracks["Base"]
+        assert rebuilt_base.mute is True
+        assert rebuilt_base.lock is True
+        rebuilt_strip = rebuilt_base.strips[0]
+        assert rebuilt_strip.name == base_strip.name
+        assert rebuilt_strip.action == action
+        assert rebuilt_strip.frame_start == pytest.approx(base_strip.frame_start)
+        assert rebuilt_strip.blend_type == base_strip.blend_type
+        assert rebuilt_strip.influence == pytest.approx(base_strip.influence)
+        assert rebuilt_strip.mute == base_strip.mute
+        assert rebuilt_strip.use_reverse is True
+        assert rebuilt_strip.use_auto_blend is True
+        overlay_strip = obj.animation_data.nla_tracks["Overlay"].strips[0]
+        assert overlay_strip.blend_type == "ADD"
+        assert overlay_strip.influence == pytest.approx(0.25)
+        assert overlay_strip.mute is True
 
     def test_markers_dependencies_and_animation_data_create(self):
         obj = _cube()
