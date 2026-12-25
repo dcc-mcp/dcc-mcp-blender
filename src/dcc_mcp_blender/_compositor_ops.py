@@ -24,11 +24,15 @@ from dcc_mcp_blender._compositor_compat import (
     set_compositor_state,
 )
 from dcc_mcp_blender._node_graph_ops import (
+    _add_group_socket,
     _collection_get,
     _create_node_in_tree,
+    _ensure_group_node,
     _get_socket,
+    _interface_socket_records,
     _iter_collection,
     _link_info,
+    _node_group_type,
     _node_info,
     _node_type,
     _remove_link,
@@ -331,6 +335,8 @@ def _ensure_output_socket(tree: Any) -> None:
 
 def _group_output_input(tree: Any, node: Any) -> Any:
     outputs = [item for item in tree.interface.items_tree if getattr(item, "in_out", None) == "OUTPUT"]
+    if not outputs:
+        return None
     return _get_socket(node.inputs, outputs[0].identifier) or _get_socket(node.inputs, outputs[0].name)
 
 
@@ -893,15 +899,902 @@ def list_compositor_node_links(scene_name: str | None = None) -> dict:
         node_tree, resolved, error = _resolve_compositor_tree(bpy, scene_name)
         if error:
             return error
-        links = [_link_info(link) for link in _iter_collection(node_tree.links)]
+        links = [_compositor_link_info(link) for link in _iter_collection(node_tree.links)]
+        muted_count = sum(1 for item in links if item.get("is_muted"))
         return skill_success(
             f"Found {len(links)} compositor link(s)",
             node_tree_ref=resolved,
+            graph_kind="compositor",
             links=links,
             count=len(links),
-            prompt="Use disconnect_compositor_nodes with a link id or endpoints to remove a link.",
+            muted_count=muted_count,
+            prompt="Use disconnect_compositor_nodes or set_compositor_mute to update a link.",
         )
     except ImportError:
         return skill_error("Blender not available", "bpy could not be imported")
     except Exception as exc:
         return skill_exception(exc, message="Failed to list compositor node links")
+
+
+_COMPOSITOR_OUTPUT_TYPES = (
+    "CompositorNodeComposite",
+    "NodeGroupOutput",
+    "CompositorNodeOutputFile",
+    "CompositorNodeViewer",
+    "CompositorNodeSplitViewer",
+)
+_ACTIVE_OUTPUT_TYPES = ("CompositorNodeComposite", "NodeGroupOutput")
+_COMPOSITOR_GROUP_NODE_TYPES = ("CompositorNodeGroup", "NodeGroup")
+_BLOCKED_NODE_PROPERTIES = frozenset(
+    {
+        "bl_idname",
+        "type",
+        "name",
+        "rna_type",
+        "inputs",
+        "outputs",
+        "internal_links",
+        "as_pointer",
+        "parent",
+    }
+)
+_GROUP_SOCKET_TYPE_MAP = {
+    "color": "NodeSocketColor",
+    "rgba": "NodeSocketColor",
+    "nodesocketcolor": "NodeSocketColor",
+    "float": "NodeSocketFloat",
+    "value": "NodeSocketFloat",
+    "nodesocketfloat": "NodeSocketFloat",
+    "vector": "NodeSocketVector",
+    "nodesocketvector": "NodeSocketVector",
+    "int": "NodeSocketInt",
+    "integer": "NodeSocketInt",
+    "nodesocketint": "NodeSocketInt",
+    "bool": "NodeSocketBool",
+    "boolean": "NodeSocketBool",
+    "nodesocketbool": "NodeSocketBool",
+}
+
+
+def _compositor_node_info(node: Any, include_sockets: bool = True) -> dict:
+    """Return node info extended with compositor-specific mute state."""
+    info = _node_info(node, include_sockets=include_sockets)
+    info["mute"] = bool(getattr(node, "mute", False))
+    return info
+
+
+def _compositor_link_info(link: Any) -> dict:
+    """Return link info extended with compositor mute/bypass state."""
+    info = _link_info(link)
+    info["is_muted"] = bool(getattr(link, "is_muted", False))
+    return info
+
+
+def _view_layer_summary(bpy: Any, scene: Any) -> dict:
+    """Summarize the active view layer and its enabled render passes."""
+    view_layer = None
+    view_layers = getattr(scene, "view_layers", None)
+    context_vl = getattr(getattr(bpy, "context", None), "view_layer", None)
+    if context_vl is not None and (
+        view_layers is None or any(item == context_vl for item in _iter_collection(view_layers))
+    ):
+        view_layer = context_vl
+    elif view_layers is not None:
+        items = _iter_collection(view_layers)
+        if items:
+            view_layer = items[0]
+    if view_layer is None:
+        return {"name": None, "enabled_passes": []}
+    enabled_passes = sorted(
+        attr for attr in dir(view_layer) if attr.startswith("use_pass_") and bool(getattr(view_layer, attr, False))
+    )
+    return {
+        "name": getattr(view_layer, "name", None),
+        "enabled_passes": enabled_passes,
+    }
+
+
+def _is_compositor_tree_group(group: Any) -> bool:
+    """Return True only when *group* is a CompositorNodeTree data-block."""
+    return _node_group_type(group) in {"CompositorNodeTree", "COMPOSITING"}
+
+
+def _json_safe_value(value: Any) -> Any:
+    """Convert Blender array/mathutils readbacks into JSON-serializable values."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    if isinstance(value, dict):
+        return {str(k): _json_safe_value(v) for k, v in value.items()}
+    if isinstance(value, Sequence):
+        return [_json_safe_value(item) for item in value]
+    try:
+        iterator = iter(value)
+    except TypeError:
+        return repr(value)
+    return [_json_safe_value(item) for item in iterator]
+
+
+def _scene_using_root_tree(bpy: Any, group: Any, *, exclude_tree: Any = None) -> str | None:
+    """Return the name of a scene that uses *group* as its root compositor tree."""
+    if group is None or group is exclude_tree:
+        return None
+    for scene in _iter_collection(getattr(getattr(bpy, "data", None), "scenes", [])):
+        try:
+            tree = compositor_tree(bpy, scene)
+        except ValueError:
+            continue
+        if tree is group:
+            return getattr(scene, "name", "<unknown>")
+    return None
+
+
+def _primary_output_links(node_tree: Any, node: Any, incoming: list) -> list:
+    """Filter incoming links to the node's primary compositor output socket."""
+    bl_idname = _node_type(node)
+    if bl_idname == "NodeGroupOutput":
+        interface = getattr(node_tree, "interface", None)
+        primary = _group_output_input(node_tree, node) if interface is not None else None
+    else:
+        primary = _get_socket(getattr(node, "inputs", ()), "Image")
+    if primary is None:
+        return []
+    primary_ident = getattr(primary, "identifier", None)
+    primary_name = getattr(primary, "name", None)
+    matched = []
+    for item in incoming:
+        link_ident = item.get("to_socket_identifier")
+        if primary_ident and link_ident:
+            if link_ident == primary_ident:
+                matched.append(item)
+        elif primary_name and item.get("to_socket") == primary_name:
+            matched.append(item)
+    return matched
+
+
+def _group_contains_tree(root: Any, target: Any, visited: set | None = None) -> bool:
+    """Return True if *root* is *target* or transitively references *target*."""
+    if root is None or target is None:
+        return False
+    if root is target:
+        return True
+    seen = set() if visited is None else visited
+    marker = id(root)
+    if marker in seen:
+        return False
+    seen.add(marker)
+    for node in _iter_collection(getattr(root, "nodes", [])):
+        if _node_type(node) in _COMPOSITOR_GROUP_NODE_TYPES:
+            nested = getattr(node, "node_tree", None)
+            if nested is not None and _group_contains_tree(nested, target, seen):
+                return True
+    return False
+
+
+def _match_links(
+    node_tree: Any,
+    *,
+    link_id: str | None = None,
+    from_node: str | None = None,
+    from_socket: str | None = None,
+    to_node: str | None = None,
+    to_socket: str | None = None,
+) -> list:
+    """Return ``(link, info)`` pairs matching the link id or endpoint criteria."""
+    matches = []
+    for link in _iter_collection(node_tree.links):
+        info = _compositor_link_info(link)
+        matches_id = bool(link_id and info["id"] == link_id)
+        matches_endpoints = (
+            (not from_node or info["from_node"] == from_node)
+            and (not from_socket or from_socket in {info["from_socket"], info["from_socket_identifier"]})
+            and (not to_node or info["to_node"] == to_node)
+            and (not to_socket or to_socket in {info["to_socket"], info["to_socket_identifier"]})
+        )
+        if matches_id or (not link_id and matches_endpoints):
+            matches.append((link, info))
+    return matches
+
+
+def _resolve_group_socket_type(raw_type: Any) -> str | None:
+    """Map a friendly socket type alias to a Blender node socket bl_idname."""
+    key = _normalise_key(str(raw_type or ""))
+    return _GROUP_SOCKET_TYPE_MAP.get(key)
+
+
+def _normalise_group_socket_specs(raw_specs: Any, label: str) -> tuple:
+    """Validate and normalise a list of ``{name, type}`` socket specifications."""
+    if raw_specs is None:
+        return [], None
+    if not isinstance(raw_specs, Sequence) or isinstance(raw_specs, (str, bytes)):
+        return None, skill_error(f"Invalid {label}", f"{label} must be a list of objects with name and type.")
+    normalised = []
+    for idx, entry in enumerate(raw_specs):
+        if not isinstance(entry, dict):
+            return None, skill_error(f"Invalid {label} entry", f"{label}[{idx}] must be an object.")
+        sock_name = str(entry.get("name", "") or "").strip()
+        if not sock_name:
+            return None, skill_error(f"Invalid {label} entry", f"{label}[{idx}].name must be a non-empty string.")
+        raw_type = entry.get("type", "color")
+        socket_type = _resolve_group_socket_type(raw_type)
+        if socket_type is None:
+            return None, skill_error(
+                f"Unsupported socket type: {raw_type}",
+                "Supported socket types: color, float, vector, int, bool.",
+            )
+        normalised.append((sock_name, socket_type))
+    return normalised, None
+
+
+def get_compositor_summary(scene_name: str | None = None) -> dict:
+    """Return compositor tree, render-layer, output, group, and routing summaries."""
+    try:
+        import bpy
+
+        scene, error = _resolve_scene(bpy, scene_name)
+        if error:
+            return error
+        modern = modern_compositor(bpy, scene)
+        enabled = compositor_enabled(bpy, scene)
+        node_tree = compositor_tree(bpy, scene)
+        api_mode = "node_group_5x" if modern else "legacy_4x"
+        view_layer = _view_layer_summary(bpy, scene)
+        issues = []
+        if not enabled:
+            issues.append(
+                {
+                    "code": "compositor_disabled",
+                    "severity": "warning",
+                    "message": "Scene compositing is disabled.",
+                }
+            )
+        if node_tree is None:
+            issues.append(
+                {
+                    "code": "missing_compositor_tree",
+                    "severity": "warning",
+                    "message": "Scene has no compositor node tree.",
+                }
+            )
+            return skill_success(
+                f"Compositor summary for {scene.name} (no tree)",
+                scene_name=scene.name,
+                node_tree_ref=_scene_ref(scene),
+                graph_kind="compositor",
+                api_mode=api_mode,
+                enabled=enabled,
+                use_nodes=enabled,
+                tree_name=None,
+                active_view_layer=view_layer,
+                render_layers=[],
+                output_nodes=[],
+                node_groups=[],
+                muted_nodes=[],
+                muted_links=[],
+                node_count=0,
+                link_count=0,
+                routing_issues=issues,
+                prompt="Use setup_compositor_tree to initialize the scene compositor.",
+            )
+
+        nodes = _iter_collection(node_tree.nodes)
+        links = _iter_collection(node_tree.links)
+        link_infos = [_compositor_link_info(link) for link in links]
+        outgoing_by_node: dict = {}
+        incoming_by_node: dict = {}
+        for info in link_infos:
+            outgoing_by_node.setdefault(info["from_node"], []).append(info)
+            incoming_by_node.setdefault(info["to_node"], []).append(info)
+
+        render_layers = []
+        output_nodes = []
+        node_groups = []
+        muted_nodes = []
+        muted_links = [info["id"] for info in link_infos if info["is_muted"]]
+        has_active_output = False
+
+        for node in nodes:
+            name = getattr(node, "name", None)
+            bl_idname = _node_type(node)
+            muted = bool(getattr(node, "mute", False))
+            if muted and name is not None:
+                muted_nodes.append(name)
+
+            if bl_idname == _R_LAYERS_NODE:
+                rl_scene = getattr(node, "scene", None)
+                rl_scene_name = getattr(rl_scene, "name", None)
+                if rl_scene is not None and rl_scene_name != scene.name:
+                    issues.append(
+                        {
+                            "code": "render_layer_scene_mismatch",
+                            "severity": "warning",
+                            "node": name,
+                            "message": f"Render Layers node '{name}' targets scene '{rl_scene_name}', not '{scene.name}'.",
+                        }
+                    )
+                render_layers.append(
+                    {
+                        "name": name,
+                        "scene": rl_scene_name,
+                        "layer": getattr(node, "layer", None),
+                        "mute": muted,
+                        "linked_outputs": outgoing_by_node.get(name, []),
+                    }
+                )
+
+            if bl_idname in _COMPOSITOR_OUTPUT_TYPES:
+                is_active = (
+                    bool(getattr(node, "is_active_output", True))
+                    if bl_idname == "NodeGroupOutput"
+                    else (bl_idname == "CompositorNodeComposite")
+                )
+                incoming = incoming_by_node.get(name, [])
+                entry = {
+                    "name": name,
+                    "bl_idname": bl_idname,
+                    "is_active_output": is_active,
+                    "mute": muted,
+                    "incoming_links": incoming,
+                }
+                if bl_idname == "CompositorNodeOutputFile":
+                    entry["base_path"] = getattr(node, "base_path", None)
+                output_nodes.append(entry)
+                if bl_idname in _ACTIVE_OUTPUT_TYPES and is_active:
+                    has_active_output = True
+                    primary_incoming = _primary_output_links(node_tree, node, incoming)
+                    if muted:
+                        issues.append(
+                            {
+                                "code": "muted_output_node",
+                                "severity": "warning",
+                                "node": name,
+                                "message": f"Active output node '{name}' is muted.",
+                            }
+                        )
+                    if not primary_incoming:
+                        issues.append(
+                            {
+                                "code": "unlinked_output",
+                                "severity": "warning",
+                                "node": name,
+                                "message": f"Active output node '{name}' has no incoming link on its primary output socket.",
+                            }
+                        )
+                    elif all(item["is_muted"] for item in primary_incoming):
+                        issues.append(
+                            {
+                                "code": "muted_output_link",
+                                "severity": "warning",
+                                "node": name,
+                                "message": f"All incoming links to the primary output socket of '{name}' are muted.",
+                            }
+                        )
+
+            if bl_idname in _COMPOSITOR_GROUP_NODE_TYPES:
+                target_group = getattr(node, "node_tree", None)
+                target_type = _node_group_type(target_group) if target_group is not None else None
+                if target_group is None:
+                    issues.append(
+                        {
+                            "code": "missing_group_tree",
+                            "severity": "warning",
+                            "node": name,
+                            "message": f"Group node '{name}' has no assigned node_tree.",
+                        }
+                    )
+                elif not _is_compositor_tree_group(target_group):
+                    issues.append(
+                        {
+                            "code": "invalid_group_tree_type",
+                            "severity": "error",
+                            "node": name,
+                            "message": f"Group node '{name}' references non-compositor tree type '{target_type}'.",
+                        }
+                    )
+                node_groups.append(
+                    {
+                        "name": name,
+                        "mute": muted,
+                        "node_tree": getattr(target_group, "name", None) if target_group is not None else None,
+                        "node_tree_type": target_type,
+                    }
+                )
+
+        if not has_active_output:
+            issues.append(
+                {
+                    "code": "missing_active_output",
+                    "severity": "warning",
+                    "message": "Compositor tree has no active output node.",
+                }
+            )
+
+        return skill_success(
+            f"Compositor summary for {scene.name}: {len(nodes)} nodes, {len(links)} links, {len(issues)} issue(s)",
+            scene_name=scene.name,
+            node_tree_ref=_scene_ref(scene),
+            graph_kind="compositor",
+            api_mode=api_mode,
+            enabled=enabled,
+            use_nodes=enabled,
+            tree_name=getattr(node_tree, "name", None),
+            active_view_layer=view_layer,
+            render_layers=render_layers,
+            output_nodes=output_nodes,
+            node_groups=node_groups,
+            muted_nodes=muted_nodes,
+            muted_links=muted_links,
+            node_count=len(nodes),
+            link_count=len(links),
+            routing_issues=issues,
+            prompt="Inspect routing_issues before rendering or mutating compositor branches.",
+        )
+    except ImportError:
+        return skill_error("Blender not available", "bpy could not be imported")
+    except Exception as exc:
+        return skill_exception(exc, message="Failed to summarize compositor tree")
+
+
+def configure_compositor_node(
+    node_name: str,
+    properties: dict,
+    scene_name: str | None = None,
+) -> dict:
+    """Configure writable RNA properties and datablock references on a compositor node."""
+    if not isinstance(properties, dict) or not properties:
+        return skill_error("Invalid properties", "properties must be a non-empty object.")
+    try:
+        import bpy
+
+        node_tree, resolved, error = _resolve_compositor_tree(bpy, scene_name, write=True)
+        if error:
+            return error
+        node = _collection_get(node_tree.nodes, str(node_name))
+        if node is None:
+            return skill_error(f"Node not found: {node_name}", f"No compositor node named '{node_name}'.")
+
+        rna_props = getattr(getattr(node, "bl_rna", None), "properties", None)
+
+        # Preflight every property before mutating anything on the node.
+        staged: list = []
+        for prop_name, raw_value in properties.items():
+            key = str(prop_name)
+            if key in _BLOCKED_NODE_PROPERTIES or key.startswith("_"):
+                return skill_error(
+                    f"Property cannot be configured: {key}",
+                    f"'{key}' is read-only or reserved on compositor nodes.",
+                )
+            if key == "location":
+                try:
+                    if (
+                        not isinstance(raw_value, Sequence)
+                        or isinstance(raw_value, (str, bytes))
+                        or len(raw_value) != 2
+                    ):
+                        raise ValueError("location must be [x, y].")
+                    loc = (float(raw_value[0]), float(raw_value[1]))
+                    if not all(math.isfinite(item) for item in loc):
+                        raise ValueError("location values must be finite.")
+                except (TypeError, ValueError, OverflowError):
+                    return skill_error("Invalid location", "location must be two finite numbers [x, y].")
+                staged.append((key, loc))
+                continue
+            if not hasattr(node, key):
+                return skill_error(
+                    f"Unknown property: {key}",
+                    f"Compositor node '{node_name}' ({_node_type(node)}) has no property '{key}'.",
+                )
+            rna_prop = _collection_get(rna_props, key) if rna_props is not None else None
+            if rna_prop is not None and getattr(rna_prop, "is_readonly", False):
+                return skill_error(
+                    f"Property is read-only: {key}",
+                    f"Compositor node '{node_name}' ({_node_type(node)}) property '{key}' is read-only.",
+                )
+            if key == "scene":
+                if raw_value is None:
+                    staged.append((key, None))
+                else:
+                    target_scene = _collection_get(bpy.data.scenes, str(raw_value))
+                    if target_scene is None:
+                        return skill_error(f"Scene not found: {raw_value}", f"No scene named '{raw_value}'.")
+                    staged.append((key, target_scene))
+                continue
+            if key == "image":
+                if raw_value is None:
+                    staged.append((key, None))
+                else:
+                    target_image = _collection_get(bpy.data.images, str(raw_value))
+                    if target_image is None:
+                        return skill_error(f"Image not found: {raw_value}", f"No image named '{raw_value}'.")
+                    staged.append((key, target_image))
+                continue
+            if key == "node_tree":
+                if raw_value is None:
+                    staged.append((key, None))
+                else:
+                    if _node_type(node) not in _COMPOSITOR_GROUP_NODE_TYPES:
+                        return skill_error(
+                            "Invalid node type for node_tree",
+                            f"Node '{node_name}' ({_node_type(node)}) is not a compositor group node.",
+                        )
+                    target_group = _collection_get(bpy.data.node_groups, str(raw_value))
+                    if target_group is None:
+                        return skill_error(
+                            f"Compositor node group not found: {raw_value}",
+                            f"No node group named '{raw_value}'.",
+                        )
+                    if not _is_compositor_tree_group(target_group):
+                        return skill_error(
+                            f"Invalid node group type: {raw_value}",
+                            f"Node group '{raw_value}' has type '{_node_group_type(target_group)}', expected CompositorNodeTree.",
+                        )
+                    if _group_contains_tree(target_group, node_tree):
+                        return skill_error(
+                            "Cyclic compositor node group",
+                            f"Assigning '{raw_value}' would introduce a cycle in the compositor tree.",
+                        )
+                    owner_scene = _scene_using_root_tree(bpy, target_group, exclude_tree=node_tree)
+                    if owner_scene is not None:
+                        return skill_error(
+                            "Cannot assign scene compositor tree as node group",
+                            f"Node group '{raw_value}' is the root compositor tree of scene '{owner_scene}'.",
+                        )
+                    staged.append((key, target_group))
+                continue
+            if key == "mute":
+                if not isinstance(raw_value, bool):
+                    return skill_error("Invalid mute value", "mute must be a boolean.")
+                staged.append((key, raw_value))
+                continue
+            if rna_prop is not None:
+                prop_type = getattr(rna_prop, "type", None)
+                if prop_type == "BOOLEAN" and not isinstance(raw_value, bool):
+                    return skill_error(f"Invalid boolean value for {key}", f"'{key}' must be a boolean.")
+                if prop_type == "ENUM":
+                    if not isinstance(raw_value, str):
+                        return skill_error(f"Invalid enum value for {key}", f"'{key}' must be a string identifier.")
+                    enum_items = _iter_collection(getattr(rna_prop, "enum_items", None))
+                    if enum_items:
+                        valid_ids = {getattr(item, "identifier", None) for item in enum_items}
+                        valid_ids.discard(None)
+                        if valid_ids and raw_value not in valid_ids:
+                            return skill_error(
+                                f"Invalid enum value for {key}: {raw_value}",
+                                f"Allowed values for '{key}': {', '.join(sorted(valid_ids))}.",
+                            )
+            staged.append((key, raw_value))
+
+        previous: list = []
+        applied = {}
+        try:
+            for key, value in staged:
+                before = getattr(node, key)
+                if key not in {"scene", "image", "node_tree"} and not isinstance(
+                    before, (bool, int, float, str, bytes, type(None))
+                ):
+                    try:
+                        before = tuple(before)
+                    except TypeError:
+                        pass
+                previous.append((key, before))
+                setattr(node, key, value)
+                actual = getattr(node, key)
+                if key in {"scene", "image", "node_tree"}:
+                    applied[key] = getattr(actual, "name", None) if actual is not None else None
+                else:
+                    applied[key] = _json_safe_value(actual)
+        except Exception:
+            for prev_key, prev_value in reversed(previous):
+                try:
+                    setattr(node, prev_key, prev_value)
+                except Exception:
+                    pass
+            raise
+
+        return skill_success(
+            f"Configured {len(applied)} propert(ies) on {node_name}",
+            node_tree_ref=resolved,
+            graph_kind="compositor",
+            node_name=node_name,
+            applied=applied,
+            node=_compositor_node_info(node),
+            prompt="Use get_compositor_summary or get_compositor_node_value to verify the change.",
+        )
+    except ImportError:
+        return skill_error("Blender not available", "bpy could not be imported")
+    except Exception as exc:
+        return skill_exception(exc, message=f"Failed to configure compositor node {node_name}")
+
+
+def set_compositor_mute(
+    muted: bool,
+    node_name: str | None = None,
+    link_id: str | None = None,
+    from_node: str | None = None,
+    from_socket: str | None = None,
+    to_node: str | None = None,
+    to_socket: str | None = None,
+    scene_name: str | None = None,
+) -> dict:
+    """Mute or unmute a compositor node or link branch."""
+    if not isinstance(muted, bool):
+        return skill_error("Invalid muted flag", "muted must be a boolean.")
+    has_link_criteria = any([link_id, from_node, from_socket, to_node, to_socket])
+    if node_name and has_link_criteria:
+        return skill_error(
+            "Ambiguous mute target",
+            "Specify either node_name or link criteria (link_id / endpoints), not both.",
+        )
+    if not node_name and not has_link_criteria:
+        return skill_error(
+            "Missing mute target",
+            "Provide node_name, link_id, or at least one link endpoint field.",
+        )
+    try:
+        import bpy
+
+        node_tree, resolved, error = _resolve_compositor_tree(bpy, scene_name, write=True)
+        if error:
+            return error
+        if node_name:
+            node = _collection_get(node_tree.nodes, str(node_name))
+            if node is None:
+                return skill_error(f"Node not found: {node_name}", f"No compositor node named '{node_name}'.")
+            node.mute = muted
+            actual = bool(getattr(node, "mute", False))
+            return skill_success(
+                f"{'Muted' if actual else 'Unmuted'} compositor node {node_name}",
+                node_tree_ref=resolved,
+                graph_kind="compositor",
+                target_kind="node",
+                node_name=node_name,
+                muted=actual,
+                node=_compositor_node_info(node),
+                prompt="Use get_compositor_summary to check affected routing.",
+            )
+
+        matches = _match_links(
+            node_tree,
+            link_id=link_id,
+            from_node=from_node,
+            from_socket=from_socket,
+            to_node=to_node,
+            to_socket=to_socket,
+        )
+        if not matches:
+            return skill_error("No matching compositor links", "No link matched the provided id or endpoints.")
+        updated = []
+        for link, _info in matches:
+            link.is_muted = muted
+            updated.append(_compositor_link_info(link))
+        return skill_success(
+            f"{'Muted' if muted else 'Unmuted'} {len(updated)} compositor link(s)",
+            node_tree_ref=resolved,
+            graph_kind="compositor",
+            target_kind="link",
+            muted=muted,
+            links=updated,
+            count=len(updated),
+            prompt="Use list_compositor_node_links or get_compositor_summary to verify muted branches.",
+        )
+    except ImportError:
+        return skill_error("Blender not available", "bpy could not be imported")
+    except Exception as exc:
+        return skill_exception(exc, message="Failed to update compositor mute state")
+
+
+def list_compositor_node_groups(scene_name: str | None = None) -> dict:
+    """List reusable CompositorNodeTree node groups, excluding shader and geometry graphs."""
+    try:
+        import bpy
+
+        active_tree = None
+        scene, scene_err = _resolve_scene(bpy, scene_name)
+        if scene_err and scene_name:
+            return scene_err
+        if scene is not None:
+            try:
+                active_tree = compositor_tree(bpy, scene)
+            except ValueError:
+                active_tree = None
+        groups = []
+        for group in _iter_collection(bpy.data.node_groups):
+            if not _is_compositor_tree_group(group):
+                continue
+            sockets = _interface_socket_records(group)
+            inputs = [item for item in sockets if item.get("in_out") == "INPUT"]
+            outputs = [item for item in sockets if item.get("in_out") == "OUTPUT"]
+            groups.append(
+                {
+                    "name": getattr(group, "name", None),
+                    "graph_kind": "compositor",
+                    "bl_idname": _node_group_type(group),
+                    "users": int(getattr(group, "users", 0)),
+                    "is_library": getattr(group, "library", None) is not None,
+                    "is_active_scene_tree": bool(active_tree is not None and group is active_tree),
+                    "node_count": len(_iter_collection(getattr(group, "nodes", []))),
+                    "link_count": len(_iter_collection(getattr(group, "links", []))),
+                    "inputs": inputs,
+                    "outputs": outputs,
+                }
+            )
+        return skill_success(
+            f"Found {len(groups)} compositor node group(s)",
+            graph_kind="compositor",
+            node_groups=groups,
+            count=len(groups),
+            prompt="Use create_compositor_node_group or assign_compositor_node_group to manage groups.",
+        )
+    except ImportError:
+        return skill_error("Blender not available", "bpy could not be imported")
+    except Exception as exc:
+        return skill_exception(exc, message="Failed to list compositor node groups")
+
+
+def create_compositor_node_group(
+    name: str,
+    inputs: Sequence | None = None,
+    outputs: Sequence | None = None,
+    passthrough: bool = True,
+    assign_to_node: str | None = None,
+    scene_name: str | None = None,
+) -> dict:
+    """Create a reusable CompositorNodeTree node group and optionally assign it to a node."""
+    group_name = str(name or "").strip()
+    if not group_name:
+        return skill_error("Invalid group name", "name must be a non-empty string.")
+    input_specs, in_err = _normalise_group_socket_specs(inputs, "inputs")
+    if in_err:
+        return in_err
+    output_specs, out_err = _normalise_group_socket_specs(outputs, "outputs")
+    if out_err:
+        return out_err
+    if inputs is None:
+        input_specs = [("Image", "NodeSocketColor")]
+    if outputs is None:
+        output_specs = [("Image", "NodeSocketColor")]
+
+    created_group = None
+    try:
+        import bpy
+
+        if _collection_get(bpy.data.node_groups, group_name) is not None:
+            return skill_error(f"Node group already exists: {group_name}", "Choose a unique node group name.")
+
+        target_node = None
+        if assign_to_node:
+            scene_tree, _resolved, error = _resolve_compositor_tree(bpy, scene_name, write=True)
+            if error:
+                return error
+            target_node = _collection_get(scene_tree.nodes, str(assign_to_node))
+            if target_node is None:
+                return skill_error(
+                    f"Node not found: {assign_to_node}",
+                    f"No compositor node named '{assign_to_node}'.",
+                )
+            if _node_type(target_node) not in _COMPOSITOR_GROUP_NODE_TYPES:
+                return skill_error(
+                    f"Not a compositor group node: {assign_to_node}",
+                    f"Node '{assign_to_node}' has type '{_node_type(target_node)}', expected CompositorNodeGroup.",
+                )
+
+        created_group = bpy.data.node_groups.new(group_name, "CompositorNodeTree")
+        created_inputs: list = []
+        created_outputs: list = []
+        for sock_name, sock_type in input_specs:
+            actual_name = _add_group_socket(created_group, sock_name, sock_type, "INPUT")
+            if actual_name is None:
+                raise RuntimeError(f"Could not create group input socket: {sock_name}")
+            created_inputs.append((sock_name, actual_name, sock_type))
+        for sock_name, sock_type in output_specs:
+            actual_name = _add_group_socket(created_group, sock_name, sock_type, "OUTPUT")
+            if actual_name is None:
+                raise RuntimeError(f"Could not create group output socket: {sock_name}")
+            created_outputs.append((sock_name, actual_name, sock_type))
+
+        wired = False
+        if passthrough:
+            inputs_by_key = {(req_name, sock_type): actual_name for req_name, actual_name, sock_type in created_inputs}
+            pairs = []
+            for req_name, out_actual, out_type in created_outputs:
+                in_actual = inputs_by_key.get((req_name, out_type))
+                if in_actual is not None:
+                    pairs.append((in_actual, out_actual))
+            if pairs:
+                group_in = _ensure_group_node(created_group, "NodeGroupInput", {"Group Input"})
+                group_out = _ensure_group_node(created_group, "NodeGroupOutput", {"Group Output"})
+                if group_in is None or group_out is None:
+                    raise RuntimeError("Could not create Group Input/Output nodes for passthrough wiring.")
+                for in_actual, out_actual in pairs:
+                    src = _get_socket(group_in.outputs, in_actual)
+                    dst = _get_socket(group_out.inputs, out_actual)
+                    if src is None or dst is None:
+                        raise RuntimeError(f"Could not resolve passthrough sockets '{in_actual}' -> '{out_actual}'.")
+                    created_group.links.new(src, dst)
+                wired = True
+
+        assigned_node_name = None
+        if target_node is not None:
+            target_node.node_tree = created_group
+            assigned_node_name = getattr(target_node, "name", assign_to_node)
+
+        sockets = _interface_socket_records(created_group)
+        return skill_success(
+            f"Created compositor node group {created_group.name}",
+            graph_kind="compositor",
+            group_name=created_group.name,
+            bl_idname=_node_group_type(created_group),
+            inputs=[item for item in sockets if item.get("in_out") == "INPUT"],
+            outputs=[item for item in sockets if item.get("in_out") == "OUTPUT"],
+            passthrough_wired=wired,
+            assigned_to_node=assigned_node_name,
+            prompt="Use assign_compositor_node_group to attach this group to a CompositorNodeGroup node.",
+        )
+    except ImportError:
+        return skill_error("Blender not available", "bpy could not be imported")
+    except Exception as exc:
+        if created_group is not None:
+            try:
+                import bpy
+
+                bpy.data.node_groups.remove(created_group)
+            except Exception:
+                pass
+        return skill_exception(exc, message=f"Failed to create compositor node group {group_name}")
+
+
+def assign_compositor_node_group(
+    node_name: str,
+    group_name: str,
+    scene_name: str | None = None,
+) -> dict:
+    """Assign an existing CompositorNodeTree group to a CompositorNodeGroup node."""
+    try:
+        import bpy
+
+        node_tree, resolved, error = _resolve_compositor_tree(bpy, scene_name, write=True)
+        if error:
+            return error
+        node = _collection_get(node_tree.nodes, str(node_name))
+        if node is None:
+            return skill_error(f"Node not found: {node_name}", f"No compositor node named '{node_name}'.")
+        if _node_type(node) not in _COMPOSITOR_GROUP_NODE_TYPES:
+            return skill_error(
+                f"Not a compositor group node: {node_name}",
+                f"Node '{node_name}' has type '{_node_type(node)}', expected CompositorNodeGroup.",
+            )
+        group = _collection_get(bpy.data.node_groups, str(group_name))
+        if group is None:
+            return skill_error(f"Compositor node group not found: {group_name}", f"No node group named '{group_name}'.")
+        if not _is_compositor_tree_group(group):
+            return skill_error(
+                f"Invalid node group type: {group_name}",
+                f"Node group '{group_name}' has type '{_node_group_type(group)}', expected CompositorNodeTree.",
+            )
+        if _group_contains_tree(group, node_tree):
+            return skill_error(
+                "Cyclic compositor node group",
+                f"Assigning '{group_name}' would introduce a cycle in the compositor tree.",
+            )
+        owner_scene = _scene_using_root_tree(bpy, group, exclude_tree=node_tree)
+        if owner_scene is not None:
+            return skill_error(
+                "Cannot assign scene compositor tree as node group",
+                f"Node group '{group_name}' is the root compositor tree of scene '{owner_scene}'.",
+            )
+        node.node_tree = group
+        assigned = getattr(node, "node_tree", None)
+        return skill_success(
+            f"Assigned compositor node group {group_name} to {node_name}",
+            node_tree_ref=resolved,
+            graph_kind="compositor",
+            node_name=node_name,
+            group_name=getattr(assigned, "name", None),
+            node=_compositor_node_info(node),
+            prompt="Use get_compositor_summary to verify group routing.",
+        )
+    except ImportError:
+        return skill_error("Blender not available", "bpy could not be imported")
+    except Exception as exc:
+        return skill_exception(exc, message=f"Failed to assign compositor node group {group_name} to {node_name}")

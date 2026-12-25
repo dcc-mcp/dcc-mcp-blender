@@ -47,6 +47,8 @@ def test_get_compositor_node_tree_enabled():
     result = load_and_call("blender-node-graph/scripts/get_compositor_node_tree.py", bpy)
     assert result["success"] is True
     assert result["context"]["node_count"] == 0
+    assert result["context"]["graph_kind"] == "compositor"
+    assert result["context"]["enabled"] is True
 
 
 def test_get_compositor_node_tree_disabled():

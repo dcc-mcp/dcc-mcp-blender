@@ -248,3 +248,91 @@ def test_native_modern_active_output_and_muted_link_failure():
     assert not comp.setup_compositor_tree()["success"]
     assert _state() == before
     assert original.is_muted
+
+
+def test_native_compositor_summary_mute_group_and_image_processing(tmp_path):
+    from dcc_mcp_blender import _image_light_ops as img_ops
+
+    _ok(comp.setup_compositor_tree(clear=True))
+    summary = _ok(comp.get_compositor_summary())
+    assert summary["graph_kind"] == "compositor"
+    assert summary["routing_issues"] == []
+    assert summary["active_view_layer"]["name"] is not None
+
+    # Create a generated image, configure it, and inspect it.
+    created_img = _ok(
+        img_ops.create_generated_image(
+            name="CompPlate",
+            width=16,
+            height=16,
+            generated_type="BLANK",
+            color=[0.2, 0.4, 0.8, 1.0],
+            alpha_mode="PREMUL",
+            color_space="Non-Color",
+        )
+    )
+    assert created_img["image"]["alpha_mode"] == "PREMUL"
+    assert created_img["image"]["colorspace"] == "Non-Color"
+
+    configured_img = _ok(
+        img_ops.configure_image(
+            image_name="CompPlate",
+            color_space="sRGB",
+            alpha_mode="STRAIGHT",
+            generated_type="UV_GRID",
+        )
+    )
+    assert configured_img["image"]["colorspace"] == "sRGB"
+    assert configured_img["image"]["alpha_mode"] == "STRAIGHT"
+    assert configured_img["image"]["generated"]["type"] == "UV_GRID"
+
+    # Save and reload round-trip.
+    out_path = str(tmp_path / "comp_plate.png")
+    _ok(img_ops.save_image("CompPlate", file_path=out_path))
+    inspected = _ok(img_ops.inspect_image("CompPlate"))
+    assert inspected["image"]["name"] == "CompPlate"
+
+    # Create a reusable compositor node group and attach to a group node.
+    _ok(comp.create_compositor_node("group", name="PostGroup"))
+    group_res = _ok(
+        comp.create_compositor_node_group(
+            name="NativeGrade",
+            inputs=[{"name": "Image", "type": "color"}],
+            outputs=[{"name": "Image", "type": "color"}],
+            passthrough=True,
+            assign_to_node="PostGroup",
+        )
+    )
+    assert group_res["assigned_to_node"] == "PostGroup"
+    assert group_res["passthrough_wired"] is True
+
+    groups = _ok(comp.list_compositor_node_groups())
+    assert any(item["name"] == "NativeGrade" for item in groups["node_groups"])
+
+    # Configure Image node reference and mute/unmute branch.
+    _ok(comp.create_compositor_node("image", name="PlateIn"))
+    cfg = _ok(comp.configure_compositor_node("PlateIn", {"image": "CompPlate", "label": "Plate Input"}))
+    assert cfg["applied"]["image"] == "CompPlate"
+
+    # Array-valued readbacks (e.g. ColorBalance.lift or node.color) must be JSON-serializable.
+    _ok(comp.create_compositor_node("color_balance", name="GradeBal"))
+    bal_cfg = _ok(comp.configure_compositor_node("GradeBal", {"color": [0.2, 0.4, 0.6]}))
+    assert len(bal_cfg["applied"]["color"]) == 3
+    json.dumps(bal_cfg)
+
+    # Read-only RNA property must fail before mutating sibling properties.
+    ro_fail = comp.configure_compositor_node("PlateIn", {"label": "ShouldNotStick", "dimensions": [1.0, 2.0]})
+    assert not ro_fail["success"]
+    assert _tree().nodes.get("PlateIn").label == "Plate Input"
+
+    # Invalid VIEWER source transition on a normal image must not mutate alpha_mode.
+    viewer_fail = img_ops.configure_image(image_name="CompPlate", alpha_mode="PREMUL", source="VIEWER")
+    assert not viewer_fail["success"]
+    assert bpy.data.images["CompPlate"].alpha_mode == "STRAIGHT"
+
+    muted = _ok(comp.set_compositor_mute(muted=True, node_name="PlateIn"))
+    assert muted["muted"] is True
+    after_mute = _ok(comp.get_compositor_summary())
+    assert "PlateIn" in after_mute["muted_nodes"]
+    assert any(item["name"] == "PostGroup" and item["node_tree"] == "NativeGrade" for item in after_mute["node_groups"])
+    _ok(comp.set_compositor_mute(muted=False, node_name="PlateIn"))

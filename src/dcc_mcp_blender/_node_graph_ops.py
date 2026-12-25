@@ -1283,13 +1283,20 @@ def get_compositor_node_tree() -> dict:
         for node in _iter_collection(node_tree.nodes):
             nodes.append(_node_info(node))
         links = [_link_info(link) for link in _iter_collection(node_tree.links)]
+        active_vl = getattr(getattr(bpy, "context", None), "view_layer", None)
         return skill_success(
             f"Compositor node tree: {len(nodes)} nodes, {len(links)} links",
+            graph_kind="compositor",
+            tree_name=getattr(node_tree, "name", None),
+            enabled=bool(
+                scene.render.use_compositing if modern_compositor(bpy, scene) else getattr(scene, "use_nodes", False)
+            ),
+            active_view_layer_name=getattr(active_vl, "name", None),
             nodes=nodes,
             links=links,
             node_count=len(nodes),
             link_count=len(links),
-            prompt="Use list_nodes with {kind: compositor} for more detailed inspection.",
+            prompt="Use list_nodes with {kind: compositor} or get_compositor_summary for routing inspection.",
         )
     except ImportError:
         return skill_error("Blender not available", "bpy could not be imported")

@@ -13,6 +13,7 @@ node in the light's shader tree rather than a property on the light.
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -420,6 +421,397 @@ def list_image_tiles(image_name: str) -> dict:
         return skill_error("Blender not available", "bpy could not be imported")
     except Exception as exc:
         return skill_exception(exc, message=f"Failed to list tiles for {image_name}")
+
+
+_VALID_ALPHA_MODES = ("STRAIGHT", "PREMUL", "CHANNEL_PACKED", "NONE")
+_VALID_IMAGE_SOURCES = ("FILE", "SEQUENCE", "MOVIE", "GENERATED", "VIEWER", "TILED")
+_VALID_GENERATED_TYPES = ("BLANK", "UV_GRID", "COLOR_GRID")
+
+
+def _validate_image_color(value: Any, label: str = "color") -> Tuple[Optional[List[float]], Optional[dict]]:
+    """Validate an RGB or RGBA float list and return a 4-channel RGBA list."""
+    if not isinstance(value, (list, tuple)) or len(value) not in (3, 4):
+        return None, skill_error(f"Invalid {label}", f"{label} must be a list of 3 or 4 finite numbers.")
+    rgba: List[float] = []
+    for item in value:
+        if isinstance(item, bool):
+            return None, skill_error(f"Invalid {label}", f"{label} components must be numbers, not booleans.")
+        try:
+            num = float(item)
+        except (TypeError, ValueError):
+            return None, skill_error(f"Invalid {label}", f"{label} components must be finite numbers.")
+        if not math.isfinite(num):
+            return None, skill_error(f"Invalid {label}", f"{label} components must be finite numbers.")
+        rgba.append(num)
+    if len(rgba) == 3:
+        rgba.append(1.0)
+    return rgba, None
+
+
+def _allowed_image_sources(image: Any) -> set:
+    """Return valid ``image.source`` values for this specific image datablock."""
+    current = str(getattr(image, "source", "") or "").upper()
+    if current == "VIEWER":
+        return {"VIEWER"}
+    bl_rna = getattr(image, "bl_rna", None)
+    props = getattr(bl_rna, "properties", None) if bl_rna is not None else None
+    getter = getattr(props, "get", None) if props is not None else None
+    rna_prop = getter("source") if callable(getter) else None
+    enum_items = getattr(rna_prop, "enum_items", None) if rna_prop is not None else None
+    if enum_items:
+        allowed = {str(getattr(item, "identifier", "")).upper() for item in enum_items}
+        allowed.discard("")
+        allowed.discard("VIEWER")
+        if allowed:
+            return allowed
+    allowed = set(_VALID_IMAGE_SOURCES)
+    allowed.discard("VIEWER")
+    return allowed
+
+
+def _validate_positive_dim(value: Any, label: str) -> Tuple[Optional[int], Optional[dict]]:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return None, skill_error(f"Invalid {label}", f"{label} must be a positive integer.")
+    return value, None
+
+
+def _detailed_image_info(bpy: Any, image: Any) -> Dict[str, Any]:
+    """Build detailed image datablock metadata including color space, alpha, and generated fields."""
+    info = dict(_image_info(image))
+    filepath = getattr(image, "filepath", "") or ""
+    filepath_raw = getattr(image, "filepath_raw", "") or ""
+    resolved = _abspath(bpy, filepath) if filepath else ""
+    exists_on_disk = bool(resolved) and Path(resolved).expanduser().is_file()
+    packed = getattr(image, "packed_file", None) is not None
+    is_dirty = bool(getattr(image, "is_dirty", False))
+    if packed:
+        state = "packed"
+    elif not filepath:
+        state = "unsaved"
+    elif not exists_on_disk:
+        state = "missing"
+    elif is_dirty:
+        state = "modified_unsaved"
+    else:
+        state = "external"
+
+    raw_gen_color = getattr(image, "generated_color", None)
+    gen_color = None
+    if raw_gen_color is not None:
+        try:
+            gen_color = [float(item) for item in raw_gen_color]
+        except Exception:
+            gen_color = None
+
+    info.update(
+        {
+            "filepath_raw": filepath_raw or None,
+            "resolved_filepath": resolved or None,
+            "exists_on_disk": exists_on_disk,
+            "state": state,
+            "packed": packed,
+            "is_dirty": is_dirty,
+            "has_data": bool(getattr(image, "has_data", False)),
+            "alpha_mode": getattr(image, "alpha_mode", None),
+            "file_format": getattr(image, "file_format", None),
+            "depth": getattr(image, "depth", None),
+            "channels": getattr(image, "channels", None),
+            "users": getattr(image, "users", 0),
+            "generated": {
+                "type": getattr(image, "generated_type", None),
+                "width": getattr(image, "generated_width", None),
+                "height": getattr(image, "generated_height", None),
+                "color": gen_color,
+                "use_float": getattr(image, "use_generated_float", None),
+            },
+        }
+    )
+    return info
+
+
+def inspect_image(image_name: str) -> dict:
+    """Inspect detailed metadata for one loaded Blender image data-block."""
+    try:
+        import bpy
+
+        image, error = _resolve_image(bpy, image_name)
+        if error:
+            return error
+        info = _detailed_image_info(bpy, image)
+        return skill_success(
+            f"Inspected image {image.name}",
+            image=info,
+            state=info["state"],
+            prompt="Use configure_image, pack_image, unpack_image, reload_image, or save_image next.",
+        )
+    except ImportError:
+        return skill_error("Blender not available", "bpy could not be imported")
+    except Exception as exc:
+        return skill_exception(exc, message=f"Failed to inspect image {image_name}")
+
+
+def create_generated_image(
+    name: str,
+    width: int,
+    height: int,
+    generated_type: str = "BLANK",
+    color: Optional[List[float]] = None,
+    alpha: bool = True,
+    float_buffer: bool = False,
+    color_space: Optional[str] = None,
+    alpha_mode: Optional[str] = None,
+) -> dict:
+    """Create a new generated Blender image data-block."""
+    image_name = str(name or "").strip()
+    if not image_name:
+        return skill_error("Invalid image name", "name must be a non-empty string.")
+    checked_w, w_err = _validate_positive_dim(width, "width")
+    if w_err:
+        return w_err
+    checked_h, h_err = _validate_positive_dim(height, "height")
+    if h_err:
+        return h_err
+    gen_type = str(generated_type or "BLANK").upper()
+    if gen_type not in _VALID_GENERATED_TYPES:
+        return skill_error(
+            f"Unsupported generated_type: {generated_type}",
+            f"Choose one of: {', '.join(_VALID_GENERATED_TYPES)}.",
+        )
+    rgba = None
+    if color is not None:
+        rgba, color_err = _validate_image_color(color, "color")
+        if color_err:
+            return color_err
+    wanted_alpha_mode = None
+    if alpha_mode is not None:
+        wanted_alpha_mode = str(alpha_mode).upper()
+        if wanted_alpha_mode not in _VALID_ALPHA_MODES:
+            return skill_error(
+                f"Unsupported alpha_mode: {alpha_mode}",
+                f"Choose one of: {', '.join(_VALID_ALPHA_MODES)}.",
+            )
+
+    try:
+        import bpy
+
+        if _image_named(bpy, image_name) is not None:
+            return skill_error(f"Image already exists: {image_name}", "Choose a unique image name.")
+
+        image = bpy.data.images.new(
+            image_name,
+            width=checked_w,
+            height=checked_h,
+            alpha=bool(alpha),
+            float_buffer=bool(float_buffer),
+        )
+        applied: Dict[str, Any] = {}
+        skipped: List[str] = []
+
+        if hasattr(image, "generated_type"):
+            image.generated_type = gen_type
+            applied["generated_type"] = getattr(image, "generated_type", gen_type)
+        if rgba is not None and hasattr(image, "generated_color"):
+            image.generated_color = rgba
+            applied["generated_color"] = list(getattr(image, "generated_color", rgba))
+        if wanted_alpha_mode is not None:
+            if hasattr(image, "alpha_mode"):
+                image.alpha_mode = wanted_alpha_mode
+                applied["alpha_mode"] = getattr(image, "alpha_mode", wanted_alpha_mode)
+            else:
+                skipped.append("alpha_mode")
+        if color_space:
+            settings = getattr(image, "colorspace_settings", None)
+            if settings is None:
+                skipped.append("color_space")
+            else:
+                try:
+                    settings.name = color_space
+                    applied["color_space"] = getattr(settings, "name", color_space)
+                except Exception:
+                    skipped.append("color_space")
+
+        return skill_success(
+            f"Created generated image {image.name}",
+            image=_detailed_image_info(bpy, image),
+            applied=applied,
+            not_applied=skipped,
+            prompt="Use configure_image or save_image to adjust or export this image.",
+        )
+    except ImportError:
+        return skill_error("Blender not available", "bpy could not be imported")
+    except Exception as exc:
+        return skill_exception(exc, message=f"Failed to create generated image {image_name}")
+
+
+def configure_image(
+    image_name: str,
+    color_space: Optional[str] = None,
+    alpha_mode: Optional[str] = None,
+    source: Optional[str] = None,
+    filepath: Optional[str] = None,
+    generated_type: Optional[str] = None,
+    generated_width: Optional[int] = None,
+    generated_height: Optional[int] = None,
+    generated_color: Optional[List[float]] = None,
+    use_generated_float: Optional[bool] = None,
+) -> dict:
+    """Configure color space, alpha mode, source filepath, and generated settings on an image data-block."""
+    has_update = any(
+        item is not None
+        for item in (
+            color_space,
+            alpha_mode,
+            source,
+            filepath,
+            generated_type,
+            generated_width,
+            generated_height,
+            generated_color,
+            use_generated_float,
+        )
+    )
+    if not has_update:
+        return skill_error(
+            "No image properties specified",
+            "Provide at least one setting (color_space, alpha_mode, source, filepath, or generated_*).",
+        )
+
+    wanted_alpha_mode = None
+    if alpha_mode is not None:
+        wanted_alpha_mode = str(alpha_mode).upper()
+        if wanted_alpha_mode not in _VALID_ALPHA_MODES:
+            return skill_error(
+                f"Unsupported alpha_mode: {alpha_mode}",
+                f"Choose one of: {', '.join(_VALID_ALPHA_MODES)}.",
+            )
+    wanted_source = None
+    if source is not None:
+        wanted_source = str(source).upper()
+        if wanted_source not in _VALID_IMAGE_SOURCES:
+            return skill_error(
+                f"Unsupported image source: {source}",
+                f"Choose one of: {', '.join(_VALID_IMAGE_SOURCES)}.",
+            )
+    wanted_gen_type = None
+    if generated_type is not None:
+        wanted_gen_type = str(generated_type).upper()
+        if wanted_gen_type not in _VALID_GENERATED_TYPES:
+            return skill_error(
+                f"Unsupported generated_type: {generated_type}",
+                f"Choose one of: {', '.join(_VALID_GENERATED_TYPES)}.",
+            )
+    checked_w = None
+    if generated_width is not None:
+        checked_w, w_err = _validate_positive_dim(generated_width, "generated_width")
+        if w_err:
+            return w_err
+    checked_h = None
+    if generated_height is not None:
+        checked_h, h_err = _validate_positive_dim(generated_height, "generated_height")
+        if h_err:
+            return h_err
+    rgba = None
+    if generated_color is not None:
+        rgba, c_err = _validate_image_color(generated_color, "generated_color")
+        if c_err:
+            return c_err
+    if use_generated_float is not None and not isinstance(use_generated_float, bool):
+        return skill_error("Invalid use_generated_float", "use_generated_float must be a boolean.")
+
+    try:
+        import bpy
+
+        image, error = _resolve_image(bpy, image_name)
+        if error:
+            return error
+
+        if wanted_source is not None:
+            allowed_sources = _allowed_image_sources(image)
+            if wanted_source not in allowed_sources:
+                current_source = getattr(image, "source", None)
+                return skill_error(
+                    f"Unsupported image source transition: {current_source} -> {wanted_source}",
+                    f"Image '{image_name}' allows sources: {', '.join(sorted(allowed_sources))}.",
+                )
+
+        applied: Dict[str, Any] = {}
+        skipped: List[str] = []
+
+        if color_space is not None:
+            settings = getattr(image, "colorspace_settings", None)
+            if settings is None:
+                skipped.append("color_space")
+            else:
+                try:
+                    settings.name = str(color_space)
+                    applied["color_space"] = getattr(settings, "name", str(color_space))
+                except Exception:
+                    skipped.append("color_space")
+
+        if wanted_alpha_mode is not None:
+            if hasattr(image, "alpha_mode"):
+                image.alpha_mode = wanted_alpha_mode
+                applied["alpha_mode"] = getattr(image, "alpha_mode", wanted_alpha_mode)
+            else:
+                skipped.append("alpha_mode")
+
+        if wanted_source is not None:
+            if hasattr(image, "source"):
+                image.source = wanted_source
+                applied["source"] = getattr(image, "source", wanted_source)
+            else:
+                skipped.append("source")
+
+        if filepath is not None:
+            image.filepath = str(filepath)
+            applied["filepath"] = getattr(image, "filepath", str(filepath))
+
+        if wanted_gen_type is not None:
+            if hasattr(image, "generated_type"):
+                image.generated_type = wanted_gen_type
+                applied["generated_type"] = getattr(image, "generated_type", wanted_gen_type)
+            else:
+                skipped.append("generated_type")
+
+        if checked_w is not None:
+            if hasattr(image, "generated_width"):
+                image.generated_width = checked_w
+                applied["generated_width"] = getattr(image, "generated_width", checked_w)
+            else:
+                skipped.append("generated_width")
+
+        if checked_h is not None:
+            if hasattr(image, "generated_height"):
+                image.generated_height = checked_h
+                applied["generated_height"] = getattr(image, "generated_height", checked_h)
+            else:
+                skipped.append("generated_height")
+
+        if rgba is not None:
+            if hasattr(image, "generated_color"):
+                image.generated_color = rgba
+                applied["generated_color"] = list(getattr(image, "generated_color", rgba))
+            else:
+                skipped.append("generated_color")
+
+        if use_generated_float is not None:
+            if hasattr(image, "use_generated_float"):
+                image.use_generated_float = use_generated_float
+                applied["use_generated_float"] = bool(getattr(image, "use_generated_float", use_generated_float))
+            else:
+                skipped.append("use_generated_float")
+
+        return skill_success(
+            f"Configured image {image.name}",
+            image=_detailed_image_info(bpy, image),
+            applied=applied,
+            not_applied=skipped,
+            prompt="Use inspect_image or reload_image to verify updated image settings.",
+        )
+    except ImportError:
+        return skill_error("Blender not available", "bpy could not be imported")
+    except Exception as exc:
+        return skill_exception(exc, message=f"Failed to configure image {image_name}")
 
 
 # The adapter's declared host baseline, mirrored from install.MIN_BLENDER_VERSION

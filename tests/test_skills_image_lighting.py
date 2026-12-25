@@ -644,6 +644,9 @@ def test_new_tools_declare_required_contract_fields():
             "unpack_image",
             "image_file_status",
             "list_image_tiles",
+            "inspect_image",
+            "create_generated_image",
+            "configure_image",
         ),
         LIGHTING: ("set_light_linking", "set_light_ies"),
     }
@@ -661,7 +664,17 @@ def test_new_tools_declare_required_contract_fields():
 def test_new_tools_are_not_flagged_destructive():
     """None of these delete data; packing and unpacking move files only."""
     library = {tool["name"]: tool for tool in yaml.safe_load(Path(LIBRARY_PATH).read_text(encoding="utf-8"))["tools"]}
-    for name in ("load_image", "save_image", "pack_image", "unpack_image", "image_file_status", "list_image_tiles"):
+    for name in (
+        "load_image",
+        "save_image",
+        "pack_image",
+        "unpack_image",
+        "image_file_status",
+        "list_image_tiles",
+        "inspect_image",
+        "create_generated_image",
+        "configure_image",
+    ):
         assert library[name]["destructive"] is False, name
         assert library[name]["annotations"]["destructive_hint"] is False, name
 
@@ -670,3 +683,210 @@ def test_save_image_declares_an_open_world_contract():
     """save_image writes to a caller-supplied path, so planners must see that."""
     library = {tool["name"]: tool for tool in yaml.safe_load(Path(LIBRARY_PATH).read_text(encoding="utf-8"))["tools"]}
     assert library["save_image"]["annotations"]["open_world_hint"] is True
+
+
+# ---------------------------------------------------------------------------
+# inspect_image, create_generated_image, configure_image
+# ---------------------------------------------------------------------------
+
+
+def _make_detailed_image(name="Tex", filepath="", size=(64, 64), source="GENERATED", packed=False):
+    image = _make_image(name=name, filepath=filepath, size=size, source=source, packed=packed)
+    image.alpha_mode = "STRAIGHT"
+    image.file_format = "PNG"
+    image.depth = 32
+    image.channels = 4
+    image.users = 1
+    image.generated_type = "BLANK"
+    image.generated_width = size[0]
+    image.generated_height = size[1]
+    image.generated_color = [0.0, 0.0, 0.0, 1.0]
+    image.use_generated_float = False
+    return image
+
+
+def test_inspect_image_reports_full_metadata():
+    image = _make_detailed_image(name="Plate", filepath="", size=(128, 64), source="GENERATED")
+    result = _call(LIBRARY, "inspect_image", _bpy_with_images(image), image_name="Plate")
+    assert result["success"] is True, result
+    data = result["context"]["image"]
+    assert data["name"] == "Plate"
+    assert data["alpha_mode"] == "STRAIGHT"
+    assert data["state"] == "unsaved"
+    assert data["colorspace"] == "sRGB"
+    assert data["generated"]["type"] == "BLANK"
+    assert data["generated"]["width"] == 128
+
+    missing = _call(LIBRARY, "inspect_image", _bpy_with_images(image), image_name="Nope")
+    assert missing["success"] is False
+
+
+def test_create_generated_image_and_validation():
+    existing = _make_detailed_image(name="Existing")
+    bpy = _bpy_with_images(existing)
+
+    def _new_image(name, width, height, alpha=True, float_buffer=False):
+        img = _make_detailed_image(name=name, size=(width, height), source="GENERATED")
+        img.use_generated_float = float_buffer
+        bpy.data.images.append(img)
+        return img
+
+    bpy.data.images.new = MagicMock(side_effect=_new_image)
+
+    # Validation errors.
+    assert _call(LIBRARY, "create_generated_image", bpy, name="", width=64, height=64)["success"] is False
+    assert _call(LIBRARY, "create_generated_image", bpy, name="BadDim", width=0, height=64)["success"] is False
+    assert (
+        _call(LIBRARY, "create_generated_image", bpy, name="BadType", width=64, height=64, generated_type="NOISE")[
+            "success"
+        ]
+        is False
+    )
+    assert (
+        _call(LIBRARY, "create_generated_image", bpy, name="BadAlpha", width=64, height=64, alpha_mode="INVALID")[
+            "success"
+        ]
+        is False
+    )
+    assert (
+        _call(LIBRARY, "create_generated_image", bpy, name="BadColor", width=64, height=64, color=[1.0, float("nan")])[
+            "success"
+        ]
+        is False
+    )
+    assert _call(LIBRARY, "create_generated_image", bpy, name="Existing", width=64, height=64)["success"] is False
+
+    # Happy path.
+    created = _call(
+        LIBRARY,
+        "create_generated_image",
+        bpy,
+        name="Checker",
+        width=256,
+        height=128,
+        generated_type="UV_GRID",
+        color=[0.5, 0.25, 0.1],
+        alpha_mode="PREMUL",
+        color_space="Non-Color",
+    )
+    assert created["success"] is True, created
+    assert created["context"]["applied"]["generated_type"] == "UV_GRID"
+    assert created["context"]["applied"]["generated_color"] == [0.5, 0.25, 0.1, 1.0]
+    assert created["context"]["applied"]["alpha_mode"] == "PREMUL"
+    assert created["context"]["applied"]["color_space"] == "Non-Color"
+
+
+def test_configure_image_updates_and_reports_not_applied():
+    image = _make_detailed_image(name="CompTex", filepath="/tmp/a.png", source="FILE")
+
+    class _RestrictedColorSpace:
+        def __init__(self):
+            self._name = "sRGB"
+
+        @property
+        def name(self):
+            return self._name
+
+        @name.setter
+        def name(self, value):
+            if value not in ("sRGB", "Non-Color"):
+                raise ValueError(f"Unknown colorspace: {value}")
+            self._name = value
+
+    image.colorspace_settings = _RestrictedColorSpace()
+    bpy = _bpy_with_images(image)
+
+    assert _call(LIBRARY, "configure_image", bpy, image_name="CompTex")["success"] is False
+    assert _call(LIBRARY, "configure_image", bpy, image_name="CompTex", alpha_mode="BOGUS")["success"] is False
+    assert _call(LIBRARY, "configure_image", bpy, image_name="CompTex", source="BOGUS")["success"] is False
+    assert _call(LIBRARY, "configure_image", bpy, image_name="CompTex", generated_width=-4)["success"] is False
+
+    ok = _call(
+        LIBRARY,
+        "configure_image",
+        bpy,
+        image_name="CompTex",
+        color_space="UnknownSpace",
+        alpha_mode="CHANNEL_PACKED",
+        source="GENERATED",
+        filepath="/tmp/b.png",
+        generated_type="COLOR_GRID",
+        generated_width=512,
+        generated_height=256,
+        generated_color=[0.1, 0.2, 0.3],
+        use_generated_float=True,
+    )
+    assert ok["success"] is True, ok
+    assert "color_space" in ok["context"]["not_applied"]
+    assert ok["context"]["applied"]["alpha_mode"] == "CHANNEL_PACKED"
+    assert ok["context"]["applied"]["source"] == "GENERATED"
+    assert ok["context"]["applied"]["filepath"] == "/tmp/b.png"
+    assert ok["context"]["applied"]["generated_type"] == "COLOR_GRID"
+    assert ok["context"]["applied"]["generated_width"] == 512
+    assert ok["context"]["applied"]["generated_height"] == 256
+    assert ok["context"]["applied"]["use_generated_float"] is True
+
+
+def test_configure_image_rejects_invalid_viewer_source_atomically():
+    file_img = _make_detailed_image(name="FileImg", filepath="/tmp/a.png", source="FILE")
+    viewer_img = _make_detailed_image(name="ViewerImg", filepath="", source="VIEWER")
+    bpy = _bpy_with_images(file_img, viewer_img)
+
+    bad = _call(LIBRARY, "configure_image", bpy, image_name="FileImg", alpha_mode="PREMUL", source="VIEWER")
+    assert bad["success"] is False
+    assert file_img.alpha_mode == "STRAIGHT"
+    assert file_img.source == "FILE"
+
+    bad_viewer = _call(LIBRARY, "configure_image", bpy, image_name="ViewerImg", alpha_mode="PREMUL", source="FILE")
+    assert bad_viewer["success"] is False
+    assert viewer_img.alpha_mode == "STRAIGHT"
+    assert viewer_img.source == "VIEWER"
+
+    ok_viewer = _call(LIBRARY, "configure_image", bpy, image_name="ViewerImg", alpha_mode="PREMUL", source="VIEWER")
+    assert ok_viewer["success"] is True
+    assert viewer_img.alpha_mode == "PREMUL"
+
+
+def test_create_generated_image_reads_back_generated_color():
+    bpy = _bpy_with_images()
+
+    class _ClampingColorImage:
+        def __init__(self, name, width, height, alpha=True, float_buffer=False):
+            self.name = name
+            self.filepath = ""
+            self.filepath_raw = ""
+            self.size = (width, height)
+            self.source = "GENERATED"
+            self.packed_file = None
+            self.is_dirty = False
+            self.has_data = False
+            self.alpha_mode = "STRAIGHT"
+            self.colorspace_settings = SimpleNamespace(name="sRGB")
+            self.file_format = "PNG"
+            self.depth = 32
+            self.channels = 4
+            self.users = 1
+            self.tiles = ()
+            self.generated_type = "BLANK"
+            self.generated_width = width
+            self.generated_height = height
+            self._generated_color = [0.0, 0.0, 0.0, 1.0]
+            self.use_generated_float = float_buffer
+
+        @property
+        def generated_color(self):
+            return self._generated_color
+
+        @generated_color.setter
+        def generated_color(self, value):
+            self._generated_color = [min(1.0, max(0.0, float(v))) for v in value]
+
+    def _new_image(name, width, height, alpha=True, float_buffer=False):
+        img = _ClampingColorImage(name, width, height, alpha=alpha, float_buffer=float_buffer)
+        bpy.data.images.append(img)
+        return img
+
+    bpy.data.images.new = MagicMock(side_effect=_new_image)
+    res = _call(LIBRARY, "create_generated_image", bpy, name="Clamped", width=16, height=16, color=[1.5, -0.5, 0.25])
+    assert res["success"] is True
+    assert res["context"]["applied"]["generated_color"] == [1.0, 0.0, 0.25, 1.0]

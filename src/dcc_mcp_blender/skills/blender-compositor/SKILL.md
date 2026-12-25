@@ -57,15 +57,24 @@ node). Call `list_compositor_node_types` when unsure.
 | `disconnect_compositor_nodes` | Disconnect links by id or endpoints |
 | `set_compositor_node_value` | Set an input socket default value |
 | `get_compositor_node_value` | Read one socket value or all socket values |
-| `list_compositor_node_links` | List every link in the compositor tree |
+| `list_compositor_node_links` | List every link in the compositor tree (with `is_muted`) |
 | `list_compositor_node_types` | Discover supported compositor node ids, labels, and aliases |
+| `get_compositor_summary` | Summarize active view layer passes, render-layer inputs, outputs, groups, muted branches, and routing issues |
+| `configure_compositor_node` | Configure writable node RNA properties and datablock references (`scene`, `image`, `node_tree`) |
+| `set_compositor_mute` | Mute or unmute a compositor node or link branch |
+| `list_compositor_node_groups` | List reusable `CompositorNodeTree` node groups (excluding shader/geometry graphs) |
+| `create_compositor_node_group` | Create a reusable `CompositorNodeTree` group with optional sockets and passthrough wiring |
+| `assign_compositor_node_group` | Assign a `CompositorNodeTree` group to a group node with type and cycle checks |
 
 ## Common workflows
 
 - **Enable compositing**: `setup_compositor_tree` -> `list_compositor_nodes`
+- **Routing summary**: `get_compositor_summary` -> verify `active_view_layer`, `output_nodes`, and `routing_issues`
 - **Denoise pass**: `setup_compositor_tree` -> `create_compositor_node(denoise)` -> `connect_compositor_nodes`
+- **Mute / bypass branch**: `set_compositor_mute(node_name=..., muted=true)` or `set_compositor_mute(from_node=..., muted=true)`
+- **Reusable node group**: `create_compositor_node(group)` -> `create_compositor_node_group(assign_to_node=...)` -> `list_compositor_node_groups`
 - **Cryptomatte matte**: `create_compositor_node(cryptomatte)` -> `connect_compositor_nodes` -> `set_compositor_node_value`
-- **Tune a filter**: `create_compositor_node(glare)` -> `set_compositor_node_value` -> `list_compositor_node_links`
+- **Tune a filter**: `create_compositor_node(glare)` -> `configure_compositor_node` / `set_compositor_node_value` -> `list_compositor_node_links`
 
 Every tool accepts an optional `scene_name`; the active scene is used when it is omitted.
 
