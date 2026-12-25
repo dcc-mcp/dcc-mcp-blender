@@ -232,12 +232,14 @@ def get_datablock(
                     dtype, name, ", ".join(lib_names)
                 ),
             )
-        # Fall back to single local entry only when explicitly inspected? No:
-        # return None with clear message so callers distinguish missing linked ID.
         local_matches = find_datablocks_by_name(container, name)
         if local_matches:
-            return dtype, local_matches[0], None
-        return dtype, None, "No {} data-block named '{}'.".format(dtype, name)
+            return (
+                dtype,
+                None,
+                "No linked {} data-block named '{}' (only local data-block found).".format(dtype, name),
+            )
+        return dtype, None, "No linked {} data-block named '{}'.".format(dtype, name)
 
     if local_only:
         local_matches = [

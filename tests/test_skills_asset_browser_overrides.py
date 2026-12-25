@@ -39,7 +39,13 @@ def test_library_overrides_skill_declares_all_tools_and_entrypoints():
     tools = _load_tools(LIBRARY_OVERRIDES_DIR)
     names = [tool["name"] for tool in tools]
     assert len(names) == len(set(names)) == 9
-    destructive_required = {
+    destructive_tools = {
+        "resync_library_override",
+        "reset_library_override",
+        "clear_library_override",
+        "make_datablock_local",
+    }
+    unconditional_confirm_required = {
         "reset_library_override": "confirm_reset",
         "clear_library_override": "confirm_clear",
         "make_datablock_local": "confirm_make_local",
@@ -50,12 +56,15 @@ def test_library_overrides_skill_declares_all_tools_and_entrypoints():
         text = source.read_text(encoding="utf-8")
         assert "def main(" in text and "@skill_entry" in text
         assert tool["input_schema"]["type"] == "object"
-        if tool["name"] in destructive_required:
+        if tool["name"] in destructive_tools:
             assert tool["destructive"] is True
             assert tool["annotations"]["destructive_hint"] is True
-            assert destructive_required[tool["name"]] in tool["input_schema"]["required"]
         else:
             assert tool["destructive"] is False
+        if tool["name"] in unconditional_confirm_required:
+            assert unconditional_confirm_required[tool["name"]] in tool["input_schema"]["required"]
+        if tool["name"] == "resync_library_override":
+            assert "confirm_enforce" in tool["input_schema"]["properties"]
 
 
 def test_new_skills_have_no_duplicate_tool_names_across_repo():

@@ -8,6 +8,7 @@ Every response touching a data-block keeps ``source_library`` identity and
 from __future__ import annotations
 
 import os
+import stat
 import tempfile
 import uuid
 from pathlib import Path
@@ -26,7 +27,8 @@ from dcc_mcp_blender._datablock_identity import (
 )
 
 CATALOG_FILENAME = "blender_assets.cats.txt"
-VALID_IMPORT_METHODS = ("FOLLOW_PREFS", "LINK", "APPEND", "APPEND_REUSE")
+VALID_IMPORT_METHODS = ("LINK", "APPEND", "APPEND_REUSE", "PACK")
+_ZERO_UUID = "00000000-0000-0000-0000-000000000000"
 _CATALOG_HEADER = (
     "# This is an Asset Catalog Definition file for Blender.\n"
     "#\n"
@@ -201,6 +203,43 @@ def _has_custom_preview_operator(bpy_mod: Any) -> Tuple[Any, bool]:
     return op, callable(op)
 
 
+def _get_supported_import_methods(bpy_mod: Any, existing_entry: Any = None) -> Optional[List[str]]:
+    """Return host-supported ``UserAssetLibrary.import_method`` enum identifiers when available."""
+    owners = []
+    if existing_entry is not None:
+        owners.append(existing_entry)
+    user_lib_type = getattr(getattr(bpy_mod, "types", None), "UserAssetLibrary", None)
+    if user_lib_type is not None:
+        owners.append(user_lib_type)
+    for owner in owners:
+        bl_rna = getattr(owner, "bl_rna", None)
+        props = getattr(bl_rna, "properties", None)
+        if props is None or not hasattr(props, "get"):
+            continue
+        prop = props.get("import_method")
+        enum_items = getattr(prop, "enum_items", None) if prop is not None else None
+        if enum_items is not None:
+            identifiers = [getattr(item, "identifier", "") for item in enum_items if getattr(item, "identifier", "")]
+            if identifiers:
+                return identifiers
+    return None
+
+
+def _normalize_catalog_id(catalog_id: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    """Validate and canonicalize ``catalog_id`` (empty string clears catalog assignment)."""
+    if catalog_id is None:
+        return None, None
+    if not isinstance(catalog_id, str):
+        return None, "catalog_id must be a string."
+    stripped = catalog_id.strip()
+    if not stripped:
+        return "", None
+    try:
+        return str(uuid.UUID(stripped)), None
+    except ValueError:
+        return None, "catalog_id '{}' is not a valid UUID.".format(stripped)
+
+
 def _validate_asset_metadata_updates(
     bpy_mod: Any,
     datablock: Any,
@@ -215,6 +254,11 @@ def _validate_asset_metadata_updates(
     preview_filepath: Optional[str] = None,
 ) -> Optional[str]:
     """Validate metadata arguments before mutating the data-block (including pre-mark)."""
+    if catalog_id is not None:
+        _, cat_err = _normalize_catalog_id(catalog_id)
+        if cat_err:
+            return cat_err
+
     asset_data = getattr(datablock, "asset_data", None)
     scalar_updates: List[Tuple[str, str, Any]] = [
         ("description", "description", description),
@@ -285,6 +329,10 @@ def _apply_asset_metadata(
     if validation_err:
         return [], [], validation_err
 
+    normalized_catalog_id, cat_err = _normalize_catalog_id(catalog_id)
+    if cat_err:
+        return [], [], cat_err
+
     updated: List[str] = []
     warnings: List[str] = []
 
@@ -293,12 +341,21 @@ def _apply_asset_metadata(
         ("author", "author", author),
         ("copyright", "copyright", copyright_text),
         ("license", "license", license_text),
-        ("catalog_id", "catalog_id", catalog_id),
+        ("catalog_id", "catalog_id", normalized_catalog_id),
     ]
     for label, attr, value in scalar_updates:
         if value is None:
             continue
         setattr(asset_data, attr, value)
+        if attr == "catalog_id":
+            actual_cat = str(getattr(asset_data, "catalog_id", "") or "").lower()
+            expected_ok = actual_cat in ("", _ZERO_UUID) if value == "" else actual_cat == str(value).lower()
+            if not expected_ok:
+                return (
+                    updated,
+                    warnings,
+                    "Blender did not apply catalog_id '{}' (read back '{}').".format(value, actual_cat),
+                )
         updated.append(label)
 
     tags_container = getattr(asset_data, "tags", None)
@@ -350,10 +407,24 @@ def _apply_asset_metadata(
 
 def _atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    existing_mode: Optional[int] = None
+    if path.exists():
+        try:
+            existing_mode = stat.S_IMODE(path.stat().st_mode)
+        except OSError:
+            existing_mode = None
+
     fd, tmp_name = tempfile.mkstemp(prefix=".cats_", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
+        if os.name == "posix":
+            if existing_mode is not None:
+                os.chmod(tmp_name, existing_mode)
+            else:
+                current_umask = os.umask(0o022)
+                os.umask(current_umask)
+                os.chmod(tmp_name, 0o666 & ~current_umask)
         os.replace(tmp_name, str(path))
     except Exception:
         try:
@@ -461,6 +532,18 @@ def configure_asset_library(
                 existing = lib
                 break
 
+        if import_method is not None:
+            host_methods = _get_supported_import_methods(bpy, existing_entry=existing)
+            if host_methods is not None and import_method not in host_methods:
+                return skill_error(
+                    "Unsupported import_method",
+                    "import_method '{}' is not supported on Blender {}. Supported values: {}.".format(
+                        import_method,
+                        capabilities["blender_version"],
+                        ", ".join(host_methods),
+                    ),
+                )
+
         created = existing is None
         if created:
             try:
@@ -561,12 +644,12 @@ def upsert_asset_catalog(
     if path_err:
         return skill_error("Invalid catalog_path", path_err)
 
-    explicit_uuid = str(catalog_uuid).strip() if catalog_uuid else None
-    if explicit_uuid:
+    explicit_uuid: Optional[str] = None
+    if catalog_uuid is not None and str(catalog_uuid).strip():
         try:
-            uuid.UUID(explicit_uuid)
+            explicit_uuid = str(uuid.UUID(str(catalog_uuid).strip()))
         except ValueError:
-            return skill_error("Invalid catalog_uuid", "'{}' is not a valid UUID.".format(explicit_uuid))
+            return skill_error("Invalid catalog_uuid", "'{}' is not a valid UUID.".format(str(catalog_uuid).strip()))
 
     if simple_name is not None and any(ch in simple_name for ch in ("\n", "\r")):
         return skill_error("Invalid simple_name", "simple_name must not contain newline characters.")
@@ -585,28 +668,64 @@ def upsert_asset_catalog(
         existing_uuid: Optional[str] = None
         if catalog_file.is_file():
             parsed_existing = _parse_catalog_file(catalog_file)
-            for entry in parsed_existing["catalogs"]:
-                if entry["path"] == norm_path:
-                    existing_uuid = entry["uuid"]
-                    break
+            path_matches = [entry for entry in parsed_existing["catalogs"] if entry["path"] == norm_path]
+            uuid_matches = (
+                [entry for entry in parsed_existing["catalogs"] if entry["uuid"].lower() == explicit_uuid.lower()]
+                if explicit_uuid
+                else []
+            )
+            if path_matches and uuid_matches:
+                path_uuid = path_matches[0]["uuid"].lower()
+                uuid_paths = {entry["path"] for entry in uuid_matches}
+                if path_uuid != explicit_uuid.lower() or any(p != norm_path for p in uuid_paths):
+                    return skill_error(
+                        "Conflicting asset catalog entry",
+                        "catalog_uuid '{}' maps to '{}' while catalog_path '{}' maps to '{}'. "
+                        "Refusing to overwrite or delete an existing catalog entry.".format(
+                            explicit_uuid,
+                            ", ".join(sorted(uuid_paths)),
+                            norm_path,
+                            path_matches[0]["uuid"],
+                        ),
+                        catalog_file=str(catalog_file),
+                    )
+            if path_matches:
+                existing_uuid = path_matches[0]["uuid"]
 
         resolved_uuid = explicit_uuid or existing_uuid or str(uuid.uuid4())
         new_line = "{}:{}:{}".format(resolved_uuid, norm_path, final_simple)
         created = True
         if catalog_file.is_file():
             existing_lines = catalog_file.read_text(encoding="utf-8").splitlines()
-            output_lines: List[str] = []
-            replaced = False
-            for raw_line in existing_lines:
+            matched_indices: List[int] = []
+            matched_identities = set()
+            for idx, raw_line in enumerate(existing_lines):
                 stripped = raw_line.strip()
                 if stripped and not stripped.startswith("#") and not stripped.startswith("VERSION "):
                     parts = stripped.split(":", 2)
-                    if len(parts) >= 2 and (parts[0].strip() == resolved_uuid or parts[1].strip() == norm_path):
-                        if not replaced:
-                            output_lines.append(new_line)
-                            replaced = True
-                            created = False
-                        continue
+                    if len(parts) >= 2:
+                        row_uuid = parts[0].strip()
+                        row_path = parts[1].strip()
+                        if row_uuid.lower() == resolved_uuid.lower() or row_path == norm_path:
+                            matched_indices.append(idx)
+                            matched_identities.add((row_uuid.lower(), row_path))
+            if len(matched_identities) > 1:
+                return skill_error(
+                    "Conflicting asset catalog entry",
+                    "Multiple distinct catalog entries match UUID '{}' or path '{}'. "
+                    "Refusing to delete an existing catalog entry.".format(resolved_uuid, norm_path),
+                    catalog_file=str(catalog_file),
+                )
+            output_lines: List[str] = []
+            replaced = False
+            matched_set = set(matched_indices)
+            for idx, raw_line in enumerate(existing_lines):
+                if idx in matched_set:
+                    if not replaced:
+                        output_lines.append(new_line)
+                        replaced = True
+                        created = False
+                    continue
                 output_lines.append(raw_line)
             if not replaced:
                 output_lines.append(new_line)

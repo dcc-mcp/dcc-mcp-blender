@@ -50,8 +50,8 @@ tools:
           description: Directory path for the asset library.
         import_method:
           type: string
-          enum: [FOLLOW_PREFS, LINK, APPEND, APPEND_REUSE]
-          description: Optional default import method (version-checked for Blender 3.5+).
+          enum: [LINK, APPEND, APPEND_REUSE, PACK]
+          description: Optional default import method (validated against host UserAssetLibrary RNA enum; PACK requires Blender 5.0+).
         use_relative_path:
           type: boolean
           description: Optional relative path flag (version-checked for Blender 4.0+).

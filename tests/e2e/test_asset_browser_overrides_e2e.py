@@ -50,7 +50,26 @@ def test_asset_catalog_mark_clear_fake_user_and_override_lifecycle_e2e(tmp_path)
     assert cat_update["success"], cat_update
     assert cat_update["context"]["catalog"]["uuid"] == cat_uuid
 
+    # Cross-matching UUID and path across two distinct catalogs fails closed without deleting either
+    second_uuid = str(uuid.uuid4())
+    assert ab_ops.upsert_asset_catalog("Props/Other", catalog_uuid=second_uuid, library_path=str(lib_dir))["success"]
+    conflict_cat = ab_ops.upsert_asset_catalog("Props/Other", catalog_uuid=cat_uuid, library_path=str(lib_dir))
+    assert conflict_cat["success"] is False
+    listed_after = ab_ops.list_asset_catalogs(library_path=str(lib_dir))["context"]["catalogs"]
+    assert len(listed_after) == 2
+
+    # FOLLOW_PREFS is rejected before creating a dirty library entry
+    lib_count_before = len(bpy.context.preferences.filepaths.asset_libraries)
+    bad_lib = ab_ops.configure_asset_library(name="InvalidMethodLib", path=str(lib_dir), import_method="FOLLOW_PREFS")
+    assert bad_lib["success"] is False
+    assert len(bpy.context.preferences.filepaths.asset_libraries) == lib_count_before
+
     col = _make_crate_collection("CrateCol")
+
+    # Malformed catalog_id fails before marking the collection
+    bad_cat = ab_ops.mark_datablock_asset(data_type="collections", name="CrateCol", catalog_id="not-a-uuid")
+    assert bad_cat["success"] is False
+    assert col.asset_data is None
 
     # Missing preview file fails before marking
     bad_preview = ab_ops.mark_datablock_asset(
@@ -102,6 +121,12 @@ def test_asset_catalog_mark_clear_fake_user_and_override_lifecycle_e2e(tmp_path)
     local_existing = bpy.data.collections.new("CrateCol")
     bpy.context.scene.collection.children.link(local_existing)
 
+    # create_override=True on local-only collection fails closed without creating an Empty
+    obj_count_before = len(bpy.data.objects)
+    local_ov_inst = lo_ops.instantiate_linked_collection(collection_name="CrateCol", create_override=True)
+    assert local_ov_inst["success"] is False
+    assert len(bpy.data.objects) == obj_count_before
+
     # Invalid target_collection must fail without importing any library
     bad_import = lo_ops.import_library_hierarchy(
         filepath=str(src_blend),
@@ -145,6 +170,37 @@ def test_asset_catalog_mark_clear_fake_user_and_override_lifecycle_e2e(tmp_path)
     assert inst["success"], inst
     assert inst["context"]["override_created"] is True
     assert inst["context"]["source_library"]["library_name"] == "source_prop.blend"
+
+    # Read-only override target_collection fails before creating an Empty or importing
+    obj_count_ro = len(bpy.data.objects)
+    assert (
+        lo_ops.instantiate_linked_collection(
+            collection_name="CrateCol",
+            target_collection=ov_name,
+        )["success"]
+        is False
+    )
+    assert len(bpy.data.objects) == obj_count_ro
+    lib_count_ro = len(bpy.data.libraries)
+    assert (
+        lo_ops.import_library_hierarchy(
+            filepath=str(src_blend),
+            mode="link",
+            data_type="collections",
+            names=["CrateCol"],
+            link_to_scene=True,
+            target_collection=ov_name,
+        )["success"]
+        is False
+    )
+    assert len(bpy.data.libraries) == lib_count_ro
+
+    # Indirect linked mesh where make_local() keeps the ID linked must fail instead of returning fake success
+    indirect_meshes = [m for m in bpy.data.meshes if m.library is not None and m.is_library_indirect]
+    if indirect_meshes:
+        stuck = lo_ops.make_datablock_local("meshes", indirect_meshes[0].name, confirm_make_local=True)
+        assert stuck["success"] is False
+        assert stuck["context"]["local_override"]["is_local_data"] is False
 
     # Destructive guards fail closed
     assert lo_ops.clear_library_override("collections", ov_name)["success"] is False

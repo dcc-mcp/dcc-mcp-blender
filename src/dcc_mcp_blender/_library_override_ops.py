@@ -612,10 +612,26 @@ def make_datablock_local(
         )
         result_id = local_id if local_id is not None else datablock
         after_identity = build_datablock_identity(bpy, result_id, dtype)
+        after_local = after_identity["local_override"]
+        if not after_local["is_local_data"] or (clear_liboverride and after_local["is_override"]):
+            return skill_error(
+                "Failed to make data-block local",
+                "Blender kept {} '{}' linked or overridden after make_local() "
+                "(is_local_data={}, is_override={}, is_library_indirect={}).".format(
+                    dtype,
+                    after_local["local_name"],
+                    after_local["is_local_data"],
+                    after_local["is_override"],
+                    after_local["is_library_indirect"],
+                ),
+                source_library=before_identity["source_library"],
+                local_override=after_local,
+                blender_version=format_blender_version(bpy),
+            )
         return skill_success(
-            "Made {} '{}' local".format(dtype, after_identity["local_override"]["local_name"]),
+            "Made {} '{}' local".format(dtype, after_local["local_name"]),
             source_library=before_identity["source_library"],
-            local_override=after_identity["local_override"],
+            local_override=after_local,
             blender_version=format_blender_version(bpy),
             api_capabilities=detect_api_capabilities(bpy),
         )
@@ -623,6 +639,36 @@ def make_datablock_local(
         return skill_error("Blender not available", "bpy could not be imported")
     except Exception as exc:
         return skill_exception(exc, message="Failed to make {} '{}' local".format(data_type, name))
+
+
+def _resolve_writable_target_collection(
+    bpy_mod: Any,
+    scene: Any,
+    target_collection: Optional[str] = None,
+) -> Tuple[Any, Optional[str], Optional[str]]:
+    """Resolve and validate that *target_collection* (or scene root) is writable."""
+    parent_col = scene.collection
+    if target_collection:
+        found = bpy_mod.data.collections.get(target_collection)
+        if found is None:
+            return None, "Target collection not found", "No collection named '{}'.".format(target_collection)
+        parent_col = found
+
+    col_name = getattr(parent_col, "name", target_collection or "")
+    if getattr(parent_col, "library", None) is not None:
+        return (
+            None,
+            "Target collection is not writable",
+            "Target collection '{}' is linked from an external library and cannot be modified.".format(col_name),
+        )
+    if getattr(parent_col, "override_library", None) is not None:
+        return (
+            None,
+            "Target collection is not writable",
+            "Target collection '{}' is a library override and cannot accept linked objects or child "
+            "collections directly.".format(col_name),
+        )
+    return parent_col, None, None
 
 
 def instantiate_linked_collection(
@@ -657,12 +703,11 @@ def instantiate_linked_collection(
         if scene_err:
             return skill_error("Scene resolution failed", scene_err)
 
-        parent_col = scene.collection
-        if target_collection:
-            found = bpy.data.collections.get(target_collection)
-            if found is None:
-                return skill_error("Target collection not found", "No collection named '{}'.".format(target_collection))
-            parent_col = found
+        parent_col, col_title, target_err = _resolve_writable_target_collection(
+            bpy, scene, target_collection=target_collection
+        )
+        if target_err:
+            return skill_error(col_title or "Target collection error", target_err)
 
         obj_name = instance_name or collection_name
         inst_obj = bpy.data.objects.new(obj_name, None)
@@ -774,14 +819,12 @@ def import_library_hierarchy(
             scene, view_layer, scene_err = resolve_scene_and_view_layer(bpy, scene_name=scene_name)
             if scene_err:
                 return skill_error("Scene resolution failed", scene_err)
-            parent_col = scene.collection
-            if target_collection:
-                found = bpy.data.collections.get(target_collection)
-                if found is None:
-                    return skill_error(
-                        "Target collection not found", "No collection named '{}'.".format(target_collection)
-                    )
-                parent_col = found
+            if link_to_scene or target_collection:
+                parent_col, col_title, target_err = _resolve_writable_target_collection(
+                    bpy, scene, target_collection=target_collection
+                )
+                if target_err:
+                    return skill_error(col_title or "Target collection error", target_err)
 
         dtype_hint = data_type.lower()
         pre_container = getattr(bpy.data, dtype_hint, None)

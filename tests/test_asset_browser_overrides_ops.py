@@ -36,16 +36,46 @@ class _FakeTags(list):
         return tag
 
 
+class _FakeEnumItem:
+    def __init__(self, identifier: str):
+        self.identifier = identifier
+
+
+class _FakePropertyMeta:
+    def __init__(self, enum_items: Optional[List[str]] = None, is_readonly: bool = False):
+        self.enum_items = [_FakeEnumItem(item) for item in enum_items] if enum_items is not None else None
+        self.is_readonly = is_readonly
+
+
 class _FakeAssetData:
-    def __init__(self, include_license_fields: bool = True):
+    def __init__(self, include_license_fields: bool = True, ignore_invalid_catalog_id: bool = False):
         self.description = ""
         self.author = ""
-        self.catalog_id = ""
+        self._catalog_id = "00000000-0000-0000-0000-000000000000"
         self._catalog_simple_name = ""
+        self._ignore_invalid_catalog_id = ignore_invalid_catalog_id
         self.tags = _FakeTags()
         if include_license_fields:
             self.copyright = ""
             self.license = ""
+
+    @property
+    def catalog_id(self) -> str:
+        return self._catalog_id
+
+    @catalog_id.setter
+    def catalog_id(self, value: str) -> None:
+        if value == "":
+            self._catalog_id = "00000000-0000-0000-0000-000000000000"
+            return
+        try:
+            parsed = uuid.UUID(str(value))
+        except ValueError:
+            # Mirror Blender silently ignoring malformed catalog_id values.
+            return
+        if self._ignore_invalid_catalog_id and str(value) != str(parsed):
+            return
+        self._catalog_id = str(parsed)
 
     @property
     def catalog_simple_name(self) -> str:
@@ -279,7 +309,7 @@ class _FakeAssetLibraryPref:
         self.name = name
         self.path = path
         if include_import_method:
-            self.import_method = "FOLLOW_PREFS"
+            self.import_method = "LINK"
         if include_relative:
             self.use_relative_path = False
 
@@ -368,12 +398,24 @@ def _make_fake_bpy(
     *,
     version=(4, 2, 0),
     include_import_method: bool = True,
+    import_method_enum_items: Optional[List[str]] = None,
     include_relative: bool = True,
     include_license_fields: bool = True,
     ed_ops: Any = None,
 ):
     bpy = types.ModuleType("bpy")
     bpy.app = types.SimpleNamespace(version=version)
+    user_lib_props = {}
+    if include_import_method:
+        enum_vals = (
+            list(import_method_enum_items)
+            if import_method_enum_items is not None
+            else ["LINK", "APPEND", "APPEND_REUSE", "PACK"]
+        )
+        user_lib_props["import_method"] = _FakePropertyMeta(enum_items=enum_vals)
+    bpy.types = types.SimpleNamespace(
+        UserAssetLibrary=types.SimpleNamespace(bl_rna=types.SimpleNamespace(properties=user_lib_props))
+    )
 
     scene_col = _FakeCollection("Scene Collection")
     view_layer = types.SimpleNamespace(name="ViewLayer")
@@ -820,3 +862,165 @@ def test_same_name_collision_and_import_preflight_validation(monkeypatch, tmp_pa
     assert inst["context"]["source_library"]["library_name"] == "assets.blend"
     assert inst["context"]["local_override"]["is_override"] is True
     assert inst["context"]["override_created"] is True
+
+
+def test_catalog_conflict_import_method_enum_and_invalid_catalog_id(monkeypatch, tmp_path):
+    lib_dir = tmp_path / "conflict_lib"
+    lib_dir.mkdir()
+    bpy = _make_fake_bpy(
+        tmp_path,
+        version=(4, 5, 13),
+        import_method_enum_items=["LINK", "APPEND", "APPEND_REUSE"],
+    )
+    _install_bpy(monkeypatch, bpy)
+
+    # FOLLOW_PREFS is invalid and must NOT create a dirty asset library entry
+    bad_method = ab_ops.configure_asset_library(
+        name="BadFollowPrefs",
+        path=str(lib_dir),
+        import_method="FOLLOW_PREFS",
+    )
+    assert bad_method["success"] is False
+    assert len(bpy.context.preferences.filepaths.asset_libraries) == 0
+
+    # PACK is unsupported on simulated Blender 4.5 and must fail before libraries.new()
+    bad_pack = ab_ops.configure_asset_library(
+        name="BadPack",
+        path=str(lib_dir),
+        import_method="PACK",
+    )
+    assert bad_pack["success"] is False
+    assert len(bpy.context.preferences.filepaths.asset_libraries) == 0
+
+    # Cross-matching catalog_uuid and catalog_path across two entries must fail closed
+    u1 = str(uuid.uuid4())
+    u2 = str(uuid.uuid4())
+    assert ab_ops.upsert_asset_catalog("Props/A", catalog_uuid=u1, library_path=str(lib_dir))["success"] is True
+    assert ab_ops.upsert_asset_catalog("Props/B", catalog_uuid=u2, library_path=str(lib_dir))["success"] is True
+    conflict = ab_ops.upsert_asset_catalog("Props/B", catalog_uuid=u1, library_path=str(lib_dir))
+    assert conflict["success"] is False
+    cats = ab_ops.list_asset_catalogs(library_path=str(lib_dir))["context"]["catalogs"]
+    assert {(entry["uuid"], entry["path"]) for entry in cats} == {(u1, "Props/A"), (u2, "Props/B")}
+
+    # Invalid catalog_id must fail before marking; empty string clears to zero UUID
+    col = _FakeCollection("CatTarget", bpy_data=bpy.data)
+    bpy.data.collections["CatTarget"] = col
+    bad_cat = ab_ops.mark_datablock_asset(data_type="collections", name="CatTarget", catalog_id="not-a-uuid")
+    assert bad_cat["success"] is False
+    assert col.asset_data is None
+
+    ok_cat = ab_ops.mark_datablock_asset(data_type="collections", name="CatTarget", catalog_id=u1.upper())
+    assert ok_cat["success"] is True
+    assert ok_cat["context"]["asset"]["catalog_id"] == u1
+
+    cleared_cat = ab_ops.update_datablock_asset_metadata(data_type="collections", name="CatTarget", catalog_id="")
+    assert cleared_cat["success"] is True
+    assert cleared_cat["context"]["asset"]["catalog_id"] == "00000000-0000-0000-0000-000000000000"
+
+    # Simulate Blender silently ignoring catalog_id write even for a valid UUID
+    class _IgnoringCatalogAssetData(_FakeAssetData):
+        @property
+        def catalog_id(self) -> str:
+            return "00000000-0000-0000-0000-000000000000"
+
+        @catalog_id.setter
+        def catalog_id(self, value: str) -> None:
+            pass
+
+    col.asset_data = _IgnoringCatalogAssetData()
+    ignored_res = ab_ops.update_datablock_asset_metadata(data_type="collections", name="CatTarget", catalog_id=u2)
+    assert ignored_res["success"] is False
+
+
+def test_linked_only_indirect_make_local_and_readonly_target_collection(monkeypatch, tmp_path):
+    bpy = _make_fake_bpy(tmp_path, version=(4, 5, 13))
+    _install_bpy(monkeypatch, bpy)
+
+    # Local-only collection: create_override=False allowed, create_override=True rejected
+    local_only = _FakeCollection("LocalOnly", library=None, bpy_data=bpy.data)
+    bpy.data.collections.link(local_only)
+
+    inst_local = lo_ops.instantiate_linked_collection(collection_name="LocalOnly", create_override=False)
+    assert inst_local["success"] is True
+    assert inst_local["context"]["override_created"] is False
+
+    before_objects = len(bpy.data.objects)
+    inst_ov_local = lo_ops.instantiate_linked_collection(collection_name="LocalOnly", create_override=True)
+    assert inst_ov_local["success"] is False
+    assert len(bpy.data.objects) == before_objects
+
+    # create_library_override on local-only collection also fails clearly
+    ov_local = lo_ops.create_library_override(data_type="collections", name="LocalOnly")
+    assert ov_local["success"] is False
+    assert "local" in ov_local["error"].lower()
+
+    # Indirect linked data-block where make_local() returns the still-linked ID
+    src_blend = tmp_path / "indirect.blend"
+    src_blend.write_bytes(b"BLENDER")
+    lib = _FakeLibrary("indirect.blend", str(src_blend))
+    bpy.data.libraries.append(lib)
+
+    class _StickyIndirectCollection(_FakeCollection):
+        def make_local(self, clear_proxy=False, clear_liboverride=True, clear_asset_data=False):
+            return self
+
+    indirect_col = _StickyIndirectCollection("IndirectCol", library=lib, bpy_data=bpy.data)
+    indirect_col.is_library_indirect = True
+    bpy.data.collections.link(indirect_col)
+
+    stuck = lo_ops.make_datablock_local("collections", "IndirectCol", confirm_make_local=True)
+    assert stuck["success"] is False
+    assert stuck["context"]["local_override"]["is_local_data"] is False
+
+    # Read-only target_collection (linked or override) must fail before creating objects or importing
+    linked_target = _FakeCollection("LinkedTarget", library=lib, bpy_data=bpy.data)
+    ov_target = _FakeCollection("OverrideTarget", library=None, bpy_data=bpy.data)
+    ov_target.override_library = _FakeOverrideLibrary(
+        linked_target, data_container=bpy.data.collections, owner=ov_target
+    )
+    bpy.data.collections.link(linked_target)
+    bpy.data.collections.link(ov_target)
+
+    obj_count = len(bpy.data.objects)
+    assert lo_ops.instantiate_linked_collection("LocalOnly", target_collection="LinkedTarget")["success"] is False
+    assert lo_ops.instantiate_linked_collection("LocalOnly", target_collection="OverrideTarget")["success"] is False
+    assert len(bpy.data.objects) == obj_count
+
+    load_count = len(bpy.data.libraries_load_calls)
+    assert (
+        lo_ops.import_library_hierarchy(
+            filepath=str(src_blend),
+            mode="link",
+            data_type="collections",
+            names=["CrateCol"],
+            link_to_scene=True,
+            target_collection="LinkedTarget",
+        )["success"]
+        is False
+    )
+    assert (
+        lo_ops.import_library_hierarchy(
+            filepath=str(src_blend),
+            mode="link",
+            data_type="collections",
+            names=["CrateCol"],
+            link_to_scene=True,
+            target_collection="OverrideTarget",
+        )["success"]
+        is False
+    )
+    assert len(bpy.data.libraries_load_calls) == load_count
+
+
+def test_atomic_write_text_preserves_posix_mode(monkeypatch, tmp_path):
+    target = tmp_path / "blender_assets.cats.txt"
+    target.write_text("VERSION 1\n", encoding="utf-8")
+    chmod_calls = []
+    real_chmod = os.chmod
+
+    monkeypatch.setattr(ab_ops.os, "name", "posix")
+    monkeypatch.setattr(ab_ops.stat, "S_IMODE", lambda _mode: 0o664)
+    monkeypatch.setattr(ab_ops.os, "chmod", lambda path, mode: chmod_calls.append((path, mode)))
+    ab_ops._atomic_write_text(target, "VERSION 1\nupdated\n")
+    assert chmod_calls and chmod_calls[-1][1] == 0o664
+    monkeypatch.setattr(ab_ops.os, "chmod", real_chmod)

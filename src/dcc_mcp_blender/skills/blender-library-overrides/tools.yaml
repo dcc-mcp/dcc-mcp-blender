@@ -103,7 +103,7 @@ tools:
       open_world_hint: false
 
   - name: resync_library_override
-    description: "Resync a library override hierarchy with its source library."
+    description: "Resync a library override hierarchy with its source library (enforce=true discards local conflicts and requires confirm_enforce=true)."
     source_file: scripts/resync_library_override.py
     execution: sync
     affinity: main
@@ -129,11 +129,11 @@ tools:
           minLength: 1
     output_schema: *override_result_schema
     read_only: false
-    destructive: false
+    destructive: true
     idempotent: false
     annotations:
       read_only_hint: false
-      destructive_hint: false
+      destructive_hint: true
       idempotent_hint: false
       open_world_hint: false
 
