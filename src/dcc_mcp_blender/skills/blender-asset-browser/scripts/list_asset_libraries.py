@@ -1,0 +1,12 @@
+"""list_asset_libraries entry point."""
+
+from __future__ import annotations
+
+from dcc_mcp_core.skill import skill_entry
+
+from dcc_mcp_blender._asset_browser_ops import list_asset_libraries
+
+
+@skill_entry
+def main(**kwargs) -> dict:
+    return list_asset_libraries(**kwargs)
