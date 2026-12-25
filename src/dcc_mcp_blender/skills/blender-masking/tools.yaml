@@ -1,0 +1,385 @@
+tools:
+  - name: create_mask
+    description: "Create an explicitly named 2D mask datablock."
+    source_file: scripts/create_mask.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1}
+        frame_start: {type: integer}
+        frame_end: {type: integer}
+    output_schema: &mask_result_schema
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success: {type: boolean}
+        message: {type: string}
+        code: {type: string}
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: list_masks
+    description: "List all 2D mask datablocks with layer, spline, point, and animation summaries (read-only)."
+    source_file: scripts/list_masks.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties: {}
+    output_schema: *mask_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: inspect_mask
+    description: "Read-only summary of a mask including layers, splines, points, feathering, parents, and animation."
+    source_file: scripts/inspect_mask.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [mask_name]
+      properties:
+        mask_name: {type: string, minLength: 1}
+        include_points: {type: boolean, default: true}
+    output_schema: *mask_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: remove_mask
+    description: "Remove an explicitly named mask datablock."
+    source_file: scripts/remove_mask.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [mask_name]
+      properties:
+        mask_name: {type: string, minLength: 1}
+    output_schema: *mask_result_schema
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: create_mask_layer
+    description: "Create a named layer on an existing mask with blend, falloff, and fill options."
+    source_file: scripts/create_mask_layer.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [mask_name, layer_name]
+      properties:
+        mask_name: {type: string, minLength: 1}
+        layer_name: {type: string, minLength: 1}
+        alpha: {type: number, minimum: 0, maximum: 1, default: 1.0}
+        blend:
+          type: string
+          enum: [MERGE_ADD, MERGE_SUBTRACT, ADD, SUBTRACT, LIGHTEN, DARKEN, MUL, REPLACE, DIFFERENCE]
+          default: MERGE_ADD
+        falloff:
+          type: string
+          enum: [SMOOTH, SPHERE, ROOT, INVERSE_SQUARE, SHARP, LINEAR]
+          default: SMOOTH
+        fill_solver:
+          type: string
+          enum: [SWEEP_LINE, CDT]
+        invert: {type: boolean, default: false}
+        hide: {type: boolean, default: false}
+        hide_render: {type: boolean, default: false}
+        use_fill_holes: {type: boolean, default: false}
+        use_fill_overlap: {type: boolean, default: false}
+    output_schema: *mask_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: update_mask_layer
+    description: "Update alpha, blend, falloff, fill solver, invert, or visibility flags on a mask layer."
+    source_file: scripts/update_mask_layer.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [mask_name, layer_name]
+      properties:
+        mask_name: {type: string, minLength: 1}
+        layer_name: {type: string, minLength: 1}
+        alpha: {type: number, minimum: 0, maximum: 1}
+        blend:
+          type: string
+          enum: [MERGE_ADD, MERGE_SUBTRACT, ADD, SUBTRACT, LIGHTEN, DARKEN, MUL, REPLACE, DIFFERENCE]
+        falloff:
+          type: string
+          enum: [SMOOTH, SPHERE, ROOT, INVERSE_SQUARE, SHARP, LINEAR]
+        fill_solver:
+          type: string
+          enum: [SWEEP_LINE, CDT]
+        invert: {type: boolean}
+        hide: {type: boolean}
+        hide_render: {type: boolean}
+        use_fill_holes: {type: boolean}
+        use_fill_overlap: {type: boolean}
+    output_schema: *mask_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: remove_mask_layer
+    description: "Remove a named layer from a mask."
+    source_file: scripts/remove_mask_layer.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [mask_name, layer_name]
+      properties:
+        mask_name: {type: string, minLength: 1}
+        layer_name: {type: string, minLength: 1}
+    output_schema: *mask_result_schema
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: create_mask_spline
+    description: "Create a 2D mask spline from explicit control point objects."
+    source_file: scripts/create_mask_spline.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [mask_name, layer_name, points]
+      properties:
+        mask_name: {type: string, minLength: 1}
+        layer_name: {type: string, minLength: 1}
+        points:
+          type: array
+          minItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [co]
+            properties:
+              co:
+                type: array
+                minItems: 2
+                maxItems: 2
+                items: {type: number}
+              handle_type:
+                type: string
+                enum: [AUTO, VECTOR, ALIGNED, ALIGNED_DOUBLESIDE, FREE]
+              handle_left:
+                type: array
+                minItems: 2
+                maxItems: 2
+                items: {type: number}
+              handle_right:
+                type: array
+                minItems: 2
+                maxItems: 2
+                items: {type: number}
+              weight: {type: number, minimum: 0, maximum: 1}
+        use_cyclic: {type: boolean, default: true}
+        use_fill: {type: boolean, default: true}
+        offset_mode:
+          type: string
+          enum: [EVEN, SMOOTH]
+        weight_interpolation:
+          type: string
+          enum: [LINEAR, EASE]
+    output_schema: *mask_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: update_mask_spline_point
+    description: "Edit coordinates, handle positions/types, or feather weight of a mask spline point."
+    source_file: scripts/update_mask_spline_point.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [mask_name, layer_name, spline_index, point_index]
+      properties:
+        mask_name: {type: string, minLength: 1}
+        layer_name: {type: string, minLength: 1}
+        spline_index: {type: integer, minimum: 0}
+        point_index: {type: integer, minimum: 0}
+        co:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: {type: number}
+        handle_type:
+          type: string
+          enum: [AUTO, VECTOR, ALIGNED, ALIGNED_DOUBLESIDE, FREE]
+        handle_left:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: {type: number}
+        handle_right:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: {type: number}
+        handle_left_type:
+          type: string
+          enum: [AUTO, VECTOR, ALIGNED, ALIGNED_DOUBLESIDE, FREE]
+        handle_right_type:
+          type: string
+          enum: [AUTO, VECTOR, ALIGNED, ALIGNED_DOUBLESIDE, FREE]
+        weight: {type: number, minimum: 0, maximum: 1}
+    output_schema: *mask_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: set_mask_feather
+    description: "Set feather weight, add a feather contour vertex (requires initialized IMAGE_EDITOR view2d), or clear feather weights on a mask point."
+    source_file: scripts/set_mask_feather.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [mask_name, layer_name, spline_index, point_index]
+      properties:
+        mask_name: {type: string, minLength: 1}
+        layer_name: {type: string, minLength: 1}
+        spline_index: {type: integer, minimum: 0}
+        point_index: {type: integer, minimum: 0}
+        weight: {type: number, minimum: 0, maximum: 1}
+        add_feather_point:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: {type: number}
+        clear_feather: {type: boolean, default: false}
+    output_schema: *mask_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: set_mask_parent
+    description: "Parent a mask spline point or whole spline to a movie clip point/plane track, or clear parenting."
+    source_file: scripts/set_mask_parent.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [mask_name, layer_name, spline_index]
+      properties:
+        mask_name: {type: string, minLength: 1}
+        layer_name: {type: string, minLength: 1}
+        spline_index: {type: integer, minimum: 0}
+        point_index: {type: integer, minimum: 0}
+        clip_name: {type: string, minLength: 1}
+        tracking_object: {type: string, minLength: 1}
+        track_name: {type: string, minLength: 1}
+        parent_type:
+          type: string
+          enum: [POINT_TRACK, PLANE_TRACK]
+          default: POINT_TRACK
+        clear: {type: boolean, default: false}
+    output_schema: *mask_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: keyframe_mask
+    description: "Insert a mask layer alpha keyframe and/or spline shape keyframe at an explicit frame."
+    source_file: scripts/keyframe_mask.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [mask_name, frame]
+      properties:
+        mask_name: {type: string, minLength: 1}
+        frame: {type: integer}
+        layer_name: {type: string, minLength: 1}
+        alpha: {type: number, minimum: 0, maximum: 1}
+        shape_key: {type: boolean, default: false}
+        spline_index: {type: integer, minimum: 0}
+    output_schema: *mask_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
