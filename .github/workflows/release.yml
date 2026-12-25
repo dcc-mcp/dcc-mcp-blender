@@ -121,8 +121,10 @@ jobs:
           - platform: linux
             runner: ubuntu-latest
             python-version: "3.11"
+          # packaging/assemble_zip.py cross-targets macOS wheels via PyPI JSON API
+          # and pure-Python zipfile packaging, so ubuntu-latest avoids macOS runner queue cancellations.
           - platform: macos
-            runner: macos-latest
+            runner: ubuntu-latest
             python-version: "3.11"
 
     steps:
