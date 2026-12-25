@@ -6,6 +6,7 @@ allowed-tools: ["Bash", "Read"]
 metadata:
   dcc-mcp:
     dcc: blender
+    domain: render
     layer: domain
     stage: authoring
     version: "1.0.0"
@@ -15,7 +16,7 @@ metadata:
     intent: "Load and inspect movie clips, manage tracking markers, run bounded tracking or solving jobs with progress/cancellation, and configure 2D stabilization."
     recall-context:
       app_type: blender
-      domain: authoring
+      domain: render
       workflow_stage: authoring
       task_category: mutate
     preconditions:

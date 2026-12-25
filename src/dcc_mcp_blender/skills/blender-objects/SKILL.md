@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: scene
+    domain: scene
     version: "1.0.0"
     tags: [blender, objects, transform]
     search-hint: "create object, delete, move, rotate, scale, duplicate, select, rename, parent, hide, bounds"
@@ -16,7 +17,7 @@ metadata:
     recall-context:
       app_type: blender
       domain: scene
-      workflow_stage: authoring
+      workflow_stage: scene
       task_category: mutate
     preconditions:
       - type: software

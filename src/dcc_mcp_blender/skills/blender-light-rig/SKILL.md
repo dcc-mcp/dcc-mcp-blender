@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: lookdev
+    domain: render
     version: "1.1.0"
     tags: [blender, lighting, light-rig, hdri, world, lookdev, animation]
     search-hint: "three point light rig, softbox, hdri world, animate hdri rotation, rotating lookdev lighting, group lights, view transform, lighting summary"
@@ -15,8 +16,8 @@ metadata:
     intent: "Create and manage reusable light rigs, HDRI/world setups, fixed-camera HDRI rotation animation, light grouping, and render view-transform coordination."
     recall-context:
       app_type: blender
-      domain: lookdev
-      workflow_stage: lighting
+      domain: render
+      workflow_stage: lookdev
       task_category: mutate
     preconditions:
       - type: software

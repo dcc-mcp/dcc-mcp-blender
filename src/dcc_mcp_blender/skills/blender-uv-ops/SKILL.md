@@ -11,6 +11,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: authoring
+    domain: lookdev
     version: "1.0.1"
     tags: [blender, uv, texture, mesh, authoring]
     search-hint: >-
@@ -21,7 +22,7 @@ metadata:
     recall-context:
       app_type: blender
       domain: lookdev
-      workflow_stage: texture_prep
+      workflow_stage: authoring
       task_category: mutate
     preconditions:
       - type: software

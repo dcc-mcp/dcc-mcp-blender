@@ -7,9 +7,23 @@ metadata:
     dcc: blender
     layer: domain
     stage: authoring
+    domain: modeling
     version: "1.0.0"
     tags: [blender, geometry, data, curve, mesh, text, typography, interchange]
     search-hint: create mesh vertices faces curve poly splines GIS contour scientific data bounded native geometry editable text typography built-in font
+    search-aliases: [vertices and faces, poly curve, GIS contour, editable text, from_pydata, bpy.data.meshes, bpy.data.curves, bpy.types.FontCurve]
+    intent: "Create bounded native meshes, POLY curves, and built-in-font text from explicit data before raw scripting."
+    recall-context:
+      app_type: blender
+      domain: modeling
+      workflow_stage: authoring
+      task_category: mutate
+    side-effects:
+      creates: true
+      modifies: false
+      deletes: false
+      file_output: false
+      targets: [mesh, curve, text]
     tools: tools.yaml
 ---
 

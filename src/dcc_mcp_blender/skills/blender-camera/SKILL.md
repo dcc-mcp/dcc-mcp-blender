@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: scene
+    domain: render
     version: "1.0.1"
     tags: [blender, camera, viewport]
     search-hint: "camera, lens, focal length, active camera, perspective, create camera, list cameras"
@@ -15,8 +16,8 @@ metadata:
     intent: "Create cameras, set the active camera, edit camera properties, and list cameras in Blender for view and shot framing."
     recall-context:
       app_type: blender
-      domain: shot
-      workflow_stage: authoring
+      domain: render
+      workflow_stage: scene
       task_category: mutate
     preconditions:
       - type: software

@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: lookdev
+    domain: lookdev
     version: "1.2.0"
     tags: [blender, materials, shading, materialx, faces]
     search-hint: "create material, assign, color, shader, PBR, list materials, delete material, materialx, mtlx, export mtlx, import mtlx, per-face materials, polygon material index"
@@ -16,7 +17,7 @@ metadata:
     recall-context:
       app_type: blender
       domain: lookdev
-      workflow_stage: authoring
+      workflow_stage: lookdev
       task_category: mutate
     preconditions:
       - type: software

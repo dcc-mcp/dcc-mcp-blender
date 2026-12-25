@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: render
+    domain: render
     version: "1.0.0"
     tags: [blender, compositor, halation, vignette, film-grain, post-process, cycles]
     search-hint: "photographic finish, halation, warm bleed, S curve, vignette, film grain, shadow grain, compositor stack"
@@ -15,8 +16,8 @@ metadata:
     intent: "Build and validate a deterministic Blender 5 compositor finish for real-toy render sequences."
     recall-context:
       app_type: blender
-      domain: rendering
-      workflow_stage: post
+      domain: render
+      workflow_stage: render
       task_category: mutate
     preconditions:
       - type: software

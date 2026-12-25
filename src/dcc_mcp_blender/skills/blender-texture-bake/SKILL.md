@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: lookdev
+    domain: lookdev
     version: "1.0.0"
     tags: [blender, bake, texture, lighting, ambient-occlusion, transfer-map]
     search-hint: "texture bake, bake ambient occlusion, bake lighting, transfer maps, bake targets"
@@ -16,7 +17,7 @@ metadata:
     recall-context:
       app_type: blender
       domain: lookdev
-      workflow_stage: texture_prep
+      workflow_stage: lookdev
       task_category: mutate
     preconditions:
       - type: software

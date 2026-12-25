@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: authoring
+    domain: scene
     version: "1.0.0"
     tags: [blender, attributes, custom-properties, object-data]
     search-hint: "custom property, attribute, object data, custom attribute, id property, metadata"

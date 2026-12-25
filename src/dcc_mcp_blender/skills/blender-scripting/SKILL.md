@@ -8,6 +8,8 @@ metadata:
     dcc: blender
     layer: infrastructure
     stage: diagnostics
+    domain: diagnostics
+    escape-hatch: true
     version: "1.0.0"
     tags: [blender, scripting, python, automation, escape-hatch]
     search-hint: "execute python, run script, blender python, bpy, custom logic"

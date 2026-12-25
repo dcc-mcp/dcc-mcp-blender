@@ -11,6 +11,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: interchange
+    domain: interchange
     version: "1.0.1"
     tags: [blender, interchange, import, export, fbx, obj, usd, gltf, alembic, pipeline]
     search-hint: >-
@@ -20,7 +21,7 @@ metadata:
     intent: "Import FBX/OBJ/USD files into Blender and export scenes to GLTF, USD, Alembic, or batch formats for DCC and game pipelines."
     recall-context:
       app_type: blender
-      domain: io
+      domain: interchange
       workflow_stage: interchange
       task_category: import
     preconditions:

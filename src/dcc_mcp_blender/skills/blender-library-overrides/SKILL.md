@@ -6,6 +6,7 @@ allowed-tools: ["Bash", "Read"]
 metadata:
   dcc-mcp:
     dcc: blender
+    domain: scene
     layer: domain
     stage: scene
     version: "1.0.0"
@@ -16,7 +17,7 @@ metadata:
     recall-context:
       app_type: blender
       domain: scene
-      workflow_stage: pipeline
+      workflow_stage: scene
       task_category: mutate
     preconditions:
       - type: software

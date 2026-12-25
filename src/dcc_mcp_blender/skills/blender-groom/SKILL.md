@@ -11,6 +11,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: authoring
+    domain: character
     version: "1.0.0"
     tags: [blender, groom, hair, curves, guide-curves, character, surface-attachment, comb, taper, density]
     search-hint: >-

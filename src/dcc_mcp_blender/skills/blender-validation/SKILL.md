@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: validation
+    domain: pipeline
     version: "1.0.0"
     tags: [blender, modeling, model-state, model-quality, reference-fit, fixed-view, validation, pipeline, scene-checks, asset-build, snapshot, photographic-shot, export-readiness]
     search-hint: "export model state, model-state, model quality, reference fit, fixed-view evidence, camera alignment, modeling acceptance, validate asset build, build contract, compare snapshot, validate scene, validate mesh, material validation, animation validation, photographic shot, export readiness, severity report"

@@ -9,6 +9,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: interchange
+    domain: interchange
     version: "1.0.0"
     tags: [blender, shot, camera, export, animation, interchange]
     search-hint: >-
@@ -18,8 +19,8 @@ metadata:
     intent: "Inspect shot metadata and export camera/frame-range data as structured JSON for downstream shot and delivery pipelines."
     recall-context:
       app_type: blender
-      domain: io
-      workflow_stage: delivery
+      domain: interchange
+      workflow_stage: interchange
       task_category: query
     preconditions:
       - type: software

@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: authoring
+    domain: modeling
     version: "1.0.1"
     tags: [blender, geometry, export, mesh]
     search-hint: "create sphere, save blend, export fbx, export obj, file exists"

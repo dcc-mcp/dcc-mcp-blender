@@ -6,6 +6,7 @@ allowed-tools: ["Bash", "Read"]
 metadata:
   dcc-mcp:
     dcc: blender
+    domain: render
     layer: domain
     stage: authoring
     version: "1.0.0"
@@ -15,7 +16,7 @@ metadata:
     intent: "Create, edit, inspect, feather, parent to tracking markers, and animate 2D masks with explicit identifiers."
     recall-context:
       app_type: blender
-      domain: authoring
+      domain: render
       workflow_stage: authoring
       task_category: mutate
     preconditions:

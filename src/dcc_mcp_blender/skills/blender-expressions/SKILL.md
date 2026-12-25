@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: animation
+    domain: animation
     version: "1.0.0"
     tags: [blender, driver, expression, animation, rigging, constraints]
     search-hint: "driver, expression, fcurve driver, scripted expression, driver variable, evaluate driver, add driver, remove driver"
@@ -16,7 +17,7 @@ metadata:
     recall-context:
       app_type: blender
       domain: animation
-      workflow_stage: rigging
+      workflow_stage: animation
       task_category: mutate
     preconditions:
       - type: software

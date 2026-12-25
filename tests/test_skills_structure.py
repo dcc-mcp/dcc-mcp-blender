@@ -47,6 +47,41 @@ ALLOWED_STAGES = frozenset(
     }
 )
 
+# Controlled vocabulary for ``metadata.dcc-mcp.domain`` and
+# ``metadata.dcc-mcp.recall-context.domain``: the 10 canonical Blender domains
+# documented once in ``SKILLS_INDEX.md``.
+ALLOWED_DOMAINS = frozenset(
+    {
+        "scene",
+        "modeling",
+        "character",
+        "animation",
+        "simulation",
+        "lookdev",
+        "render",
+        "interchange",
+        "pipeline",
+        "diagnostics",
+    }
+)
+
+CANONICAL_DOMAIN_LABELS = (
+    "Scene and organization",
+    "Modeling and geometry",
+    "Character and grooming",
+    "Animation and rigging",
+    "Simulation",
+    "Materials and lookdev",
+    "Camera, lighting, and rendering",
+    "Interchange and assets",
+    "Pipeline and validation",
+    "Diagnostics and automation",
+)
+
+# Escape-hatch skills must opt in explicitly and stay last in task chains and
+# the SKILLS_INDEX Stage Map.
+ESCAPE_HATCH_SKILLS = frozenset({"blender-scripting"})
+
 _FRONTMATTER_RE = re.compile(r"\A---\n(?P<body>.*?)\n---\n", re.DOTALL)
 # `metadata:` has to sit at column 0. An indented `metadata:` belongs to
 # whichever mapping owns that indent, so it is never the block that
@@ -243,19 +278,8 @@ def _find_direct_key(lines: list[str], key: str) -> int:
     return -1
 
 
-def _frontmatter_skill(skill_md: pathlib.Path) -> dict[str, str]:
-    """Return the ``metadata.dcc-mcp`` scalar keys declared in a SKILL.md.
-
-    The lookup is anchored twice: first on the top-level ``metadata:`` key,
-    then on its **direct** ``dcc-mcp:`` child. A ``dcc-mcp:`` mapping parked
-    anywhere else — under a sibling key, or on an indented line inside a folded
-    ``description`` scalar — therefore cannot declare ``layer`` / ``stage`` and
-    satisfy the taxonomy assertions without those fields existing where
-    dcc-mcp-core reads them.
-
-    Deliberately regex/indent based (no PyYAML import) so the assertion runs on
-    any interpreter, including the Python 3.7 lane, without a Blender host.
-    """
+def _frontmatter_dcc_mcp_lines(skill_md: pathlib.Path) -> tuple[str, list[str]]:
+    """Return ``(front_matter_body, metadata.dcc-mcp child lines)``."""
     text = skill_md.read_text(encoding="utf-8")
     match = _FRONTMATTER_RE.match(text)
     assert match, "%s has no YAML front matter" % skill_md
@@ -269,6 +293,23 @@ def _frontmatter_skill(skill_md: pathlib.Path) -> dict[str, str]:
     assert dcc_mcp_index >= 0, "%s front matter has no 'metadata.dcc-mcp' mapping" % skill_md
 
     dcc_mcp_lines = _nested_block(metadata_lines[dcc_mcp_index + 1 :], _direct_child_indent(metadata_lines))
+    return body, dcc_mcp_lines
+
+
+def _frontmatter_skill(skill_md: pathlib.Path) -> dict[str, str]:
+    """Return the ``metadata.dcc-mcp`` scalar keys declared in a SKILL.md.
+
+    The lookup is anchored twice: first on the top-level ``metadata:`` key,
+    then on its **direct** ``dcc-mcp:`` child. A ``dcc-mcp:`` mapping parked
+    anywhere else — under a sibling key, or on an indented line inside a folded
+    ``description`` scalar — therefore cannot declare ``layer`` / ``stage`` and
+    satisfy the taxonomy assertions without those fields existing where
+    dcc-mcp-core reads them.
+
+    Deliberately regex/indent based (no PyYAML import) so the assertion runs on
+    any interpreter, including the Python 3.7 lane, without a Blender host.
+    """
+    _, dcc_mcp_lines = _frontmatter_dcc_mcp_lines(skill_md)
     child_indent = _direct_child_indent(dcc_mcp_lines)
 
     return {
@@ -276,6 +317,63 @@ def _frontmatter_skill(skill_md: pathlib.Path) -> dict[str, str]:
         for match_key in _SCALAR_RE.finditer("\n".join(dcc_mcp_lines))
         if len(match_key.group("indent")) == child_indent
     }
+
+
+def _frontmatter_top_level_name(skill_md: pathlib.Path) -> str:
+    """Return the top-level ``name`` scalar declared in a SKILL.md."""
+    text = skill_md.read_text(encoding="utf-8")
+    match = _FRONTMATTER_RE.match(text)
+    assert match, "%s has no YAML front matter" % skill_md
+
+    for line in _strip_comments(match.group("body").splitlines()):
+        if _indent_width(line) == 0 and line.startswith("name:"):
+            return line.split(":", 1)[1].strip().strip("\"'")
+    return ""
+
+
+def _frontmatter_recall_context(skill_md: pathlib.Path) -> dict[str, str]:
+    """Return scalar fields under ``metadata.dcc-mcp.recall-context``."""
+    _, dcc_mcp_lines = _frontmatter_dcc_mcp_lines(skill_md)
+    rc_index = _find_direct_key(dcc_mcp_lines, "recall-context")
+    if rc_index < 0:
+        return {}
+    rc_lines = _nested_block(dcc_mcp_lines[rc_index + 1 :], _direct_child_indent(dcc_mcp_lines))
+    child_indent = _direct_child_indent(rc_lines)
+    return {
+        match_key.group("key"): match_key.group("value")
+        for match_key in _SCALAR_RE.finditer("\n".join(rc_lines))
+        if len(match_key.group("indent")) == child_indent
+    }
+
+
+def _frontmatter_search_aliases(skill_md: pathlib.Path) -> list[str]:
+    """Return ``metadata.dcc-mcp.search-aliases`` items (flow or block style)."""
+    _, dcc_mcp_lines = _frontmatter_dcc_mcp_lines(skill_md)
+    child_indent = _direct_child_indent(dcc_mcp_lines)
+    for index, line in enumerate(_strip_comments(dcc_mcp_lines)):
+        if _indent_width(line) != child_indent:
+            continue
+        stripped = line.strip()
+        if not stripped.startswith("search-aliases:"):
+            continue
+        raw_value = stripped.split(":", 1)[1].strip()
+        if raw_value.startswith("[") and raw_value.endswith("]"):
+            inner = raw_value[1:-1].strip()
+            if not inner:
+                return []
+            return [item.strip().strip("\"'") for item in inner.split(",") if item.strip().strip("\"'")]
+        if raw_value:
+            return [raw_value.strip("\"'")]
+        items = []
+        block = _nested_block(dcc_mcp_lines[index + 1 :], child_indent)
+        for item_line in block:
+            item_stripped = item_line.strip()
+            if item_stripped.startswith("- "):
+                value = item_stripped[2:].strip().strip("\"'")
+                if value:
+                    items.append(value)
+        return items
+    return []
 
 
 def test_every_skill_declares_layer_and_stage():
@@ -708,3 +806,161 @@ def test_skills_index_documents_stage_policy_and_task_chains():
         "escape hatch",
     ):
         assert required in text
+
+
+def test_skill_names_are_unique_and_match_directories():
+    """Every bundled skill must declare a unique top-level name matching its folder."""
+    seen = {}
+    errors = []
+    for skill_dir in _bundled_skill_dirs():
+        skill_md = skill_dir / "SKILL.md"
+        if not skill_md.exists():
+            errors.append("%s: missing SKILL.md" % skill_dir.name)
+            continue
+        name = _frontmatter_top_level_name(skill_md)
+        if not name:
+            errors.append("%s: missing top-level 'name'" % skill_dir.name)
+            continue
+        if name != skill_dir.name:
+            errors.append("%s: name=%r does not match directory name" % (skill_dir.name, name))
+        if name in seen:
+            errors.append("%s: duplicate skill name %r (also in %s)" % (skill_dir.name, name, seen[name]))
+        else:
+            seen[name] = skill_dir.name
+
+    assert not errors, "Skill name errors:\n" + "\n".join("  - %s" % error for error in errors)
+
+
+def test_every_skill_declares_canonical_domain_and_workflow_stage():
+    """Every bundled skill must align ``domain``, ``stage``, and ``recall-context``."""
+    errors = []
+    for skill_dir in _bundled_skill_dirs():
+        skill_md = skill_dir / "SKILL.md"
+        if not skill_md.exists():
+            continue
+        fields = _frontmatter_skill(skill_md)
+        rc = _frontmatter_recall_context(skill_md)
+
+        domain = fields.get("domain", "")
+        if domain not in ALLOWED_DOMAINS:
+            errors.append(
+                "%s: domain=%r is not one of %s" % (skill_dir.name, domain, ", ".join(sorted(ALLOWED_DOMAINS)))
+            )
+
+        rc_domain = rc.get("domain", "")
+        if rc_domain != domain:
+            errors.append(
+                "%s: recall-context.domain=%r does not match metadata.dcc-mcp.domain=%r"
+                % (skill_dir.name, rc_domain, domain)
+            )
+
+        stage = fields.get("stage", "")
+        workflow_stage = rc.get("workflow_stage", "")
+        if workflow_stage not in ALLOWED_STAGES:
+            errors.append(
+                "%s: recall-context.workflow_stage=%r is not one of %s"
+                % (skill_dir.name, workflow_stage, ", ".join(sorted(ALLOWED_STAGES)))
+            )
+        elif workflow_stage != stage:
+            errors.append(
+                "%s: recall-context.workflow_stage=%r does not match metadata.dcc-mcp.stage=%r"
+                % (skill_dir.name, workflow_stage, stage)
+            )
+
+    assert not errors, "Skill domain/workflow_stage errors:\n" + "\n".join("  - %s" % error for error in errors)
+
+
+def test_every_skill_declares_unique_search_aliases():
+    """Every bundled skill must declare non-empty, duplicate-free ``search-aliases``."""
+    errors = []
+    for skill_dir in _bundled_skill_dirs():
+        skill_md = skill_dir / "SKILL.md"
+        if not skill_md.exists():
+            continue
+        aliases = _frontmatter_search_aliases(skill_md)
+        if not aliases:
+            errors.append("%s: missing or empty 'metadata.dcc-mcp.search-aliases'" % skill_dir.name)
+            continue
+        seen = set()
+        for alias in aliases:
+            key = alias.strip().lower()
+            if key in seen:
+                errors.append("%s: duplicate search-alias %r" % (skill_dir.name, alias))
+            seen.add(key)
+
+    assert not errors, "Skill search-aliases errors:\n" + "\n".join("  - %s" % error for error in errors)
+
+
+def test_escape_hatch_skills_are_explicitly_marked():
+    """Only designated escape-hatch skills may declare ``escape-hatch: true``."""
+    errors = []
+    for skill_dir in _bundled_skill_dirs():
+        skill_md = skill_dir / "SKILL.md"
+        if not skill_md.exists():
+            continue
+        fields = _frontmatter_skill(skill_md)
+        marked = fields.get("escape-hatch", "").lower() == "true"
+        expected = skill_dir.name in ESCAPE_HATCH_SKILLS
+        if marked != expected:
+            errors.append(
+                "%s: escape-hatch=%r expected %s"
+                % (skill_dir.name, fields.get("escape-hatch", ""), "true" if expected else "unset")
+            )
+
+    assert not errors, "Skill escape-hatch errors:\n" + "\n".join("  - %s" % error for error in errors)
+
+
+def _markdown_section(text: str, heading: str) -> str:
+    """Return the body of a level-2 markdown section up to the next ``## `` heading."""
+    marker = "## %s" % heading
+    start = text.find(marker)
+    assert start >= 0, "Missing section %r in SKILLS_INDEX.md" % marker
+    rest = text[start + len(marker) :]
+    next_heading = rest.find("\n## ")
+    return rest if next_heading < 0 else rest[:next_heading]
+
+
+def test_skills_index_has_ten_domains_no_duplicates_and_escape_hatch_last():
+    """``SKILLS_INDEX.md`` must use the 10-domain map, deduplicate rows, and match SKILL.md."""
+    text = SKILLS_INDEX.read_text(encoding="utf-8")
+
+    domain_section = _markdown_section(text, "Domain-first map")
+    for label in CANONICAL_DOMAIN_LABELS:
+        assert "| %s |" % label in domain_section, "Missing canonical domain row: %s" % label
+
+    stage_section = _markdown_section(text, "Stage Map")
+    stage_rows = re.findall(
+        r"^\| `(?P<name>blender-[a-z0-9-]+)` \| `(?P<domain>[a-z-]+)` \| `(?P<stage>[a-z-]+)` \|",
+        stage_section,
+        re.MULTILINE,
+    )
+    row_names = [row[0] for row in stage_rows]
+    assert len(row_names) == len(set(row_names)), "Duplicate rows in Stage Map: %r" % row_names
+    actual = sorted(path.name for path in _bundled_skill_dirs())
+    assert sorted(row_names) == actual
+    assert row_names[-1] == "blender-scripting", "blender-scripting must be the last row in Stage Map"
+
+    for name, domain, stage in stage_rows:
+        fields = _frontmatter_skill(SKILLS_DIR / name / "SKILL.md")
+        assert domain == fields.get("domain"), "%s: SKILLS_INDEX domain %r != SKILL.md %r" % (
+            name,
+            domain,
+            fields.get("domain"),
+        )
+        assert stage == fields.get("stage"), "%s: SKILLS_INDEX stage %r != SKILL.md %r" % (
+            name,
+            stage,
+            fields.get("stage"),
+        )
+
+    chains_section = _markdown_section(text, "Common Task Chains")
+    for line in chains_section.splitlines():
+        if not line.startswith("| ") or line.startswith("| Task |") or line.startswith("|---"):
+            continue
+        cells = line.split("|")
+        if len(cells) < 3:
+            continue
+        chain_skills = re.findall(r"`(blender-[a-z0-9-]+)`", cells[2])
+        assert len(chain_skills) == len(set(chain_skills)), "Duplicate skill in task chain: %s" % line
+        if "blender-scripting" in chain_skills:
+            assert chain_skills[-1] == "blender-scripting", "blender-scripting must be last in chain: %s" % line

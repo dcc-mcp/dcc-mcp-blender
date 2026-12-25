@@ -11,6 +11,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: authoring
+    domain: animation
     version: "1.1.0"
     tags: [blender, rigging, armature, pose, constraints, drivers, shape-keys, retargeting]
     search-hint: >-
@@ -21,8 +22,8 @@ metadata:
     intent: "Create and edit armatures, bones, constraints, shape keys, and drivers for character rigging and deformation."
     recall-context:
       app_type: blender
-      domain: character
-      workflow_stage: rigging
+      domain: animation
+      workflow_stage: authoring
       task_category: mutate
     preconditions:
       - type: software

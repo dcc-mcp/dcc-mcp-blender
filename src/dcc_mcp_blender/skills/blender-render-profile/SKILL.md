@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: render
+    domain: render
     version: "1.0.0"
     tags: [blender, render, cycles, gpu, optix, metal, profile, preview, final, validation]
     search-hint: "Cycles render profile, Blender 5 render settings, GPU capability, OptiX, Metal, preview render, final render, render validation"
@@ -15,7 +16,7 @@ metadata:
     intent: "Apply and validate deterministic Blender 5 Cycles render profiles for photographic preview and final output."
     recall-context:
       app_type: blender
-      domain: rendering
+      domain: render
       workflow_stage: render
       task_category: mutate
     preconditions:

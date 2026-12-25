@@ -8,9 +8,23 @@ metadata:
     dcc: blender
     layer: domain
     stage: diagnostics
+    domain: diagnostics
     version: "1.0.0"
     tags: [blender, rna, discovery, read-only, modifiers]
     search-hint: "RNA type search property schema enum limits modifier parameter readback Blender API introspection"
+    search-aliases: [RNA type search, property schema, enum limits, Blender API introspection, modifier readback, bpy.types, bl_rna]
+    intent: "Read-only introspection of live Blender RNA types, property schemas, and exact modifier values."
+    recall-context:
+      app_type: blender
+      domain: diagnostics
+      workflow_stage: diagnostics
+      task_category: read_only
+    side-effects:
+      creates: false
+      modifies: false
+      deletes: false
+      file_output: false
+      targets: [rna_schema, modifier_readback]
     tools: tools.yaml
 ---
 

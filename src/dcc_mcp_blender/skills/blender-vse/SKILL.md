@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: authoring
+    domain: render
     version: "1.0.0"
     tags: [blender, vse, sequencer, video, audio, strips, effects, mixdown]
     search-hint: "video sequencer, VSE, sequence editor, strip, movie, image, sound, audio, crossfade, effect, mixdown, export sequence"
@@ -15,7 +16,7 @@ metadata:
     intent: "Create and inspect typed VSE strips and effects, report missing media, and launch isolated sequence/audio exports."
     recall-context:
       app_type: blender
-      domain: authoring
+      domain: render
       workflow_stage: authoring
       task_category: mutate
     preconditions:

@@ -12,6 +12,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: import
+    domain: interchange
     version: "1.0.0"
     tags: [blender, asset-import, pipeline, destructive]
     search-hint: >-
@@ -21,7 +22,7 @@ metadata:
     intent: "Import an asset described by an AssetDescriptor into the active Blender scene and return an ImportToSceneResult."
     recall-context:
       app_type: blender
-      domain: io
+      domain: interchange
       workflow_stage: import
       task_category: import
     preconditions:

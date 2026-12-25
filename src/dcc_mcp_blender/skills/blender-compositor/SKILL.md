@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: render
+    domain: render
     version: "1.0.0"
     tags: [blender, compositor, compositing, node-graph, nodes, post-processing, denoise, cryptomatte]
     search-hint: "compositor, compositing, node tree, render layers, composite node, denoise, glare, cryptomatte, file output, post process"
@@ -15,7 +16,7 @@ metadata:
     intent: "Enable and author Blender compositor node graphs — create trees, add and delete nodes, connect or disconnect sockets, and set socket values."
     recall-context:
       app_type: blender
-      domain: authoring
+      domain: render
       workflow_stage: render
       task_category: mutate
     preconditions:

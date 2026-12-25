@@ -8,14 +8,16 @@ metadata:
     dcc: blender
     layer: domain
     stage: lookdev
+    domain: render
     version: "1.0.0"
     tags: [blender, lighting, lights, world, light-linking, ies]
     search-hint: "create light, point, sun, area, spot, energy, color, world background, environment lighting, list lights, light linking, receiver, blocker, IES profile, photometric, light shader"
     search-aliases: [create light, point light, sun light, area light, spot light, set light color, light energy, world color, environment lighting, list lights, light linking, exclude light from object, block light, IES profile, ies file, photometric light, gobo, light falloff]
+    intent: "Create and configure Blender lights, world background, light linking, and IES photometric profiles."
     recall-context:
       app_type: blender
-      domain: lookdev
-      workflow_stage: authoring
+      domain: render
+      workflow_stage: lookdev
       task_category: mutate
     preconditions:
       - type: software

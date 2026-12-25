@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: scene
+    domain: scene
     version: "1.0.0"
     tags: [blender, scene-assembly, merge, append, link, view-layers, references]
     search-hint: "merge scene, append blend, link blend, view layer, external reference, library linking, scene assembly"
@@ -16,7 +17,7 @@ metadata:
     recall-context:
       app_type: blender
       domain: scene
-      workflow_stage: pipeline
+      workflow_stage: scene
       task_category: mutate
     preconditions:
       - type: software
