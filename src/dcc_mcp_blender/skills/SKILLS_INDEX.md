@@ -93,7 +93,7 @@ Each bundled skill appears exactly once, grouped by canonical domain. `blender-s
 | Task | Preferred skill chain |
 |---|---|
 | Inspect a new session | `blender-scene` -> `blender-objects` -> `blender-mesh` |
-| Query current modifier parameters and verify edits | `blender-rna` (search/describe/readback) -> `blender-mesh` (authorized edits) |
+| Query current modifier parameters and verify edits | `blender-rna` (search/describe) -> `blender-mesh` (authorized edits) -> explicit modifier-value readback (`get_modifier_values`) |
 | Build simple geometry | `blender-scene` -> `blender-objects` -> `blender-mesh` or `blender-geometry` |
 | Edit polygon topology | `blender-objects` -> `blender-mesh-ops` -> `blender-mesh` if modifiers are needed |
 | Prepare textured mesh UVs | `blender-mesh-ops` -> `blender-uv-ops` -> `blender-materials` |
@@ -120,7 +120,7 @@ Each bundled skill appears exactly once, grouped by canonical domain. `blender-s
 | Compositor pipeline setup | `blender-node-graph` (`list_compositor_nodes`) -> `blender-compositor` -> `blender-render` |
 | Video sequencer and audio export | `blender-vse` -> `blender-audio` (isolated WAV export when needed) |
 | File interchange | `blender-scene` -> `blender-interchange` -> `blender-export-preset` |
-| Reference-driven modeling acceptance | `blender-mesh-ops` -> `blender-validation` (`export_model_state`, `evaluate_reference_fit`, `align_reference_view`, `inspect_image_integrity`, `evaluate_fixed_view_evidence`) -> `blender-render` (`capture_viewport`) |
+| Reference-driven modeling acceptance | `blender-mesh-ops` -> `blender-validation` (`export_model_state`, `evaluate_reference_fit`, `align_reference_view`) -> `blender-render` (`capture_viewport`) -> post-capture checks (`inspect_image_integrity`, `evaluate_fixed_view_evidence`) |
 | Export validation | `blender-validation` -> `blender-interchange` -> `blender-export-preset` |
 | Asset build and delivery | `blender-pipeline` (`create_asset_build_manifest`) -> `blender-validation` (`validate_asset_build_manifest`, `compare_asset_snapshot`) -> `blender-interchange` |
 | Local publish prep | `blender-validation` -> `blender-pipeline` -> `blender-portable-scene` or `blender-interchange` |

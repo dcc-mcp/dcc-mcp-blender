@@ -35,9 +35,9 @@ metadata:
     depends:
     - blender-render
     side-effects:
-      creates: false
-      modifies: false
-      deletes: false
+      creates: true
+      modifies: true
+      deletes: true
       file_output: true
       targets: [render_job]
     tools: tools.yaml
