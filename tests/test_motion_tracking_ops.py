@@ -280,10 +280,13 @@ def _install_fake_bpy(monkeypatch, clips=None, masks=None):
         movieclips=_FakeCollection(clips, factory=lambda name: _FakeClip(name=name)),
         masks=_FakeCollection(masks, factory=lambda name: _FakeMask(name=name)),
     )
-    fake.context = types.SimpleNamespace(
-        window=None,
-        scene=types.SimpleNamespace(frame_set=lambda f: None),
-    )
+    scene = types.SimpleNamespace(frame_current=1, frame_start=1, frame_end=250)
+
+    def _frame_set(f):
+        scene.frame_current = int(f)
+
+    scene.frame_set = _frame_set
+    fake.context = types.SimpleNamespace(window=None, scene=scene, region=None)
     fake.ops = types.SimpleNamespace()
     monkeypatch.setitem(sys.modules, "bpy", fake)
     return fake
@@ -441,3 +444,231 @@ def test_mask_crud_spline_parent_and_keyframe(monkeypatch):
 
     assert mask_ops.remove_mask_layer("Roto", "Hero")["success"] is True
     assert mask_ops.remove_mask("Roto")["success"] is True
+
+
+def test_frame_offset_missing_frames_and_clip_local_mapping(monkeypatch, tmp_path):
+    for idx in (3, 4, 6):
+        (tmp_path / "shot_{:04d}.png".format(idx)).write_bytes(b"png")
+    first = str(tmp_path / "shot_0001.png")
+    report = mt_ops.detect_missing_sequence_frames(
+        first, frame_start=101, frame_duration=4, source_type="SEQUENCE", frame_offset=2
+    )
+    assert report["source_exists"] is True
+    assert report["missing_frames"] == [103]
+
+    clip = _FakeClip(name="OffsetClip", filepath=first, frame_start=101, frame_duration=6)
+    clip.size = (128, 64)
+    _install_fake_bpy(monkeypatch, clips=[clip])
+
+    added = mt_ops.add_tracking_track("OffsetClip", "Box", 103, [0.5, 0.5], pattern_size=16, search_size=32)
+    assert added["success"] is True
+    # Scene frame 103 maps to clip-local frame 3 in Blender storage.
+    raw_track = clip.tracking.objects["Camera"].tracks["Box"]
+    assert raw_track.markers.find_frame(3, exact=True) is not None
+    assert raw_track.markers.find_frame(103, exact=True) is None
+    assert added["context"]["track"]["markers"][0]["frame"] == 103
+    # Non-square clip normalizes X by width and Y by height.
+    marker = raw_track.markers.find_frame(3, exact=True)
+    assert math.isclose(marker.pattern_corners[2][0], 16.0 / 128.0 * 0.5, rel_tol=1e-6)
+    assert math.isclose(marker.pattern_corners[2][1], 16.0 / 64.0 * 0.5, rel_tol=1e-6)
+    assert math.isclose(marker.search_max[0], 32.0 / 128.0 * 0.5, rel_tol=1e-6)
+    assert math.isclose(marker.search_max[1], 32.0 / 64.0 * 0.5, rel_tol=1e-6)
+
+    # Solver keyframes and stabilization anchor_frame map between scene and clip-local frames.
+    kf = mt_ops.set_solver_keyframes("OffsetClip", 101, 105)
+    assert kf["success"] is True
+    assert clip.tracking.objects["Camera"].keyframe_a == 1
+    assert clip.tracking.objects["Camera"].keyframe_b == 5
+    stab = mt_ops.configure_stabilization("OffsetClip", anchor_frame=104)
+    assert stab["success"] is True
+    assert clip.tracking.stabilization.anchor_frame == 4
+    assert stab["context"]["stabilization"]["anchor_frame"] == 104
+
+    # Mute and delete use scene frames externally and clip-local internally.
+    muted = mt_ops.mute_tracking_markers("OffsetClip", "Box", mute=True, frame_start=103, frame_end=103)
+    assert muted["success"] is True and muted["context"]["updated_count"] == 1
+    assert mt_ops.delete_tracking_marker("OffsetClip", "Box", frame=103)["success"] is True
+
+
+def test_solve_camera_allows_auto_keyframe_and_tripod_on_short_clips(monkeypatch):
+    clip = _FakeClip(name="ShortClip", frame_start=101, frame_duration=5)
+    obj = clip.tracking.objects["Camera"]
+    obj.keyframe_a = 1
+    obj.keyframe_b = 30  # Blender default exceeds clip duration
+    for i in range(8):
+        obj.tracks.new("T{}".format(i), 1)
+    fake = _install_fake_bpy(monkeypatch, clips=[clip])
+
+    class _FakeSpace:
+        def __init__(self):
+            self.clip = None
+            self.mode = "TRACKING"
+            self.clip_user = types.SimpleNamespace(frame_current=1)
+
+    space = _FakeSpace()
+    region = types.SimpleNamespace(type="WINDOW")
+    area = types.SimpleNamespace(type="VIEW_3D", spaces=types.SimpleNamespace(active=space), regions=[region])
+    screen = types.SimpleNamespace(areas=[area])
+    fake.context.window = types.SimpleNamespace(screen=screen)
+
+    class _Override:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    fake.context.temp_override = lambda **kwargs: _Override()
+    fake.ops = types.SimpleNamespace(clip=types.SimpleNamespace(solve_camera=lambda: {"FINISHED"}))
+
+    # Default manual mode rejects keyframe_b=30 outside clip duration.
+    err = mt_ops.solve_camera_motion("ShortClip")
+    assert err["success"] is False and err["context"]["code"] == "INVALID_SOLVER_KEYFRAMES"
+
+    # Auto keyframe selection allows default keyframe_b=30.
+    clip.tracking.settings.use_keyframe_selection = True
+    res = mt_ops.solve_camera_motion("ShortClip")
+    assert res["success"] is True, res
+
+    # Tripod solver also allows default keyframe_b=30 and <8 tracks.
+    clip.tracking.settings.use_keyframe_selection = False
+    clip.tracking.settings.use_tripod_solver = True
+    obj.tracks.clear()
+    res_tripod = mt_ops.solve_camera_motion("ShortClip")
+    assert res_tripod["success"] is True, res_tripod
+
+
+def test_tracking_job_rejects_empty_track_names_and_uses_disable_autoexec(monkeypatch, tmp_path):
+    clip = _FakeClip(name="ShotJ", frame_start=1, frame_duration=10)
+    blend_file = tmp_path / "ext.blend"
+    blend_file.write_bytes(b"BLENDER")
+    fake = _install_fake_bpy(monkeypatch, clips=[clip])
+    fake.app.binary_path = str(tmp_path / "fake_blender.exe")
+    Path(fake.app.binary_path).write_bytes(b"")
+
+    assert (
+        mt_jobs.start_tracking_job("track", "ShotJ", frame_start=1, frame_end=5, track_names=[])["context"]["code"]
+        == "INVALID_TRACK_NAMES"
+    )
+    assert (
+        mt_jobs.start_tracking_job(
+            "track", "ShotJ", frame_start=1, frame_end=5, track_names=[], blend_filepath=str(blend_file)
+        )["context"]["code"]
+        == "INVALID_TRACK_NAMES"
+    )
+    assert mt_jobs.start_tracking_job("track", "ShotJ", frame_start=1, frame_end=5)["context"]["code"] == "NO_TRACKS"
+
+    clip.tracking.objects["Camera"].tracks.new("T1", 1)
+    captured = {}
+
+    class _FakeProc:
+        def wait(self, timeout=None):
+            return 0
+
+        def poll(self):
+            return 0
+
+    def _fake_popen(cmd, stdout=None, stderr=None):
+        captured["cmd"] = cmd
+        return _FakeProc()
+
+    monkeypatch.setattr(mt_jobs.subprocess, "Popen", _fake_popen)
+    res = mt_jobs.start_tracking_job("track", "ShotJ", frame_start=1, frame_end=5, blend_filepath=str(blend_file))
+    assert res["success"] is True
+    assert "--disable-autoexec" in captured["cmd"]
+    assert captured["cmd"].index("--disable-autoexec") < captured["cmd"].index(str(blend_file.resolve()))
+    worker_src = mt_jobs._worker_script()
+    assert "clip_user.frame_current" in worker_src
+    assert "scene_to_clip_frame" in worker_src
+
+
+def test_mask_feather_and_keyframe_operator_errors_and_restoration(monkeypatch):
+    fake = _install_fake_bpy(monkeypatch)
+    assert mask_ops.create_mask("M1")["success"] is True
+    assert mask_ops.create_mask_layer("M1", "L1")["success"] is True
+    assert (
+        mask_ops.create_mask_spline("M1", "L1", points=[{"co": [0.1, 0.1]}, {"co": [0.5, 0.1]}, {"co": [0.3, 0.5]}])[
+            "success"
+        ]
+        is True
+    )
+    assert (
+        mask_ops.create_mask_spline("M1", "L1", points=[{"co": [0.6, 0.6]}, {"co": [0.9, 0.6]}, {"co": [0.7, 0.9]}])[
+            "success"
+        ]
+        is True
+    )
+    mask = fake.data.masks["M1"]
+    sp0 = mask.layers["L1"].splines[0]
+    sp0.points[0].select_control_point = False
+    sp0.points[1].select_control_point = True
+    sp0.points[2].select_control_point = False
+
+    class _FakeSpace:
+        def __init__(self):
+            self.mask = None
+            self.mode = "VIEW"
+
+    space = _FakeSpace()
+    view2d_state = {"val": (math.nan, math.nan)}
+    region = types.SimpleNamespace(
+        type="WINDOW",
+        view2d=types.SimpleNamespace(region_to_view=lambda x, y: view2d_state["val"]),
+    )
+    area = types.SimpleNamespace(type="IMAGE_EDITOR", spaces=types.SimpleNamespace(active=space), regions=[region])
+    screen = types.SimpleNamespace(areas=[area])
+    fake.context.window = types.SimpleNamespace(screen=screen)
+
+    class _Override:
+        def __init__(self, **kwargs):
+            self._kwargs = kwargs
+            self._prev = None
+
+        def __enter__(self):
+            self._prev = fake.context.region
+            fake.context.region = self._kwargs.get("region")
+            return self
+
+        def __exit__(self, *exc):
+            fake.context.region = self._prev
+            return False
+
+    fake.context.temp_override = lambda **kwargs: _Override(**kwargs)
+    fake.ops = types.SimpleNamespace(
+        mask=types.SimpleNamespace(
+            add_feather_vertex=lambda location: {"CANCELLED"},
+            feather_weight_clear=lambda: {"CANCELLED"},
+            shape_key_insert=lambda: {"CANCELLED"},
+        )
+    )
+
+    # Uninitialized view2d fails atomically without mutating weight.
+    sp0.points[0].weight = 0.8
+    uninit = mask_ops.set_mask_feather("M1", "L1", 0, 0, weight=0.4, add_feather_point=[0.2, 0.2])
+    assert uninit["success"] is False and uninit["context"]["code"] == "FEATHER_VIEW_UNAVAILABLE"
+    assert sp0.points[0].weight == 0.8
+
+    # With finite view2d, CANCELLED from add_feather_vertex is surfaced as an error.
+    view2d_state["val"] = (0.0, 0.0)
+    cancelled = mask_ops.set_mask_feather("M1", "L1", 0, 0, add_feather_point=[0.2, 0.2])
+    assert cancelled["success"] is False and cancelled["context"]["code"] == "MASK_OPERATOR_FAILED"
+
+    # clear_feather restores select_control_point even when operator cancels.
+    clr_err = mask_ops.set_mask_feather("M1", "L1", 0, 0, clear_feather=True)
+    assert clr_err["success"] is False and clr_err["context"]["code"] == "MASK_OPERATOR_FAILED"
+    assert [p.select_control_point for p in sp0.points] == [False, True, False]
+
+    # keyframe_mask restores scene frame and surfaces CANCELLED from shape_key_insert.
+    fake.context.scene.frame_current = 7
+    kf_err = mask_ops.keyframe_mask("M1", frame=3, layer_name="L1", shape_key=True, spline_index=1)
+    assert kf_err["success"] is False and kf_err["context"]["code"] == "MASK_OPERATOR_FAILED"
+    assert fake.context.scene.frame_current == 7
+    assert [p.select_control_point for p in sp0.points] == [False, True, False]
+
+    # When shape_key_insert finishes without spline_index, all splines are targeted.
+    fake.ops.mask.shape_key_insert = lambda: {"FINISHED"}
+    kf_ok = mask_ops.keyframe_mask("M1", frame=4, layer_name="L1", shape_key=True)
+    assert kf_ok["success"] is True
+    assert kf_ok["context"]["inserted_shape_key"] is True
+    assert kf_ok["context"]["keyframed_spline_count"] == 2
+    assert fake.context.scene.frame_current == 7

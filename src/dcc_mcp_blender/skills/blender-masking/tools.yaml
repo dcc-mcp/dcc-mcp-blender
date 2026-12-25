@@ -296,7 +296,7 @@ tools:
       open_world_hint: false
 
   - name: set_mask_feather
-    description: "Set feather weight, add a feather contour vertex, or clear feather weights on a mask point."
+    description: "Set feather weight, add a feather contour vertex (requires initialized IMAGE_EDITOR view2d), or clear feather weights on a mask point."
     source_file: scripts/set_mask_feather.py
     execution: sync
     affinity: main
@@ -373,6 +373,7 @@ tools:
         layer_name: {type: string, minLength: 1}
         alpha: {type: number, minimum: 0, maximum: 1}
         shape_key: {type: boolean, default: false}
+        spline_index: {type: integer, minimum: 0}
     output_schema: *mask_result_schema
     read_only: false
     destructive: false

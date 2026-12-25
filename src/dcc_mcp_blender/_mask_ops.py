@@ -225,12 +225,12 @@ def _mask_summary(mask: Any, *, include_points: bool = True) -> Dict[str, Any]:
 
 @contextmanager
 def _mask_editor_context(bpy: Any, mask: Any, layer: Optional[Any] = None, spline: Optional[Any] = None):
-    """Temporarily switch one screen area to ``IMAGE_EDITOR`` in ``MASK`` mode."""
+    """Temporarily ensure an ``IMAGE_EDITOR`` area in ``MASK`` mode."""
     window = getattr(bpy.context, "window", None)
     if window is None or getattr(window, "screen", None) is None or not window.screen.areas:
         raise RuntimeError("No Blender window/screen area is available for IMAGE_EDITOR mask operator context")
     screen = window.screen
-    area = screen.areas[0]
+    area = next((a for a in screen.areas if a.type == "IMAGE_EDITOR"), screen.areas[0])
     old_type = area.type
     old_mask = None
     old_mode = None
@@ -243,7 +243,8 @@ def _mask_editor_context(bpy: Any, mask: Any, layer: Optional[Any] = None, splin
                 candidate.select = False
         if spline is not None and hasattr(layer.splines, "active"):
             layer.splines.active = spline
-    area.type = "IMAGE_EDITOR"
+    if old_type != "IMAGE_EDITOR":
+        area.type = "IMAGE_EDITOR"
     try:
         space = area.spaces.active
         old_mask = getattr(space, "mask", None)
@@ -263,7 +264,19 @@ def _mask_editor_context(bpy: Any, mask: Any, layer: Optional[Any] = None, splin
                 space.mask = old_mask
         except Exception:
             pass
-        area.type = old_type
+        if area.type != old_type:
+            area.type = old_type
+
+
+def _view2d_ready(region: Any) -> bool:
+    view2d = getattr(region, "view2d", None)
+    if view2d is None:
+        return False
+    try:
+        vx, vy = view2d.region_to_view(0, 0)
+        return math.isfinite(float(vx)) and math.isfinite(float(vy))
+    except Exception:
+        return False
 
 
 def create_mask(
@@ -723,16 +736,45 @@ def set_mask_feather(
         if p_err is not None:
             return p_err
 
-        if clear_feather:
-            for pt in spline.points:
-                pt.select_control_point = pt == point
-            with _mask_editor_context(bpy, mask, layer, spline):
-                bpy.ops.mask.feather_weight_clear()
-        if weight is not None:
-            point.weight = float(weight)
         if fp_xy is not None:
             with _mask_editor_context(bpy, mask, layer, spline):
-                bpy.ops.mask.add_feather_vertex(location=fp_xy)
+                if not _view2d_ready(getattr(bpy.context, "region", None)):
+                    return _fail(
+                        "FEATHER_VIEW_UNAVAILABLE",
+                        "Adding feather contour vertices requires an initialized IMAGE_EDITOR view2d "
+                        "(unavailable in headless background mode on the default screen)",
+                    )
+                before_total = sum(len(getattr(pt, "feather_points", ())) for pt in spline.points)
+                add_res = bpy.ops.mask.add_feather_vertex(location=fp_xy)
+                after_total = sum(len(getattr(pt, "feather_points", ())) for pt in spline.points)
+            if "FINISHED" not in add_res or after_total <= before_total:
+                return _fail(
+                    "MASK_OPERATOR_FAILED",
+                    "bpy.ops.mask.add_feather_vertex failed to add a feather vertex",
+                    operator_result=sorted(str(r) for r in add_res),
+                    feather_points_before=before_total,
+                    feather_points_after=after_total,
+                )
+
+        if clear_feather:
+            saved_pt_sel = [bool(getattr(pt, "select_control_point", False)) for pt in spline.points]
+            try:
+                for pt in spline.points:
+                    pt.select_control_point = pt == point
+                with _mask_editor_context(bpy, mask, layer, spline):
+                    clear_res = bpy.ops.mask.feather_weight_clear()
+            finally:
+                for pt, was_sel in zip(spline.points, saved_pt_sel):
+                    pt.select_control_point = was_sel
+            if "FINISHED" not in clear_res:
+                return _fail(
+                    "MASK_OPERATOR_FAILED",
+                    "bpy.ops.mask.feather_weight_clear did not finish",
+                    operator_result=sorted(str(r) for r in clear_res),
+                )
+
+        if weight is not None:
+            point.weight = float(weight)
 
         return skill_success(
             "Updated feather on '{}:{}:{}[{}]'".format(mask.name, layer.name, spline_index, point_index),
@@ -859,6 +901,7 @@ def keyframe_mask(
     layer_name: Optional[str] = None,
     alpha: Optional[float] = None,
     shape_key: bool = False,
+    spline_index: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Insert a mask layer alpha keyframe and/or spline shape keyframe at ``frame``."""
     try:
@@ -868,6 +911,8 @@ def keyframe_mask(
             return _fail("INVALID_ALPHA", "alpha must be a finite number in [0, 1]")
         if not isinstance(shape_key, bool):
             return _fail("INVALID_FLAG", "shape_key must be a boolean")
+        if spline_index is not None and not _is_strict_int(spline_index):
+            return _fail("INVALID_SPLINE_INDEX", "spline_index must be an integer")
         if alpha is None and not shape_key:
             return _fail("NOTHING_TO_KEYFRAME", "Specify alpha and/or set shape_key=True")
 
@@ -886,30 +931,62 @@ def keyframe_mask(
         else:
             return _fail("MASK_LAYER_NOT_FOUND", "Mask '{}' has no layers to keyframe".format(mask.name))
 
+        target_indices: List[int] = []
+        active_spline = None
+        if shape_key:
+            if len(layer.splines) == 0:
+                return _fail("SPLINE_NOT_FOUND", "Layer '{}' has no spline for shape keyframe".format(layer.name))
+            if spline_index is not None:
+                target_spline, s_err = _spline_by_index(layer, spline_index)
+                if s_err is not None:
+                    return s_err
+                target_indices = [int(spline_index)]
+                active_spline = target_spline
+            else:
+                target_indices = list(range(len(layer.splines)))
+                active_spline = layer.splines[0]
+
         f = int(frame)
         inserted_alpha = False
         inserted_shape_key = False
-        bpy.context.scene.frame_set(f)
+        scene = bpy.context.scene
+        saved_frame = int(getattr(scene, "frame_current", f))
+        try:
+            scene.frame_set(f)
 
-        if alpha is not None:
-            layer.alpha = float(alpha)
-            layer.keyframe_insert(data_path="alpha", frame=f)
-            inserted_alpha = True
+            if alpha is not None:
+                layer.alpha = float(alpha)
+                layer.keyframe_insert(data_path="alpha", frame=f)
+                inserted_alpha = True
 
-        if shape_key:
-            active_spline = layer.splines[0] if len(layer.splines) > 0 else None
-            if active_spline is None:
-                return _fail("SPLINE_NOT_FOUND", "Layer '{}' has no spline for shape keyframe".format(layer.name))
-            saved_pt_sel = [bool(getattr(pt, "select_control_point", False)) for pt in active_spline.points]
-            try:
-                for pt in active_spline.points:
-                    pt.select_control_point = True
-                with _mask_editor_context(bpy, mask, layer, active_spline):
-                    res = bpy.ops.mask.shape_key_insert()
-                    inserted_shape_key = "FINISHED" in res
-            finally:
-                for pt, was_sel in zip(active_spline.points, saved_pt_sel):
-                    pt.select_control_point = was_sel
+            if shape_key:
+                saved_active = getattr(layer.splines, "active", None)
+                saved_sel_by_spline = [
+                    [bool(getattr(pt, "select_control_point", False)) for pt in sp.points] for sp in layer.splines
+                ]
+                try:
+                    target_index_set = set(target_indices)
+                    for sp_idx, sp in enumerate(layer.splines):
+                        selected = sp_idx in target_index_set
+                        for pt in sp.points:
+                            pt.select_control_point = selected
+                    with _mask_editor_context(bpy, mask, layer, active_spline):
+                        res = bpy.ops.mask.shape_key_insert()
+                finally:
+                    for sp, saved_sel in zip(layer.splines, saved_sel_by_spline):
+                        for pt, was_sel in zip(sp.points, saved_sel):
+                            pt.select_control_point = was_sel
+                    if hasattr(layer.splines, "active"):
+                        layer.splines.active = saved_active
+                if "FINISHED" not in res:
+                    return _fail(
+                        "MASK_OPERATOR_FAILED",
+                        "bpy.ops.mask.shape_key_insert did not finish",
+                        operator_result=sorted(str(r) for r in res),
+                    )
+                inserted_shape_key = True
+        finally:
+            scene.frame_set(saved_frame)
 
         return skill_success(
             "Keyframed mask '{}:{}' at frame {}".format(mask.name, layer.name, f),
@@ -918,6 +995,7 @@ def keyframe_mask(
             frame=f,
             inserted_alpha=inserted_alpha,
             inserted_shape_key=inserted_shape_key,
+            keyframed_spline_count=len(target_indices),
             animation=_mask_animation_summary(mask),
         )
     except Exception as exc:

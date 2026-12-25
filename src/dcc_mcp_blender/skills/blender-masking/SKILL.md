@@ -48,9 +48,11 @@ rather than active UI selection.
    `remove_mask_layer`, `create_mask_spline`, and `update_mask_spline_point`
    configure blend modes, falloff, fill solvers, coordinates, and handles.
 3. **Feathering and parenting**: `set_mask_feather` updates feather weights,
-   adds feather contour vertices, or clears feather weights via a scoped
-   `IMAGE_EDITOR` context. `set_mask_parent` binds a point or whole spline to a
-   movie clip `POINT_TRACK` or `PLANE_TRACK` (or clears parenting).
+   adds feather contour vertices (requires an initialized `IMAGE_EDITOR`
+   `view2d`; returns `FEATHER_VIEW_UNAVAILABLE` in headless mode on the default
+   screen), or clears feather weights via a scoped `IMAGE_EDITOR` context.
+   `set_mask_parent` binds a point or whole spline to a movie clip
+   `POINT_TRACK` or `PLANE_TRACK` (or clears parenting).
 4. **Animation**: `keyframe_mask` inserts layer `alpha` keyframes and/or mask
    spline shape keyframes (`bpy.ops.mask.shape_key_insert`) at an explicit
-   frame.
+   frame, targeting all splines in the layer or an explicit `spline_index`.

@@ -155,16 +155,95 @@ def test_masking_layers_splines_feather_parenting_and_animation(tmp_path):
     )
     assert spline["success"] and spline["context"]["spline"]["point_count"] == 3, spline
 
-    feather = mask_ops.set_mask_feather("RotoMask", "Subject", 0, 0, weight=0.4, add_feather_point=[0.25, 0.25])
+    feather = mask_ops.set_mask_feather("RotoMask", "Subject", 0, 0, weight=0.4)
     assert feather["success"] and feather["context"]["point"]["weight"] == 0.4, feather
+
+    # Adding feather contour vertices requires an initialized IMAGE_EDITOR view2d;
+    # in headless mode it must fail cleanly rather than silently returning success.
+    feather_pt = mask_ops.set_mask_feather("RotoMask", "Subject", 0, 0, add_feather_point=[0.25, 0.25])
+    if feather_pt["success"]:
+        assert feather_pt["context"]["point"]["feather_count"] > 0, feather_pt
+    else:
+        assert feather_pt["context"]["code"] in ("FEATHER_VIEW_UNAVAILABLE", "MASK_OPERATOR_FAILED"), feather_pt
 
     parented = mask_ops.set_mask_parent("RotoMask", "Subject", 0, clip_name="MaskPlate", track_name="Anchor")
     assert parented["success"] and parented["context"]["updated_points"] == 3, parented
 
+    bpy.context.scene.frame_set(2)
     k1 = mask_ops.keyframe_mask("RotoMask", frame=1, layer_name="Subject", alpha=0.9, shape_key=True)
     assert k1["success"] and k1["context"]["inserted_alpha"] and k1["context"]["inserted_shape_key"], k1
+    assert int(bpy.context.scene.frame_current) == 2
     k2 = mask_ops.keyframe_mask("RotoMask", frame=4, layer_name="Subject", alpha=0.2, shape_key=True)
     assert k2["success"] and k2["context"]["animation"]["has_animation"], k2
+    assert int(bpy.context.scene.frame_current) == 2
 
     info = mask_ops.inspect_mask("RotoMask")
     assert info["success"] and info["context"]["mask"]["layers"][0]["splines"][0]["parented_point_count"] == 3
+
+
+def test_motion_tracking_backward_from_single_marker_detect_non_first_and_frame_start(tmp_path):
+    _clear_clips_and_masks()
+    first_frame = _make_moving_dot_sequence(tmp_path / "seq_p0", count=6)
+
+    # 1. Backward tracking starting ONLY from a frame-5 marker must track 2..5
+    # and never write an unmuted marker at frame 1.
+    loaded = mt_ops.load_movie_clip(first_frame, clip_name="BackOnly")
+    assert loaded["success"], loaded
+    cx5 = (16 + 4 * 4) / 64.0
+    assert mt_ops.add_tracking_track("BackOnly", "Dot5", 5, [cx5, 32.0 / 64.0])["success"]
+    back = mt_ops.track_markers_bounded("BackOnly", 2, 5, direction="backward", track_names=["Dot5"])
+    assert back["success"], back
+    markers = mt_ops.list_tracking_tracks("BackOnly", include_markers=True)["context"]["tracks"][0]["markers"]
+    assert [m["frame"] for m in markers] == [2, 3, 4, 5], markers
+    assert all(not m["mute"] for m in markers), markers
+
+    # 2. detect_tracking_features on a non-first frame must place markers at that frame.
+    det = mt_ops.detect_tracking_features("BackOnly", frame=4, margin=4, threshold=0.1, min_distance=8)
+    assert det["success"] and det["context"]["added_tracks"] > 0, det
+    tracks = mt_ops.list_tracking_tracks("BackOnly", include_markers=True)["context"]["tracks"]
+    new_frames = {m["frame"] for t in tracks if t["name"] != "Dot5" for m in t["markers"]}
+    assert new_frames == {4}, new_frames
+
+    # 3. frame_start=101 load + detect + bounded track must use clip-local frames without crashing.
+    loaded_offset = mt_ops.load_movie_clip(first_frame, clip_name="Offset101", frame_start=101)
+    assert loaded_offset["success"], loaded_offset
+    assert loaded_offset["context"]["clip"]["frame_start"] == 101
+    assert loaded_offset["context"]["clip"]["frame_end"] == 106
+
+    det_off = mt_ops.detect_tracking_features("Offset101", frame=101, margin=4, threshold=0.1, min_distance=8)
+    assert det_off["success"] and det_off["context"]["added_tracks"] > 0, det_off
+    det_tracks = mt_ops.list_tracking_tracks("Offset101", include_markers=True)["context"]["tracks"]
+    det_frames = {m["frame"] for t in det_tracks for m in t["markers"]}
+    assert det_frames == {101}, det_frames
+
+    assert mt_ops.add_tracking_track("Offset101", "Dot101", 101, [16.0 / 64.0, 32.0 / 64.0])["success"]
+    tr_off = mt_ops.track_markers_bounded("Offset101", 101, 104, direction="forward", track_names=["Dot101"])
+    assert tr_off["success"], tr_off
+    dot101 = next(
+        t
+        for t in mt_ops.list_tracking_tracks("Offset101", include_markers=True)["context"]["tracks"]
+        if t["name"] == "Dot101"
+    )
+    assert [m["frame"] for m in dot101["markers"]] == [101, 102, 103, 104], dot101["markers"]
+
+    # Detached worker job with frame_start=101 must also succeed cleanly.
+    job = mt_jobs.start_tracking_job(
+        "track",
+        "Offset101",
+        frame_start=101,
+        frame_end=105,
+        direction="forward",
+        track_names=["Dot101"],
+    )
+    assert job["success"], job
+    job_id = job["context"]["job"]["job_id"]
+    deadline = time.monotonic() + 60.0
+    job_state = None
+    while time.monotonic() < deadline:
+        status = mt_jobs.get_tracking_job(job_id)
+        assert status["success"], status
+        job_state = status["context"]["job"]
+        if job_state["state"] not in ("running", "cancelling"):
+            break
+        time.sleep(0.25)
+    assert job_state is not None and job_state["state"] == "succeeded", job_state

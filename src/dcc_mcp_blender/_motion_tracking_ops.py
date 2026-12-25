@@ -119,6 +119,7 @@ def detect_missing_sequence_frames(
     frame_duration: int,
     *,
     source_type: str = "SEQUENCE",
+    frame_offset: int = 0,
 ) -> Dict[str, Any]:
     """Scan disk for missing frames in an image sequence or missing movie file.
 
@@ -153,7 +154,7 @@ def detect_missing_sequence_frames(
 
     prefix, digits, suffix = match.groups()
     width = len(digits)
-    first_index = int(digits)
+    first_index = int(digits) + int(frame_offset)
     parent = path.parent
     total = max(0, int(frame_duration))
     # Cap check length so pathological metadata cannot stall a read-only call.
@@ -165,8 +166,9 @@ def detect_missing_sequence_frames(
         candidate = parent / "{}{:0{}d}{}".format(prefix, seq_idx, width, suffix)
         if not candidate.is_file():
             missing.append(clip_frame)
+    first_candidate = parent / "{}{:0{}d}{}".format(prefix, first_index, width, suffix) if check_limit > 0 else path
     return {
-        "source_exists": path.is_file(),
+        "source_exists": first_candidate.is_file(),
         "missing_frames": missing,
         "missing_frame_count": len(missing),
         "checked_frames": check_limit,
@@ -179,6 +181,49 @@ def _clip_frame_bounds(clip: Any) -> Tuple[int, int]:
     if duration <= 0:
         return start, start
     return start, start + duration - 1
+
+
+def _scene_to_clip_frame(clip: Any, scene_frame: int) -> int:
+    """Convert a global scene frame to Blender's 1-based clip-local frame.
+
+    Blender stores ``MovieTrackingMarker.frame``, ``keyframe_a/b``, and
+    ``anchor_frame`` in clip-local space relative to ``clip.frame_start``
+    (``frame_offset`` only shifts which footage file index is loaded).
+    """
+    return int(scene_frame) - int(getattr(clip, "frame_start", 1)) + 1
+
+
+def _clip_to_scene_frame(clip: Any, clip_frame: int) -> int:
+    """Convert a 1-based clip-local frame to the global scene frame."""
+    return int(clip_frame) + int(getattr(clip, "frame_start", 1)) - 1
+
+
+def _validate_solve_preconditions(clip: Any, obj: Any) -> Optional[Dict[str, Any]]:
+    settings = getattr(clip.tracking, "settings", None)
+    use_tripod = bool(getattr(settings, "use_tripod_solver", False))
+    use_auto_kf = bool(getattr(settings, "use_keyframe_selection", False))
+    if len(obj.tracks) < 8 and not use_tripod:
+        return _fail(
+            "INSUFFICIENT_TRACKS",
+            "Camera/object solve requires at least 8 tracks (or tripod solver); found {}".format(len(obj.tracks)),
+            track_count=len(obj.tracks),
+        )
+    if not use_tripod and not use_auto_kf:
+        duration = max(0, int(getattr(clip, "frame_duration", 0)))
+        local_ka = int(getattr(obj, "keyframe_a", 1))
+        local_kb = int(getattr(obj, "keyframe_b", 1))
+        if local_ka < 1 or local_kb < 1 or local_ka > duration or local_kb > duration or local_ka == local_kb:
+            clip_start, clip_end = _clip_frame_bounds(clip)
+            return _fail(
+                "INVALID_SOLVER_KEYFRAMES",
+                "Solver keyframes ({}, {}) must be distinct frames within [{}, {}]".format(
+                    _clip_to_scene_frame(clip, local_ka),
+                    _clip_to_scene_frame(clip, local_kb),
+                    clip_start,
+                    clip_end,
+                ),
+            )
+    return None
 
 
 def validate_frame_range(
@@ -264,10 +309,12 @@ def _find_track(obj: Any, track_name: Any) -> Tuple[Optional[Any], Optional[Dict
     return track, None
 
 
-def _marker_to_dict(marker: Any) -> Dict[str, Any]:
+def _marker_to_dict(marker: Any, clip: Optional[Any] = None) -> Dict[str, Any]:
     co = getattr(marker, "co", (0.0, 0.0))
+    raw_frame = int(marker.frame)
+    scene_frame = _clip_to_scene_frame(clip, raw_frame) if clip is not None else raw_frame
     return {
-        "frame": int(marker.frame),
+        "frame": scene_frame,
         "co": [round(float(co[0]), 6), round(float(co[1]), 6)],
         "mute": bool(getattr(marker, "mute", False)),
         "is_keyed": bool(getattr(marker, "is_keyed", False)),
@@ -277,17 +324,22 @@ def _marker_to_dict(marker: Any) -> Dict[str, Any]:
 def _track_to_dict(
     track: Any,
     *,
+    clip: Optional[Any] = None,
     include_markers: bool = False,
     frame_start: Optional[int] = None,
     frame_end: Optional[int] = None,
 ) -> Dict[str, Any]:
     markers = list(getattr(track, "markers", ()))
+
+    def _to_scene(m: Any) -> int:
+        return _clip_to_scene_frame(clip, int(m.frame)) if clip is not None else int(m.frame)
+
     filtered = [
         m
         for m in markers
-        if (frame_start is None or int(m.frame) >= frame_start) and (frame_end is None or int(m.frame) <= frame_end)
+        if (frame_start is None or _to_scene(m) >= frame_start) and (frame_end is None or _to_scene(m) <= frame_end)
     ]
-    frames = [int(m.frame) for m in markers]
+    frames = [_to_scene(m) for m in markers]
     muted_count = sum(1 for m in markers if getattr(m, "mute", False))
     keyed_count = sum(1 for m in markers if getattr(m, "is_keyed", False))
     has_bundle = bool(getattr(track, "has_bundle", False))
@@ -312,7 +364,7 @@ def _track_to_dict(
         "last_frame": max(frames) if frames else None,
     }
     if include_markers:
-        data["markers"] = [_marker_to_dict(m) for m in sorted(filtered, key=lambda mk: int(mk.frame))]
+        data["markers"] = [_marker_to_dict(m, clip=clip) for m in sorted(filtered, key=_to_scene)]
     return data
 
 
@@ -372,14 +424,16 @@ def _reconstruction_summary(recon: Any) -> Dict[str, Any]:
     }
 
 
-def _stabilization_summary(stab: Any) -> Dict[str, Any]:
+def _stabilization_summary(stab: Any, clip: Optional[Any] = None) -> Dict[str, Any]:
     target_pos = getattr(stab, "target_position", (0.0, 0.0))
+    raw_anchor = int(getattr(stab, "anchor_frame", 1))
+    anchor_frame = _clip_to_scene_frame(clip, raw_anchor) if clip is not None else raw_anchor
     return {
         "use_2d_stabilization": bool(getattr(stab, "use_2d_stabilization", False)),
         "use_autoscale": bool(getattr(stab, "use_autoscale", False)),
         "use_stabilize_rotation": bool(getattr(stab, "use_stabilize_rotation", False)),
         "use_stabilize_scale": bool(getattr(stab, "use_stabilize_scale", False)),
-        "anchor_frame": int(getattr(stab, "anchor_frame", 1)),
+        "anchor_frame": anchor_frame,
         "filter_type": str(getattr(stab, "filter_type", "BILINEAR")),
         "influence_location": round(float(getattr(stab, "influence_location", 1.0)), 6),
         "influence_rotation": round(float(getattr(stab, "influence_rotation", 1.0)), 6),
@@ -438,11 +492,13 @@ def _clip_summary(
     raw_path = str(getattr(clip, "filepath", ""))
     resolved = _resolve_clip_path(raw_path, _clip_base_dir(bpy))
     source_type = str(getattr(clip, "source", "MOVIE"))
+    frame_offset = int(getattr(clip, "frame_offset", 0))
     missing_info = detect_missing_sequence_frames(
         resolved,
         clip_start,
         int(getattr(clip, "frame_duration", 0)),
         source_type=source_type,
+        frame_offset=frame_offset,
     )
     size = getattr(clip, "size", (0, 0))
     data: Dict[str, Any] = {
@@ -454,7 +510,7 @@ def _clip_summary(
         "frame_start": clip_start,
         "frame_end": clip_end,
         "frame_duration": int(getattr(clip, "frame_duration", 0)),
-        "frame_offset": int(getattr(clip, "frame_offset", 0)),
+        "frame_offset": frame_offset,
         "fps": round(float(getattr(clip, "fps", 0.0)), 6),
         "is_missing": bool(getattr(clip, "is_missing", False)) or not missing_info["source_exists"],
         "missing_frames": missing_info["missing_frames"],
@@ -463,14 +519,14 @@ def _clip_summary(
         "camera": _camera_summary(clip.tracking.camera),
         "settings": _settings_summary(clip.tracking.settings),
         "reconstruction": _reconstruction_summary(clip.tracking.reconstruction),
-        "stabilization": _stabilization_summary(clip.tracking.stabilization),
+        "stabilization": _stabilization_summary(clip.tracking.stabilization, clip=clip),
         "tracking_objects": [
             {
                 "name": obj.name,
                 "is_camera": bool(getattr(obj, "is_camera", False)),
                 "scale": round(float(getattr(obj, "scale", 1.0)), 6),
-                "keyframe_a": int(getattr(obj, "keyframe_a", 1)),
-                "keyframe_b": int(getattr(obj, "keyframe_b", 1)),
+                "keyframe_a": _clip_to_scene_frame(clip, int(getattr(obj, "keyframe_a", 1))),
+                "keyframe_b": _clip_to_scene_frame(clip, int(getattr(obj, "keyframe_b", 1))),
                 "track_count": len(obj.tracks),
                 "reconstruction": _reconstruction_summary(obj.reconstruction),
             }
@@ -482,7 +538,13 @@ def _clip_summary(
         tracks_by_obj: Dict[str, List[Dict[str, Any]]] = {}
         for obj in clip.tracking.objects:
             tracks_by_obj[obj.name] = [
-                _track_to_dict(t, include_markers=include_markers, frame_start=frame_start, frame_end=frame_end)
+                _track_to_dict(
+                    t,
+                    clip=clip,
+                    include_markers=include_markers,
+                    frame_start=frame_start,
+                    frame_end=frame_end,
+                )
                 for t in sorted(obj.tracks, key=lambda tr: tr.name)
             ]
         data["tracks_by_object"] = tracks_by_obj
@@ -490,37 +552,49 @@ def _clip_summary(
 
 
 @contextmanager
-def _clip_editor_context(bpy: Any, clip: Any, *, mode: str = "TRACKING"):
-    """Temporarily switch one screen area to ``CLIP_EDITOR`` for operator polling."""
+def _clip_editor_context(bpy: Any, clip: Any, *, mode: str = "TRACKING", frame: Optional[int] = None):
+    """Temporarily ensure a ``CLIP_EDITOR`` area synced to ``clip`` and ``frame``."""
     window = getattr(bpy.context, "window", None)
     if window is None or getattr(window, "screen", None) is None or not window.screen.areas:
         raise RuntimeError("No Blender window/screen area is available for CLIP_EDITOR operator context")
     screen = window.screen
-    area = screen.areas[0]
+    area = next((a for a in screen.areas if a.type == "CLIP_EDITOR"), screen.areas[0])
     old_type = area.type
     old_clip = None
     old_mode = None
-    area.type = "CLIP_EDITOR"
+    old_clip_frame = None
+    if old_type != "CLIP_EDITOR":
+        area.type = "CLIP_EDITOR"
     try:
         space = area.spaces.active
         old_clip = getattr(space, "clip", None)
         old_mode = getattr(space, "mode", None)
+        clip_user = getattr(space, "clip_user", None)
+        if clip_user is not None and hasattr(clip_user, "frame_current"):
+            old_clip_frame = int(clip_user.frame_current)
         space.clip = clip
         if hasattr(space, "mode"):
             space.mode = mode
+        if clip_user is not None and hasattr(clip_user, "frame_current"):
+            target_frame = int(frame) if frame is not None else int(bpy.context.scene.frame_current)
+            clip_user.frame_current = target_frame
         region = next((r for r in area.regions if r.type == "WINDOW"), area.regions[-1])
         with bpy.context.temp_override(window=window, screen=screen, area=area, region=region, space_data=space):
             yield space
     finally:
         try:
             space = area.spaces.active
+            clip_user = getattr(space, "clip_user", None)
+            if clip_user is not None and old_clip_frame is not None and hasattr(clip_user, "frame_current"):
+                clip_user.frame_current = old_clip_frame
             if hasattr(space, "mode") and old_mode is not None:
                 space.mode = old_mode
             if hasattr(space, "clip"):
                 space.clip = old_clip
         except Exception:
             pass
-        area.type = old_type
+        if area.type != old_type:
+            area.type = old_type
 
 
 def _set_active_tracking_object(clip: Any, obj: Any) -> None:
@@ -703,10 +777,11 @@ def add_tracking_track(
         if track_name in obj.tracks:
             return _fail("TRACK_EXISTS", "Track '{}' already exists on '{}'".format(track_name, obj.name))
 
-        track = obj.tracks.new(name=track_name, frame=f)
-        marker = track.markers.find_frame(f, exact=True)
+        local_f = _scene_to_clip_frame(clip, f)
+        track = obj.tracks.new(name=track_name, frame=local_f)
+        marker = track.markers.find_frame(local_f, exact=True)
         if marker is None:
-            marker = track.markers.insert_frame(f, co=xy)
+            marker = track.markers.insert_frame(local_f, co=xy)
         else:
             marker.co = xy
         marker.is_keyed = True
@@ -716,19 +791,23 @@ def add_tracking_track(
             track.pattern_match = pattern_match
         if weight is not None:
             track.weight = float(weight)
+        width = max(1.0, float(clip.size[0]))
+        height = max(1.0, float(clip.size[1]))
         if pattern_size is not None:
-            half = float(pattern_size) / max(1.0, float(clip.size[0])) * 0.5
-            marker.pattern_corners = ((-half, -half), (half, -half), (half, half), (-half, half))
+            half_x = float(pattern_size) / width * 0.5
+            half_y = float(pattern_size) / height * 0.5
+            marker.pattern_corners = ((-half_x, -half_y), (half_x, -half_y), (half_x, half_y), (-half_x, half_y))
         if search_size is not None:
-            half_s = float(search_size) / max(1.0, float(clip.size[0])) * 0.5
-            marker.search_min = (-half_s, -half_s)
-            marker.search_max = (half_s, half_s)
+            half_sx = float(search_size) / width * 0.5
+            half_sy = float(search_size) / height * 0.5
+            marker.search_min = (-half_sx, -half_sy)
+            marker.search_max = (half_sx, half_sy)
 
         return skill_success(
             "Created tracking track '{}' at frame {}".format(track.name, f),
             clip_name=clip.name,
             tracking_object=obj.name,
-            track=_track_to_dict(track, include_markers=True),
+            track=_track_to_dict(track, clip=clip, include_markers=True),
             counts=_clip_counts(clip),
         )
     except Exception as exc:
@@ -771,12 +850,13 @@ def set_tracking_marker(
         if f_err is not None:
             return f_err
 
-        marker = track.markers.find_frame(f, exact=True)
+        local_f = _scene_to_clip_frame(clip, f)
+        marker = track.markers.find_frame(local_f, exact=True)
         created = False
         if marker is None:
             if xy is None:
                 return _fail("INVALID_COORDINATE", "co is required when inserting a new marker at frame {}".format(f))
-            marker = track.markers.insert_frame(f, co=xy)
+            marker = track.markers.insert_frame(local_f, co=xy)
             created = True
         elif xy is not None:
             marker.co = xy
@@ -791,7 +871,7 @@ def set_tracking_marker(
             tracking_object=obj.name,
             track_name=track.name,
             created=created,
-            marker=_marker_to_dict(marker),
+            marker=_marker_to_dict(marker, clip=clip),
             counts=_clip_counts(clip),
         )
     except Exception as exc:
@@ -834,9 +914,11 @@ def mute_tracking_markers(
         else:
             lo, hi = clip_start, clip_end
 
+        local_lo = _scene_to_clip_frame(clip, lo)
+        local_hi = _scene_to_clip_frame(clip, hi)
         updated = 0
         for marker in track.markers:
-            if lo <= int(marker.frame) <= hi:
+            if local_lo <= int(marker.frame) <= local_hi:
                 marker.mute = mute
                 updated += 1
 
@@ -895,10 +977,11 @@ def delete_tracking_marker(
         f, f_err = _validate_single_frame(clip, frame)
         if f_err is not None:
             return f_err
-        marker = track.markers.find_frame(f, exact=True)
+        local_f = _scene_to_clip_frame(clip, f)
+        marker = track.markers.find_frame(local_f, exact=True)
         if marker is None:
             return _fail("MARKER_NOT_FOUND", "No marker on '{}' at frame {}".format(track.name, f), frame=f)
-        track.markers.delete_frame(f)
+        track.markers.delete_frame(local_f)
         return skill_success(
             "Deleted marker on '{}' at frame {}".format(track.name, f),
             clip_name=clip.name,
@@ -938,7 +1021,13 @@ def list_tracking_tracks(
                 return range_err
             frame_start, frame_end = validated
         tracks = [
-            _track_to_dict(t, include_markers=bool(include_markers), frame_start=frame_start, frame_end=frame_end)
+            _track_to_dict(
+                t,
+                clip=clip,
+                include_markers=bool(include_markers),
+                frame_start=frame_start,
+                frame_end=frame_end,
+            )
             for t in sorted(obj.tracks, key=lambda tr: tr.name)
         ]
         return skill_success(
@@ -1073,9 +1162,9 @@ def create_tracking_object(
         obj = clip.tracking.objects.new(name)
         obj.scale = float(scale)
         if keyframe_a is not None:
-            obj.keyframe_a = int(keyframe_a)
+            obj.keyframe_a = _scene_to_clip_frame(clip, int(keyframe_a))
         if keyframe_b is not None:
-            obj.keyframe_b = int(keyframe_b)
+            obj.keyframe_b = _scene_to_clip_frame(clip, int(keyframe_b))
         return skill_success(
             "Created tracking object '{}'".format(obj.name),
             clip_name=clip.name,
@@ -1083,8 +1172,8 @@ def create_tracking_object(
                 "name": obj.name,
                 "is_camera": bool(getattr(obj, "is_camera", False)),
                 "scale": round(float(obj.scale), 6),
-                "keyframe_a": int(obj.keyframe_a),
-                "keyframe_b": int(obj.keyframe_b),
+                "keyframe_a": _clip_to_scene_frame(clip, int(obj.keyframe_a)),
+                "keyframe_b": _clip_to_scene_frame(clip, int(obj.keyframe_b)),
             },
         )
     except Exception as exc:
@@ -1114,8 +1203,8 @@ def set_solver_keyframes(
         ka, kb = validated
         if ka == kb:
             return _fail("INVALID_FRAME_RANGE", "keyframe_a and keyframe_b must be distinct frames")
-        obj.keyframe_a = ka
-        obj.keyframe_b = kb
+        obj.keyframe_a = _scene_to_clip_frame(clip, ka)
+        obj.keyframe_b = _scene_to_clip_frame(clip, kb)
         return skill_success(
             "Set solver keyframes ({}, {}) on '{}:{}'".format(ka, kb, clip.name, obj.name),
             clip_name=clip.name,
@@ -1161,14 +1250,25 @@ def detect_tracking_features(
 
         before_count = len(obj.tracks)
         _set_active_tracking_object(clip, obj)
-        bpy.context.scene.frame_set(f)
-        with _clip_editor_context(bpy, clip):
-            bpy.ops.clip.detect_features(
-                placement=placement,
-                margin=int(margin),
-                threshold=float(threshold),
-                min_distance=int(min_distance),
-            )
+        scene = bpy.context.scene
+        saved_scene_frame = int(scene.frame_current)
+        try:
+            scene.frame_set(f)
+            with _clip_editor_context(bpy, clip, frame=f):
+                op_result = bpy.ops.clip.detect_features(
+                    placement=placement,
+                    margin=int(margin),
+                    threshold=float(threshold),
+                    min_distance=int(min_distance),
+                )
+            if "FINISHED" not in op_result:
+                return _fail(
+                    "TRACKING_OPERATOR_FAILED",
+                    "bpy.ops.clip.detect_features did not finish",
+                    operator_result=sorted(str(r) for r in op_result),
+                )
+        finally:
+            scene.frame_set(saved_scene_frame)
         after_count = len(obj.tracks)
         return skill_success(
             "Detected {} new feature(s) at frame {}".format(after_count - before_count, f),
@@ -1231,23 +1331,36 @@ def track_markers_bounded(
         saved_scene_start = int(scene.frame_start)
         saved_scene_end = int(scene.frame_end)
         saved_scene_frame = int(scene.frame_current)
+        local_lo = _scene_to_clip_frame(clip, lo)
+        local_hi = _scene_to_clip_frame(clip, hi)
         try:
             for t in obj.tracks:
                 t.select = t in selected_tracks
             _set_active_tracking_object(clip, obj)
             backwards = direction == "backward"
+            start_frame = hi if backwards else lo
             scene.frame_start = lo
             scene.frame_end = hi
-            scene.frame_set(hi if backwards else lo)
-            with _clip_editor_context(bpy, clip):
-                bpy.ops.clip.track_markers(backwards=backwards, sequence=True)
-            # Remove muted sentinel markers Blender inserts just outside [lo, hi]
-            # while leaving any pre-existing markers untouched.
+            scene.frame_set(start_frame)
+            with _clip_editor_context(bpy, clip, frame=start_frame):
+                op_result = bpy.ops.clip.track_markers(backwards=backwards, sequence=True)
+            if "FINISHED" not in op_result:
+                return _fail(
+                    "TRACKING_OPERATOR_FAILED",
+                    "bpy.ops.clip.track_markers did not finish",
+                    operator_result=sorted(str(r) for r in op_result),
+                )
+            # Remove muted sentinel markers Blender inserts just outside
+            # [local_lo, local_hi] while leaving pre-existing markers untouched.
             for t in selected_tracks:
                 prior = preexisting_frames[t.name]
                 for marker in list(t.markers):
                     frame_num = int(marker.frame)
-                    if (frame_num < lo or frame_num > hi) and frame_num not in prior and getattr(marker, "mute", False):
+                    if (
+                        (frame_num < local_lo or frame_num > local_hi)
+                        and frame_num not in prior
+                        and getattr(marker, "mute", False)
+                    ):
                         t.markers.delete_frame(frame_num)
             steps_completed = hi - lo
         finally:
@@ -1267,7 +1380,10 @@ def track_markers_bounded(
             frame_end=hi,
             steps_completed=steps_completed,
             tracked_names=[t.name for t in selected_tracks],
-            tracks=[_track_to_dict(t, include_markers=False, frame_start=lo, frame_end=hi) for t in selected_tracks],
+            tracks=[
+                _track_to_dict(t, clip=clip, include_markers=False, frame_start=lo, frame_end=hi)
+                for t in selected_tracks
+            ],
             counts=_clip_counts(clip),
         )
     except Exception as exc:
@@ -1290,26 +1406,21 @@ def solve_camera_motion(
         obj, obj_err = _tracking_object(clip, tracking_object)
         if obj_err is not None:
             return obj_err
-        if len(obj.tracks) < 8 and not getattr(clip.tracking.settings, "use_tripod_solver", False):
-            return _fail(
-                "INSUFFICIENT_TRACKS",
-                "Camera/object solve requires at least 8 tracks (or tripod solver); found {}".format(len(obj.tracks)),
-                track_count=len(obj.tracks),
-            )
-        clip_start, clip_end = _clip_frame_bounds(clip)
-        if obj.keyframe_a < clip_start or obj.keyframe_b > clip_end or obj.keyframe_a == obj.keyframe_b:
-            return _fail(
-                "INVALID_SOLVER_KEYFRAMES",
-                "Solver keyframes ({}, {}) must be distinct frames within [{}, {}]".format(
-                    obj.keyframe_a, obj.keyframe_b, clip_start, clip_end
-                ),
-            )
+        pre_err = _validate_solve_preconditions(clip, obj)
+        if pre_err is not None:
+            return pre_err
 
         _set_active_tracking_object(clip, obj)
         with _clip_editor_context(bpy, clip):
             if clear_existing:
                 bpy.ops.clip.clear_solution()
             result = bpy.ops.clip.solve_camera()
+            if "FINISHED" not in result:
+                return _fail(
+                    "SOLVE_FAILED",
+                    "bpy.ops.clip.solve_camera did not finish",
+                    operator_result=sorted(str(r) for r in result),
+                )
             if setup_scene and obj.reconstruction.is_valid:
                 bpy.ops.clip.setup_tracking_scene()
 
@@ -1424,7 +1535,7 @@ def configure_stabilization(
         if use_stabilize_scale is not None:
             stab.use_stabilize_scale = use_stabilize_scale
         if anchor_frame is not None:
-            stab.anchor_frame = int(anchor_frame)
+            stab.anchor_frame = _scene_to_clip_frame(clip, int(anchor_frame))
         if filter_type is not None:
             stab.filter_type = filter_type
         if influence_location is not None:
@@ -1467,7 +1578,7 @@ def configure_stabilization(
         return skill_success(
             "Updated 2D stabilization for '{}'".format(clip.name),
             clip_name=clip.name,
-            stabilization=_stabilization_summary(stab),
+            stabilization=_stabilization_summary(stab, clip=clip),
         )
     except Exception as exc:
         return skill_exception(exc, message="Failed to configure stabilization")
@@ -1484,7 +1595,7 @@ def get_stabilization_status(clip_name: str) -> Dict[str, Any]:
         return skill_success(
             "Read stabilization status for '{}'".format(clip.name),
             clip_name=clip.name,
-            stabilization=_stabilization_summary(clip.tracking.stabilization),
+            stabilization=_stabilization_summary(clip.tracking.stabilization, clip=clip),
         )
     except Exception as exc:
         return skill_exception(exc, message="Failed to inspect stabilization status")

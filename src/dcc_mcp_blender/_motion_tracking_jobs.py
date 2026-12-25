@@ -26,6 +26,7 @@ from dcc_mcp_blender._motion_tracking_ops import (
     _fail,
     _is_strict_int,
     _tracking_object,
+    _validate_solve_preconditions,
     validate_frame_range,
 )
 
@@ -82,18 +83,35 @@ def write_status(path, payload):
     tmp.replace(path)
 
 
-def clip_editor_context(clip):
+def clip_editor_context(clip, frame=None):
     win = bpy.context.window
     screen = win.screen
-    area = screen.areas[0]
+    area = next((a for a in screen.areas if a.type == "CLIP_EDITOR"), screen.areas[0])
     old_type = area.type
-    area.type = "CLIP_EDITOR"
+    if old_type != "CLIP_EDITOR":
+        area.type = "CLIP_EDITOR"
     space = area.spaces.active
+    old_clip = getattr(space, "clip", None)
+    old_mode = getattr(space, "mode", None)
+    clip_user = getattr(space, "clip_user", None)
+    old_clip_frame = int(clip_user.frame_current) if (clip_user is not None and hasattr(clip_user, "frame_current")) else None
     space.clip = clip
     if hasattr(space, "mode"):
         space.mode = "TRACKING"
+    if clip_user is not None and hasattr(clip_user, "frame_current"):
+        clip_user.frame_current = int(frame) if frame is not None else int(bpy.context.scene.frame_current)
     region = next((r for r in area.regions if r.type == "WINDOW"), area.regions[-1])
-    return win, screen, area, region, space, old_type
+    return win, screen, area, region, space, old_type, old_clip, old_mode, old_clip_frame
+
+
+def scene_to_clip_frame(clip, scene_frame):
+    return int(scene_frame) - int(getattr(clip, "frame_start", 1)) + 1
+
+
+def clip_frame_bounds(clip):
+    start = int(getattr(clip, "frame_start", 1))
+    duration = max(0, int(getattr(clip, "frame_duration", 0)))
+    return (start, start) if duration <= 0 else (start, start + duration - 1)
 
 
 def camera_summary(cam):
@@ -160,32 +178,62 @@ for idx, candidate in enumerate(clip.tracking.objects):
         break
 
 job_type = request["job_type"]
-win, screen, area, region, space, old_type = clip_editor_context(clip)
+win, screen, area, region, space, old_type, old_clip, old_mode, old_clip_frame = clip_editor_context(clip)
 try:
     with bpy.context.temp_override(window=win, screen=screen, area=area, region=region, space_data=space):
         if job_type == "track":
+            clip_start, clip_end = clip_frame_bounds(clip)
             lo = int(request["frame_start"])
             hi = int(request["frame_end"])
+            if lo < clip_start or hi > clip_end or lo >= hi:
+                raise RuntimeError(
+                    "Invalid tracking frame range [{}, {}] for clip bounds [{}, {}]".format(
+                        lo, hi, clip_start, clip_end
+                    )
+                )
+            local_lo = scene_to_clip_frame(clip, lo)
+            local_hi = scene_to_clip_frame(clip, hi)
             backwards = request["direction"] == "backward"
-            requested = set(request["track_names"]) if request.get("track_names") else None
+            raw_track_names = request.get("track_names")
+            if raw_track_names is not None:
+                if not isinstance(raw_track_names, list) or not raw_track_names:
+                    raise RuntimeError("track_names must be a non-empty list")
+                missing = [n for n in raw_track_names if n not in obj.tracks]
+                if missing:
+                    raise RuntimeError("Unknown track(s): " + ", ".join(sorted(missing)))
+                requested = set(raw_track_names)
+            else:
+                requested = None
             selected = [t for t in obj.tracks if requested is None or t.name in requested]
-            total = max(1, len(selected))
+            if not selected:
+                raise RuntimeError("No tracks available to track on " + str(clip.name))
+            total = len(selected)
             scene = bpy.context.scene
             saved_start = int(scene.frame_start)
             saved_end = int(scene.frame_end)
             saved_frame = int(scene.frame_current)
+            clip_user = getattr(space, "clip_user", None)
             try:
                 scene.frame_start = lo
                 scene.frame_end = hi
+                start_frame = hi if backwards else lo
                 for track_idx, track in enumerate(selected, 1):
                     prior = {int(m.frame) for m in track.markers}
                     for other in obj.tracks:
                         other.select = other == track
-                    scene.frame_set(hi if backwards else lo)
-                    bpy.ops.clip.track_markers(backwards=backwards, sequence=True)
+                    scene.frame_set(start_frame)
+                    if clip_user is not None and hasattr(clip_user, "frame_current"):
+                        clip_user.frame_current = start_frame
+                    op_result = bpy.ops.clip.track_markers(backwards=backwards, sequence=True)
+                    if "FINISHED" not in op_result:
+                        raise RuntimeError("bpy.ops.clip.track_markers did not finish: " + str(sorted(op_result)))
                     for marker in list(track.markers):
                         frame_num = int(marker.frame)
-                        if (frame_num < lo or frame_num > hi) and frame_num not in prior and getattr(marker, "mute", False):
+                        if (
+                            (frame_num < local_lo or frame_num > local_hi)
+                            and frame_num not in prior
+                            and getattr(marker, "mute", False)
+                        ):
                             track.markers.delete_frame(frame_num)
                     write_status(
                         progress_path,
@@ -213,6 +261,21 @@ try:
                 "counts": clip_counts(clip),
             }
         else:
+            settings = getattr(clip.tracking, "settings", None)
+            use_tripod = bool(getattr(settings, "use_tripod_solver", False))
+            use_auto_kf = bool(getattr(settings, "use_keyframe_selection", False))
+            if len(obj.tracks) < 8 and not use_tripod:
+                raise RuntimeError(
+                    "Solve requires at least 8 tracks (or tripod solver); found {}".format(len(obj.tracks))
+                )
+            if not use_tripod and not use_auto_kf:
+                duration = max(0, int(getattr(clip, "frame_duration", 0)))
+                ka = int(getattr(obj, "keyframe_a", 1))
+                kb = int(getattr(obj, "keyframe_b", 1))
+                if ka < 1 or kb < 1 or ka > duration or kb > duration or ka == kb:
+                    raise RuntimeError(
+                        "Solver keyframes ({}, {}) must be distinct within clip duration 1..{}".format(ka, kb, duration)
+                    )
             write_status(
                 progress_path,
                 {
@@ -225,6 +288,8 @@ try:
             if request.get("clear_existing"):
                 bpy.ops.clip.clear_solution()
             op_result = bpy.ops.clip.solve_camera()
+            if "FINISHED" not in op_result:
+                raise RuntimeError("bpy.ops.clip.solve_camera did not finish: " + str(sorted(op_result)))
             if request.get("setup_scene") and obj.reconstruction.is_valid:
                 bpy.ops.clip.setup_tracking_scene()
             payload = {
@@ -241,7 +306,18 @@ try:
                 "counts": clip_counts(clip),
             }
 finally:
-    area.type = old_type
+    try:
+        clip_user = getattr(space, "clip_user", None)
+        if clip_user is not None and old_clip_frame is not None and hasattr(clip_user, "frame_current"):
+            clip_user.frame_current = old_clip_frame
+        if hasattr(space, "mode") and old_mode is not None:
+            space.mode = old_mode
+        if hasattr(space, "clip"):
+            space.clip = old_clip
+    except Exception:
+        pass
+    if area.type != old_type:
+        area.type = old_type
 
 output_blend = request.get("output_blend")
 if output_blend:
@@ -345,6 +421,14 @@ def start_tracking_job(
             if active_count >= MAX_JOBS:
                 return _fail("TOO_MANY_JOBS", "Maximum active tracking jobs ({}) reached".format(MAX_JOBS))
 
+        names = None
+        if track_names is not None:
+            if not isinstance(track_names, (list, tuple)) or not track_names:
+                return _fail("INVALID_TRACK_NAMES", "track_names must be a non-empty list of track names")
+            if any(not isinstance(n, str) or not n.strip() for n in track_names):
+                return _fail("INVALID_TRACK_NAMES", "track_names entries must be non-empty strings")
+            names = list(track_names)
+
         import bpy
 
         if blend_filepath is None:
@@ -362,22 +446,17 @@ def start_tracking_job(
                 frame_start, frame_end = validated
                 if frame_start == frame_end:
                     return _fail("INVALID_FRAME_RANGE", "Tracking range must span at least 2 frames")
-                if track_names is not None:
-                    names = list(track_names)
+                if names is not None:
                     missing = [n for n in names if n not in obj.tracks]
                     if missing:
                         return _fail("TRACK_NOT_FOUND", "Unknown track(s): {}".format(", ".join(sorted(missing))))
-                else:
-                    names = None
+                elif len(obj.tracks) == 0:
+                    return _fail("NO_TRACKS", "No tracks available to track on '{}:{}'".format(clip.name, obj.name))
             else:
-                if len(obj.tracks) < 8 and not getattr(clip.tracking.settings, "use_tripod_solver", False):
-                    return _fail(
-                        "INSUFFICIENT_TRACKS",
-                        "Solve requires at least 8 tracks (or tripod solver); found {}".format(len(obj.tracks)),
-                    )
-                names = list(track_names) if track_names is not None else None
+                pre_err = _validate_solve_preconditions(clip, obj)
+                if pre_err is not None:
+                    return pre_err
         else:
-            names = list(track_names) if track_names is not None else None
             if job_type == "track":
                 if (
                     not _is_strict_int(frame_start)
@@ -433,6 +512,7 @@ def start_tracking_job(
             blender_exe,
             "--background",
             "--factory-startup",
+            "--disable-autoexec",
             "--python-exit-code",
             "1",
             source_blend,
