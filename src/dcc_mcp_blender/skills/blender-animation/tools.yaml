@@ -496,3 +496,221 @@ tools:
     destructive: false
     idempotent: true
     annotations: *mutating_idempotent_annotations
+
+  - name: manage_animation_action
+    description: "Create, rename, duplicate, assign, unassign, or remove Actions with user counts and active Action state."
+    source_file: scripts/manage_animation_action.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [operation, action_name]
+      properties:
+        operation:
+          type: string
+          enum: [create, rename, duplicate, assign, unassign, remove]
+        action_name:
+          type: string
+          minLength: 1
+        new_name:
+          type: string
+          minLength: 1
+          description: Required for rename and duplicate.
+        object_name:
+          type: string
+          minLength: 1
+          description: Required for assign and unassign; optional owner readback for other operations.
+        use_fake_user:
+          type: boolean
+          description: Protect an Action from orphan cleanup; supported for create, rename, duplicate, and assign.
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: inspect_animation_fcurves
+    description: "Inspect Action F-curves, groups, slots, keyframe ranges, extrapolation, and modifiers."
+    source_file: scripts/inspect_animation_fcurves.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [action_name]
+      properties:
+        action_name:
+          type: string
+          minLength: 1
+        data_path:
+          type: string
+          minLength: 1
+        array_index:
+          type: integer
+          minimum: 0
+        include_keyframes:
+          type: boolean
+          default: false
+        slot_identifier:
+          type: string
+          minLength: 1
+          description: Optional Blender 4.4+ Action slot identifier filter.
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only_annotations
+
+  - name: set_action_fcurve_modifier
+    description: "Add, update, or remove an F-curve modifier such as CYCLES for bounded looping."
+    source_file: scripts/set_action_fcurve_modifier.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [action_name, operation]
+      properties:
+        action_name:
+          type: string
+          minLength: 1
+        operation:
+          type: string
+          enum: [add, update, remove]
+        data_path:
+          type: string
+          minLength: 1
+        array_index:
+          type: integer
+          minimum: 0
+        slot_identifier:
+          type: string
+          minLength: 1
+          description: Optional Blender 4.4+ Action slot identifier filter.
+        modifier_type:
+          type: string
+          enum: [CYCLES, GENERATOR, FNGENERATOR, ENVELOPE, NOISE, LIMITS, STEPPED, SMOOTH]
+          description: Required for add.
+        modifier_index:
+          type: integer
+          minimum: 0
+          description: Required for update and remove.
+        mode:
+          type: string
+          enum: [REPLACE, ADD, MULTIPLY]
+        value:
+          type: number
+        muted:
+          type: boolean
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutating_annotations
+
+  - name: set_nla_track
+    description: "Mute, solo, or reorder an NLA track without modifying its strips."
+    source_file: scripts/set_nla_track.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, track_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        track_name:
+          type: string
+          minLength: 1
+        muted:
+          type: boolean
+        is_solo:
+          type: boolean
+        move_to_index:
+          type: integer
+          minimum: 0
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutating_idempotent_annotations
+
+  - name: manage_animation_data
+    description: "Create animation data or clear active Action and NLA tracks on an object without deleting Actions."
+    source_file: scripts/manage_animation_data.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, operation]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        operation:
+          type: string
+          enum: [create, clear]
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: inspect_animation_dependencies
+    description: "Inspect timeline ranges, markers, drivers, and Action users across data-blocks."
+    source_file: scripts/inspect_animation_dependencies.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+          description: Optional object whose drivers and animation state are included.
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only_annotations
+
+  - name: retime_animation
+    description: "Scale or offset keyframes inside a bounded frame range and return readback."
+    source_file: scripts/retime_animation.py
+    execution: sync
+    affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, frame_start, frame_end]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        frame_start:
+          type: number
+        frame_end:
+          type: number
+        scale:
+          type: number
+          minimum: 0.01
+          maximum: 100
+          default: 1.0
+        offset:
+          type: number
+          default: 0.0
+        action_name:
+          type: string
+          minLength: 1
+          description: Action to retime; defaults to the object's active Action.
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutating_annotations
