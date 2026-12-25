@@ -321,3 +321,178 @@ tools:
     destructive: false
     idempotent: true
     annotations: *read_only_annotations
+
+  - name: get_compositor_summary
+    description: "Summarize the scene compositor tree, active view layer passes, render-layer inputs, output routing, groups, muted branches, and routing issues."
+    source_file: scripts/get_compositor_summary.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema: *scene_schema
+    output_schema: *compositor_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only_annotations
+
+  - name: configure_compositor_node
+    description: "Configure writable RNA properties and datablock references (scene, image, node_tree) on a compositor node with full preflight validation."
+    source_file: scripts/configure_compositor_node.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [node_name, properties]
+      properties:
+        node_name:
+          type: string
+          minLength: 1
+        properties:
+          type: object
+          minProperties: 1
+          additionalProperties: true
+          description: Mapping of writable property names to JSON values (datablocks referenced by name).
+        scene_name:
+          type: string
+          minLength: 1
+    output_schema: *compositor_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutating_idempotent_annotations
+
+  - name: set_compositor_mute
+    description: "Mute or unmute a compositor node or link branch."
+    source_file: scripts/set_compositor_mute.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [muted]
+      properties:
+        muted:
+          type: boolean
+        node_name:
+          type: string
+          minLength: 1
+        link_id:
+          type: string
+          minLength: 1
+        from_node:
+          type: string
+          minLength: 1
+        from_socket:
+          type: string
+          minLength: 1
+        to_node:
+          type: string
+          minLength: 1
+        to_socket:
+          type: string
+          minLength: 1
+        scene_name:
+          type: string
+          minLength: 1
+    output_schema: *compositor_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutating_idempotent_annotations
+
+  - name: list_compositor_node_groups
+    description: "List reusable CompositorNodeTree node groups, excluding shader and geometry node graphs."
+    source_file: scripts/list_compositor_node_groups.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema: *scene_schema
+    output_schema: *compositor_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only_annotations
+
+  - name: create_compositor_node_group
+    description: "Create a reusable CompositorNodeTree node group with optional interface sockets and passthrough wiring."
+    source_file: scripts/create_compositor_node_group.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+        inputs:
+          type: array
+          items:
+            type: object
+            required: [name]
+            additionalProperties: false
+            properties:
+              name:
+                type: string
+                minLength: 1
+              type:
+                type: string
+                default: color
+        outputs:
+          type: array
+          items:
+            type: object
+            required: [name]
+            additionalProperties: false
+            properties:
+              name:
+                type: string
+                minLength: 1
+              type:
+                type: string
+                default: color
+        passthrough:
+          type: boolean
+          default: true
+        assign_to_node:
+          type: string
+          minLength: 1
+        scene_name:
+          type: string
+          minLength: 1
+    output_schema: *compositor_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutating_annotations
+
+  - name: assign_compositor_node_group
+    description: "Assign an existing CompositorNodeTree group to a compositor group node with type and cycle checks."
+    source_file: scripts/assign_compositor_node_group.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [node_name, group_name]
+      properties:
+        node_name:
+          type: string
+          minLength: 1
+        group_name:
+          type: string
+          minLength: 1
+        scene_name:
+          type: string
+          minLength: 1
+    output_schema: *compositor_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutating_idempotent_annotations

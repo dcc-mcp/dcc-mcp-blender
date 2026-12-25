@@ -52,6 +52,9 @@ where an image actually lives:
 | `save_image` | Write a datablock back to disk |
 | `pack_image` / `unpack_image` | Embed into the .blend, or write out and stop embedding |
 | `image_file_status` | Where it lives: packed, external, missing, unsaved, or modified |
+| `inspect_image` | Full datablock metadata: color space, alpha mode, source, storage state, and generated settings |
+| `create_generated_image` | Create a new generated image (`BLANK`, `UV_GRID`, or `COLOR_GRID`) |
+| `configure_image` | Update color space, alpha mode, source, filepath, and generated image settings |
 | `list_image_tiles` | UDIM tiles; a non-UDIM image reports one tile |
 
 Notes that matter in practice:

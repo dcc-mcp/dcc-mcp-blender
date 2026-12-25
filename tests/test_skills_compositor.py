@@ -704,6 +704,12 @@ def test_tools_yaml_declares_tools():
         "get_compositor_node_value",
         "list_compositor_node_links",
         "list_compositor_node_types",
+        "get_compositor_summary",
+        "configure_compositor_node",
+        "set_compositor_mute",
+        "list_compositor_node_groups",
+        "create_compositor_node_group",
+        "assign_compositor_node_group",
     }.issubset(tools)
     for tool in tools.values():
         assert tool["execution"] == "sync"
@@ -716,7 +722,13 @@ def test_tools_yaml_declares_tools():
 def test_read_only_tools_are_flagged_read_only():
     doc = yaml.safe_load(Path(COMPOSITOR_PATH).read_text(encoding="utf-8"))
     tools = {tool["name"]: tool for tool in doc["tools"]}
-    for name in ("get_compositor_node_value", "list_compositor_node_links", "list_compositor_node_types"):
+    for name in (
+        "get_compositor_node_value",
+        "list_compositor_node_links",
+        "list_compositor_node_types",
+        "get_compositor_summary",
+        "list_compositor_node_groups",
+    ):
         assert tools[name]["read_only"] is True
         assert tools[name]["annotations"]["read_only_hint"] is True
 
@@ -740,3 +752,308 @@ def test_destructive_flags_match_actual_side_effects():
     for name, tool in tools.items():
         assert tool["destructive"] is (name in destructive), name
         assert tool["annotations"]["destructive_hint"] is (name in destructive), name
+
+
+# ---------------------------------------------------------------------------
+# Summary, configure, mute, and node group management
+# ---------------------------------------------------------------------------
+
+
+class _FakeInterface:
+    def __init__(self):
+        self.items_tree = []
+
+    def new_socket(self, name, in_out, socket_type):
+        from types import SimpleNamespace
+
+        sock = SimpleNamespace(
+            name=name,
+            in_out=in_out,
+            socket_type=socket_type,
+            item_type="SOCKET",
+            identifier=f"{in_out}_{name}",
+        )
+        self.items_tree.append(sock)
+        return sock
+
+
+class _FakeGroupNodes(FakeNodeCollection):
+    def new(self, type):  # noqa: A002
+        node = super().new(type)
+        if type == "NodeGroupInput":
+            node.outputs = FakeSocketCollection(
+                FakeSocket(s.name, list(RGBA)) for s in self._tree.interface.items_tree if s.in_out == "INPUT"
+            )
+            for sock in node.outputs:
+                sock._node = node  # noqa: SLF001
+        elif type == "NodeGroupOutput":
+            node.inputs = FakeSocketCollection(
+                FakeSocket(s.name, list(RGBA)) for s in self._tree.interface.items_tree if s.in_out == "OUTPUT"
+            )
+            for sock in node.inputs:
+                sock._node = node  # noqa: SLF001
+        return node
+
+
+class _FakeGroupTree(FakeNodeTree):
+    def __init__(self, name, bl_idname="CompositorNodeTree"):
+        super().__init__()
+        self.name = name
+        self.bl_idname = bl_idname
+        self.nodes = _FakeGroupNodes(self)
+        self.interface = _FakeInterface()
+        self.users = 1
+        self.library = None
+        self.override_library = None
+
+
+class _FakeGroupCollection:
+    def __init__(self, items=()):
+        self._items = list(items)
+
+    def get(self, name):
+        for item in self._items:
+            if item.name == name:
+                return item
+        return None
+
+    def new(self, name, type):  # noqa: A002
+        group = _FakeGroupTree(name, bl_idname=type)
+        self._items.append(group)
+        return group
+
+    def remove(self, group):
+        self._items.remove(group)
+
+    def __iter__(self):
+        return iter(self._items)
+
+    def __len__(self):
+        return len(self._items)
+
+
+class _FakeNamedCollection:
+    def __init__(self, items=()):
+        self._items = list(items)
+
+    def get(self, name):
+        for item in self._items:
+            if item.name == name:
+                return item
+        return None
+
+    def __iter__(self):
+        return iter(self._items)
+
+
+def _summary_scene(name="Scene", use_nodes=True):
+    from types import SimpleNamespace
+
+    scene = FakeScene(name=name)
+    scene.use_nodes = use_nodes
+    scene.view_layers = [
+        SimpleNamespace(name="ViewLayer", use_pass_combined=True, use_pass_z=True, use_pass_normal=False)
+    ]
+    return scene
+
+
+def test_get_compositor_summary_healthy_and_routing_failures():
+    from types import SimpleNamespace
+
+    scene = _summary_scene()
+    bpy = _bpy_with_scene(scene)
+    bpy.context.view_layer = scene.view_layers[0]
+    bpy.data.node_groups = _FakeGroupCollection()
+
+    assert _call("setup_compositor_tree", bpy)["success"] is True
+    healthy = _call("get_compositor_summary", bpy)
+    assert healthy["success"] is True
+    ctx = healthy["context"]
+    assert ctx["graph_kind"] == "compositor"
+    assert ctx["api_mode"] == "legacy_4x"
+    assert ctx["active_view_layer"]["name"] == "ViewLayer"
+    assert "use_pass_z" in ctx["active_view_layer"]["enabled_passes"]
+    assert len(ctx["render_layers"]) == 1
+    assert len(ctx["output_nodes"]) == 1
+    assert ctx["routing_issues"] == []
+
+    # Introduce scene mismatch, muted output, muted link, and invalid group tree.
+    other = FakeScene(name="OtherScene")
+    rl = scene.node_tree.nodes.get("Render Layers")
+    rl.scene = other
+    comp_node = scene.node_tree.nodes.get("Composite")
+    comp_node.mute = True
+    for link in scene.node_tree.links:
+        link.is_muted = True
+    group_node = FakeNode("CompositorNodeGroup", name="BadGroup")
+    group_node.node_tree = SimpleNamespace(name="ShaderMat", bl_idname="ShaderNodeTree")
+    _add_node(scene.node_tree, group_node)
+    empty_group = FakeNode("CompositorNodeGroup", name="EmptyGroup")
+    empty_group.node_tree = None
+    _add_node(scene.node_tree, empty_group)
+
+    broken = _call("get_compositor_summary", bpy)
+    assert broken["success"] is True
+    codes = {item["code"] for item in broken["context"]["routing_issues"]}
+    assert {
+        "render_layer_scene_mismatch",
+        "muted_output_node",
+        "muted_output_link",
+        "invalid_group_tree_type",
+        "missing_group_tree",
+    }.issubset(codes)
+    assert "Composite" in broken["context"]["muted_nodes"]
+    assert len(broken["context"]["muted_links"]) == 1
+
+
+def test_get_compositor_summary_without_tree():
+    scene = _summary_scene(use_nodes=False)
+    bpy = _bpy_with_scene(scene)
+    result = _call("get_compositor_summary", bpy)
+    assert result["success"] is True
+    codes = {item["code"] for item in result["context"]["routing_issues"]}
+    assert {"compositor_disabled", "missing_compositor_tree"}.issubset(codes)
+
+
+def test_configure_compositor_node_validates_and_applies():
+    from types import SimpleNamespace
+
+    scene = _summary_scene()
+    bpy = _bpy_with_scene(scene)
+    bpy.data.node_groups = _FakeGroupCollection()
+    img = SimpleNamespace(name="Plate.png")
+    bpy.data.images = _FakeNamedCollection([img])
+
+    _call("setup_compositor_tree", bpy)
+    img_node = FakeNode("CompositorNodeImage", name="PlateNode")
+    img_node.image = None
+    img_node.mute = False
+    img_node.use_clamp = False
+    _add_node(scene.node_tree, img_node)
+
+    # Atomic rejection: unknown property must not apply valid sibling property.
+    bad = _call(
+        "configure_compositor_node",
+        bpy,
+        node_name="PlateNode",
+        properties={"label": "ShouldNotStick", "nonexistent_prop": 123},
+    )
+    assert bad["success"] is False
+    assert img_node.label == ""
+
+    # Blocked read-only property.
+    blocked = _call("configure_compositor_node", bpy, node_name="PlateNode", properties={"bl_idname": "Foo"})
+    assert blocked["success"] is False
+
+    # Missing image datablock.
+    missing_img = _call("configure_compositor_node", bpy, node_name="PlateNode", properties={"image": "Nope.png"})
+    assert missing_img["success"] is False
+
+    # Happy path with datablock, location, mute, and scalar property.
+    ok = _call(
+        "configure_compositor_node",
+        bpy,
+        node_name="PlateNode",
+        properties={
+            "label": "Main Plate",
+            "image": "Plate.png",
+            "location": [100, -50],
+            "mute": True,
+            "use_clamp": True,
+        },
+    )
+    assert ok["success"] is True, ok
+    assert ok["context"]["applied"]["image"] == "Plate.png"
+    assert ok["context"]["applied"]["location"] == [100.0, -50.0]
+    assert ok["context"]["applied"]["mute"] is True
+    assert ok["context"]["applied"]["use_clamp"] is True
+
+
+def test_set_compositor_mute_node_and_link():
+    scene = _summary_scene()
+    bpy = _bpy_with_scene(scene)
+    _call("setup_compositor_tree", bpy)
+
+    assert _call("set_compositor_mute", bpy, muted=True)["success"] is False
+    assert (
+        _call("set_compositor_mute", bpy, muted=True, node_name="Composite", from_node="Render Layers")["success"]
+        is False
+    )
+    assert _call("set_compositor_mute", bpy, muted=True, node_name="MissingNode")["success"] is False
+
+    muted_node = _call("set_compositor_mute", bpy, muted=True, node_name="Composite")
+    assert muted_node["success"] is True
+    assert muted_node["context"]["muted"] is True
+    assert scene.node_tree.nodes.get("Composite").mute is True
+
+    muted_link = _call("set_compositor_mute", bpy, muted=True, from_node="Render Layers", to_node="Composite")
+    assert muted_link["success"] is True
+    assert muted_link["context"]["count"] == 1
+    assert next(iter(scene.node_tree.links)).is_muted is True
+
+    unmuted_link = _call("set_compositor_mute", bpy, muted=False, link_id=muted_link["context"]["links"][0]["id"])
+    assert unmuted_link["success"] is True
+    assert next(iter(scene.node_tree.links)).is_muted is False
+
+    assert _call("set_compositor_mute", bpy, muted=True, from_node="NoSuchNode")["success"] is False
+
+
+def test_compositor_node_groups_create_list_assign_and_guards():
+    scene = _summary_scene()
+    bpy = _bpy_with_scene(scene)
+    shader_group = _FakeGroupTree("MatGroup", bl_idname="ShaderNodeTree")
+    geom_group = _FakeGroupTree("GeoGroup", bl_idname="GeometryNodeTree")
+    bpy.data.node_groups = _FakeGroupCollection([shader_group, geom_group])
+
+    _call("setup_compositor_tree", bpy)
+    group_node = FakeNode("CompositorNodeGroup", name="MyGroup")
+    group_node.node_tree = None
+    _add_node(scene.node_tree, group_node)
+
+    # list_compositor_node_groups must exclude shader and geometry groups.
+    listed = _call("list_compositor_node_groups", bpy)
+    assert listed["success"] is True
+    assert listed["context"]["count"] == 0
+
+    # Invalid assign_to_node type must not create an orphan group.
+    bad_assign = _call("create_compositor_node_group", bpy, name="OrphanCheck", assign_to_node="Composite")
+    assert bad_assign["success"] is False
+    assert bpy.data.node_groups.get("OrphanCheck") is None
+
+    # Create and assign valid compositor node group with passthrough wiring.
+    created = _call(
+        "create_compositor_node_group",
+        bpy,
+        name="GradeGroup",
+        inputs=[{"name": "Image", "type": "color"}, {"name": "Mix", "type": "float"}],
+        outputs=[{"name": "Image", "type": "color"}],
+        assign_to_node="MyGroup",
+    )
+    assert created["success"] is True, created
+    assert created["context"]["passthrough_wired"] is True
+    assert created["context"]["assigned_to_node"] == "MyGroup"
+    assert group_node.node_tree.name == "GradeGroup"
+
+    listed_after = _call("list_compositor_node_groups", bpy)
+    assert [item["name"] for item in listed_after["context"]["node_groups"]] == ["GradeGroup"]
+
+    # Duplicate name fails cleanly.
+    dup = _call("create_compositor_node_group", bpy, name="GradeGroup")
+    assert dup["success"] is False
+
+    # Assigning shader/geometry groups must fail.
+    assert _call("assign_compositor_node_group", bpy, node_name="MyGroup", group_name="MatGroup")["success"] is False
+    assert _call("assign_compositor_node_group", bpy, node_name="MyGroup", group_name="GeoGroup")["success"] is False
+
+    # Direct cycle must fail.
+    bpy.data.node_groups._items.append(scene.node_tree)
+    scene.node_tree.name = "SceneTree"
+    scene.node_tree.bl_idname = "CompositorNodeTree"
+    assert _call("assign_compositor_node_group", bpy, node_name="MyGroup", group_name="SceneTree")["success"] is False
+
+    # Transitive cycle must fail.
+    outer = bpy.data.node_groups.new("Outer", "CompositorNodeTree")
+    nested = FakeNode("CompositorNodeGroup", name="Nested")
+    nested.node_tree = scene.node_tree
+    _add_node(outer, nested)
+    assert _call("assign_compositor_node_group", bpy, node_name="MyGroup", group_name="Outer")["success"] is False

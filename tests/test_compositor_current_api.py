@@ -455,3 +455,18 @@ def test_graph_discovery_does_not_swallow_unrelated_native_errors(error):
     with patch.dict("sys.modules", bpy=bpy), patch.object(graph, "compositor_tree", side_effect=error):
         result = graph.list_all_node_graphs()
     assert not result["success"]
+
+
+def test_modern_get_compositor_summary_reports_node_group_mode():
+    bpy = modern_bpy()
+    bpy.context.view_layer = SimpleNamespace(name="ViewLayer", use_pass_combined=True)
+    with patch.dict("sys.modules", bpy=bpy):
+        assert comp.setup_compositor_tree()["success"]
+        summary = comp.get_compositor_summary()
+    assert summary["success"], summary
+    ctx = summary["context"]
+    assert ctx["api_mode"] == "node_group_5x"
+    assert ctx["graph_kind"] == "compositor"
+    assert ctx["enabled"] is True
+    assert ctx["active_view_layer"]["name"] == "ViewLayer"
+    assert ctx["routing_issues"] == []

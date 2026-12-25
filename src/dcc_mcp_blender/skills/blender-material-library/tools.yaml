@@ -430,3 +430,124 @@ tools:
     destructive: false
     idempotent: true
     annotations: *read_only
+
+  - name: inspect_image
+    description: "Inspect detailed metadata for one loaded image data-block (color space, alpha mode, source, storage state, and generated settings)."
+    source_file: scripts/inspect_image.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [image_name]
+      properties:
+        image_name:
+          type: string
+          minLength: 1
+    output_schema: *result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only
+
+  - name: create_generated_image
+    description: "Create a new generated Blender image data-block with optional color space and alpha mode."
+    source_file: scripts/create_generated_image.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [name, width, height]
+      properties:
+        name:
+          type: string
+          minLength: 1
+        width:
+          type: integer
+          minimum: 1
+        height:
+          type: integer
+          minimum: 1
+        generated_type:
+          type: string
+          enum: [BLANK, UV_GRID, COLOR_GRID]
+          default: BLANK
+        color:
+          type: array
+          minItems: 3
+          maxItems: 4
+          items:
+            type: number
+        alpha:
+          type: boolean
+          default: true
+        float_buffer:
+          type: boolean
+          default: false
+        color_space:
+          type: string
+          minLength: 1
+        alpha_mode:
+          type: string
+          enum: [STRAIGHT, PREMUL, CHANNEL_PACKED, NONE]
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations:
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: configure_image
+    description: "Configure color space, alpha mode, source, filepath, and generated settings on a loaded image data-block."
+    source_file: scripts/configure_image.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [image_name]
+      properties:
+        image_name:
+          type: string
+          minLength: 1
+        color_space:
+          type: string
+          minLength: 1
+        alpha_mode:
+          type: string
+          enum: [STRAIGHT, PREMUL, CHANNEL_PACKED, NONE]
+        source:
+          type: string
+          enum: [FILE, SEQUENCE, MOVIE, GENERATED, VIEWER, TILED]
+        filepath:
+          type: string
+          minLength: 1
+        generated_type:
+          type: string
+          enum: [BLANK, UV_GRID, COLOR_GRID]
+        generated_width:
+          type: integer
+          minimum: 1
+        generated_height:
+          type: integer
+          minimum: 1
+        generated_color:
+          type: array
+          minItems: 3
+          maxItems: 4
+          items:
+            type: number
+        use_generated_float:
+          type: boolean
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutating_idempotent
