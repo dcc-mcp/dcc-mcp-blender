@@ -289,116 +289,121 @@ class TestAnimationDataE2E:
         assert created["context"]["has_animation_data"] is True
         assert obj.animation_data is not None
 
-    def test_shared_layered_slots_collision_guard_and_atomic_modifiers(self):
+    def test_shared_layered_slots_and_collision_guard(self):
+        shared = bpy.data.actions.new("SharedLayered")
+        slots = getattr(shared, "slots", None)
+        if slots is None or not callable(getattr(slots, "new", None)):
+            pytest.skip("Action slots require Blender 4.4+")
+
         cube1 = _cube("Cube1")
         cube2 = _cube("Cube2")
-        shared = bpy.data.actions.new("SharedLayered")
         cube1.animation_data_create()
         cube1.animation_data.action = shared
         cube2.animation_data_create()
         cube2.animation_data.action = shared
 
-        slots = getattr(shared, "slots", None)
-        if slots is not None and callable(getattr(slots, "new", None)):
-            if cube1.animation_data.action_slot is None:
-                cube1.animation_data.action_slot = slots.new(id_type="OBJECT", name="Cube1")
-            slot2 = slots.new(id_type="OBJECT", name="Cube2")
-            cube2.animation_data.action_slot = slot2
-            slot2_id = slot2.identifier
+        if getattr(cube1.animation_data, "action_slot", None) is None:
+            cube1.animation_data.action_slot = slots.new(id_type="OBJECT", name="Cube1")
+        slot2 = slots.new(id_type="OBJECT", name="Cube2")
+        cube2.animation_data.action_slot = slot2
+        slot2_id = slot2.identifier
 
-            cube1.location = (0.0, 0.0, 0.0)
-            cube1.keyframe_insert(data_path="location", index=0, frame=1)
-            cube1.location = (4.0, 0.0, 0.0)
-            cube1.keyframe_insert(data_path="location", index=0, frame=10)
+        cube1.location = (0.0, 0.0, 0.0)
+        cube1.keyframe_insert(data_path="location", index=0, frame=1)
+        cube1.location = (4.0, 0.0, 0.0)
+        cube1.keyframe_insert(data_path="location", index=0, frame=10)
 
-            cube2.location = (1.0, 0.0, 0.0)
-            cube2.keyframe_insert(data_path="location", index=0, frame=1)
-            cube2.location = (5.0, 0.0, 0.0)
-            cube2.keyframe_insert(data_path="location", index=0, frame=10)
+        cube2.location = (1.0, 0.0, 0.0)
+        cube2.keyframe_insert(data_path="location", index=0, frame=1)
+        cube2.location = (5.0, 0.0, 0.0)
+        cube2.keyframe_insert(data_path="location", index=0, frame=10)
 
-            # Re-assigning the same shared Action must preserve Cube2's second slot.
-            manage = self._skill("manage_animation_action")
-            reassigned = manage.manage_animation_action(
-                operation="assign", action_name=shared.name, object_name=cube2.name
-            )
-            assert reassigned["success"] is True, reassigned.get("error")
-            assert cube2.animation_data.action_slot.identifier == slot2_id
+        # Re-assigning the same shared Action must preserve Cube2's second slot.
+        manage = self._skill("manage_animation_action")
+        reassigned = manage.manage_animation_action(operation="assign", action_name=shared.name, object_name=cube2.name)
+        assert reassigned["success"] is True, reassigned.get("error")
+        assert cube2.animation_data.action_slot.identifier == slot2_id
 
-            inspect = self._skill("inspect_animation_fcurves")
-            all_slots = inspect.inspect_animation_fcurves(action_name=shared.name, include_keyframes=True)
-            assert all_slots["success"] is True, all_slots.get("error")
-            assert all_slots["context"]["count"] == 2
+        inspect = self._skill("inspect_animation_fcurves")
+        all_slots = inspect.inspect_animation_fcurves(action_name=shared.name, include_keyframes=True)
+        assert all_slots["success"] is True, all_slots.get("error")
+        assert all_slots["context"]["count"] == 2
 
-            # Object-scoped retiming only moves Cube1's assigned slot.
-            retime = self._skill("retime_animation")
-            retimed_c1 = retime.retime_animation(
-                object_name=cube1.name, frame_start=1, frame_end=10, scale=1.0, offset=20.0
-            )
-            assert retimed_c1["success"] is True, retimed_c1.get("error")
-            assert retimed_c1["context"]["changed_count"] == 2
-            c2_after = inspect.inspect_animation_fcurves(
-                action_name=shared.name, slot_identifier=slot2_id, include_keyframes=True
-            )
-            assert [k["frame"] for k in c2_after["context"]["fcurves"][0]["keyframes"]] == [
-                pytest.approx(1.0),
-                pytest.approx(10.0),
-            ]
+        # Object-scoped retiming only moves Cube1's assigned slot.
+        retime = self._skill("retime_animation")
+        retimed_c1 = retime.retime_animation(
+            object_name=cube1.name, frame_start=1, frame_end=10, scale=1.0, offset=20.0
+        )
+        assert retimed_c1["success"] is True, retimed_c1.get("error")
+        assert retimed_c1["context"]["changed_count"] == 2
+        c2_after = inspect.inspect_animation_fcurves(
+            action_name=shared.name, slot_identifier=slot2_id, include_keyframes=True
+        )
+        assert [k["frame"] for k in c2_after["context"]["fcurves"][0]["keyframes"]] == [
+            pytest.approx(1.0),
+            pytest.approx(10.0),
+        ]
 
-            # Keyframe collision guard prevents FCurve.update() from merging keys.
-            collided = retime.retime_animation(
-                object_name=cube2.name, frame_start=1, frame_end=1, scale=1.0, offset=9.0
-            )
-            assert collided["success"] is False
-            assert "collision" in collided["message"].lower()
-            c2_intact = inspect.inspect_animation_fcurves(
-                action_name=shared.name, slot_identifier=slot2_id, include_keyframes=True
-            )
-            assert len(c2_intact["context"]["fcurves"][0]["keyframes"]) == 2
+        # Keyframe collision guard prevents FCurve.update() from merging keys.
+        collided = retime.retime_animation(object_name=cube2.name, frame_start=1, frame_end=1, scale=1.0, offset=9.0)
+        assert collided["success"] is False
+        assert "collision" in collided["message"].lower()
+        c2_intact = inspect.inspect_animation_fcurves(
+            action_name=shared.name, slot_identifier=slot2_id, include_keyframes=True
+        )
+        assert len(c2_intact["context"]["fcurves"][0]["keyframes"]) == 2
 
-            # Moving frame 1 past frame 10 triggers BezTriple sorting; readback must
-            # report the moved frame (15.0), not the stationary frame (10.0).
-            sorted_move = retime.retime_animation(
-                object_name=cube2.name, frame_start=1, frame_end=1, scale=1.0, offset=14.0
-            )
-            assert sorted_move["success"] is True, sorted_move.get("error")
-            assert sorted_move["context"]["readback"][0]["frame"] == pytest.approx(15.0)
+        # Moving frame 1 past frame 10 triggers BezTriple sorting; readback must
+        # report the moved frame (15.0), not the stationary frame (10.0).
+        sorted_move = retime.retime_animation(
+            object_name=cube2.name, frame_start=1, frame_end=1, scale=1.0, offset=14.0
+        )
+        assert sorted_move["success"] is True, sorted_move.get("error")
+        assert sorted_move["context"]["readback"][0]["frame"] == pytest.approx(15.0)
 
-        # Multi-curve modifier removal must pre-check every target curve before mutating.
-        cube1.keyframe_insert(data_path="location", index=1, frame=1)
+    def test_multi_curve_atomic_modifier_preflight(self):
+        cube = _cube("ModifierCube")
+        cube.location = (0.0, 0.0, 0.0)
+        cube.keyframe_insert(data_path="location", index=0, frame=1)
+        cube.keyframe_insert(data_path="location", index=1, frame=1)
+        anim_data = cube.animation_data
+        action = anim_data.action
+        slot = getattr(anim_data, "action_slot", None)
+        slot_id = getattr(slot, "identifier", None) if slot is not None else None
+
         modifier = self._skill("set_action_fcurve_modifier")
-        slot1_id = getattr(cube1.animation_data.action_slot, "identifier", None)
         assert (
             modifier.set_action_fcurve_modifier(
-                action_name=shared.name,
+                action_name=action.name,
                 operation="add",
                 data_path="location",
                 array_index=0,
                 modifier_type="CYCLES",
-                slot_identifier=slot1_id,
+                slot_identifier=slot_id,
             )["success"]
             is True
         )
         assert (
             modifier.set_action_fcurve_modifier(
-                action_name=shared.name,
+                action_name=action.name,
                 operation="add",
                 data_path="location",
                 array_index=0,
                 modifier_type="NOISE",
-                slot_identifier=slot1_id,
+                slot_identifier=slot_id,
             )["success"]
             is True
         )
         atomic_fail = modifier.set_action_fcurve_modifier(
-            action_name=shared.name,
+            action_name=action.name,
             operation="remove",
             data_path="location",
             modifier_index=0,
-            slot_identifier=slot1_id,
+            slot_identifier=slot_id,
         )
         assert atomic_fail["success"] is False
         inspect = self._skill("inspect_animation_fcurves")
         x_curve = inspect.inspect_animation_fcurves(
-            action_name=shared.name, data_path="location", array_index=0, slot_identifier=slot1_id
+            action_name=action.name, data_path="location", array_index=0, slot_identifier=slot_id
         )
         assert [m["type"] for m in x_curve["context"]["fcurves"][0]["modifiers"]] == ["CYCLES", "NOISE"]

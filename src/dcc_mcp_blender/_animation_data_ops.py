@@ -10,6 +10,7 @@ owner.
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from typing import Any, Dict, List, Optional, Tuple
 
 from dcc_mcp_core.skill import skill_error, skill_exception, skill_success
@@ -1238,9 +1239,9 @@ def retime_animation(
 
         curves = _action_fcurves_any(action) if action_name is not None else _object_action_fcurves(obj, action)
 
-        # Pre-check every curve for keyframe collisions before mutating any
-        # coordinate: Blender's FCurve.update() silently deduplicates equal or
-        # near-equal keyframe times, which would otherwise drop keys.
+        # Pre-check every curve for keyframe collisions in O(n log n) before
+        # mutating any coordinate: Blender's FCurve.update() silently
+        # deduplicates equal or near-equal keyframe times.
         curve_plans: List[Tuple[Any, List[Tuple[Any, float]]]] = []
         for fcurve in curves:
             points = _iter_items(getattr(fcurve, "keyframe_points", []))
@@ -1252,23 +1253,31 @@ def retime_animation(
                     unchanged_frames.append(frame)
                 else:
                     moved_entries.append((point, start + (frame - start) * factor + shift))
-            for idx_a, (_, target_a) in enumerate(moved_entries):
-                for stationary in unchanged_frames:
-                    if abs(target_a - stationary) <= _KEYFRAME_COLLISION_EPS:
-                        return skill_error(
-                            "Keyframe collision",
-                            f"Retiming {getattr(fcurve, 'data_path', '')}"
-                            f"[{getattr(fcurve, 'array_index', 0)}] would place a keyframe at frame "
-                            f"{target_a:g} onto an existing keyframe at frame {stationary:g}.",
-                        )
-                for _, target_b in moved_entries[idx_a + 1 :]:
-                    if abs(target_a - target_b) <= _KEYFRAME_COLLISION_EPS:
+            if moved_entries:
+                sorted_targets = sorted(target for _, target in moved_entries)
+                for prev_target, curr_target in zip(sorted_targets, sorted_targets[1:]):
+                    if curr_target - prev_target <= _KEYFRAME_COLLISION_EPS:
                         return skill_error(
                             "Keyframe collision",
                             f"Retiming {getattr(fcurve, 'data_path', '')}"
                             f"[{getattr(fcurve, 'array_index', 0)}] would collapse two keyframes "
-                            f"onto frame {target_a:g}.",
+                            f"onto frame {prev_target:g}.",
                         )
+                if unchanged_frames:
+                    unchanged_sorted = sorted(unchanged_frames)
+                    unchanged_count = len(unchanged_sorted)
+                    for target_a in sorted_targets:
+                        pos = bisect_left(unchanged_sorted, target_a)
+                        for neighbor_idx in (pos - 1, pos):
+                            if 0 <= neighbor_idx < unchanged_count:
+                                stationary = unchanged_sorted[neighbor_idx]
+                                if abs(target_a - stationary) <= _KEYFRAME_COLLISION_EPS:
+                                    return skill_error(
+                                        "Keyframe collision",
+                                        f"Retiming {getattr(fcurve, 'data_path', '')}"
+                                        f"[{getattr(fcurve, 'array_index', 0)}] would place a keyframe at frame "
+                                        f"{target_a:g} onto an existing keyframe at frame {stationary:g}.",
+                                    )
             curve_plans.append((fcurve, moved_entries))
 
         changed = 0
@@ -1286,27 +1295,33 @@ def retime_animation(
             update = getattr(fcurve, "update", None)
             if callable(update):
                 update()
-            # Build readback after FCurve.update() because Blender sorts the
+            # Build readback in O(n log n) after FCurve.update() sorts the
             # underlying BezTriple array in place when keyframe order changes.
-            updated_points = _iter_items(getattr(fcurve, "keyframe_points", []))
-            used_indices = set()
-            for _, target_frame in moved_entries:
-                best_idx = None
-                best_dist = None
-                for idx_pt, candidate in enumerate(updated_points):
-                    if idx_pt in used_indices:
+            updated_frames = sorted(
+                _frame_of_point(candidate) for candidate in _iter_items(getattr(fcurve, "keyframe_points", []))
+            )
+            indexed_targets = sorted((target, idx_orig) for idx_orig, (_, target) in enumerate(moved_entries))
+            matched_frames = [target for _, target in moved_entries]
+            if updated_frames:
+                cursor = 0
+                total_updated = len(updated_frames)
+                for target_frame, orig_idx in indexed_targets:
+                    if cursor >= total_updated:
+                        matched_frames[orig_idx] = updated_frames[-1]
                         continue
-                    dist = abs(_frame_of_point(candidate) - target_frame)
-                    if best_dist is None or dist < best_dist:
-                        best_dist = dist
-                        best_idx = idx_pt
-                actual_frame = _frame_of_point(updated_points[best_idx]) if best_idx is not None else target_frame
-                if best_idx is not None:
-                    used_indices.add(best_idx)
+                    while cursor + 1 < total_updated and abs(updated_frames[cursor + 1] - target_frame) <= abs(
+                        updated_frames[cursor] - target_frame
+                    ):
+                        cursor += 1
+                    matched_frames[orig_idx] = updated_frames[cursor]
+                    cursor += 1
+            data_path_val = getattr(fcurve, "data_path", "")
+            array_index_val = getattr(fcurve, "array_index", None)
+            for actual_frame in matched_frames:
                 readback.append(
                     {
-                        "data_path": getattr(fcurve, "data_path", ""),
-                        "array_index": getattr(fcurve, "array_index", None),
+                        "data_path": data_path_val,
+                        "array_index": array_index_val,
                         "frame": actual_frame,
                     }
                 )

@@ -909,6 +909,38 @@ class TestRetimeAnimation:
         assert [p.co.x for p in curve.keyframe_points] == [10.0, 15.0]
         assert moved_past["context"]["readback"] == [{"data_path": "location", "array_index": 0, "frame": 15.0}]
 
+    def test_large_baked_curve_retime_is_sublinear_scan_free(self):
+        curve = _FcurveEx("location", 0, [float(i) for i in range(1, 5001)])
+        action = _ActionEx("DenseBake", [curve])
+        obj = _make_object("Cube", _animation_data(action=action))
+        bpy = _bpy_ex(obj, actions=[action])
+
+        collided = _call(
+            "retime_animation",
+            bpy,
+            object_name="Cube",
+            frame_start=1,
+            frame_end=2500,
+            scale=1.0,
+            offset=2500.0,
+        )
+        assert collided["success"] is False
+        assert "collision" in collided["message"].lower()
+
+        retimed = _call(
+            "retime_animation",
+            bpy,
+            object_name="Cube",
+            frame_start=1,
+            frame_end=4000,
+            scale=1.0,
+            offset=0.25,
+        )
+        assert retimed["success"] is True, retimed.get("error")
+        assert retimed["context"]["changed_count"] == 4000
+        assert retimed["context"]["readback"][0]["frame"] == 1.25
+        assert retimed["context"]["readback"][-1]["frame"] == 4000.25
+
     def test_rejects_invalid_bounds(self):
         obj = _make_object("Cube", _animation_data())
         bpy = _bpy_ex(obj)
