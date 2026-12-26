@@ -134,6 +134,15 @@ tools:
     read_only: true
     destructive: false
     idempotent: true
+    input_schema:
+      type: object
+      properties: {}
+      additionalProperties: false
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
   - name: get_session_info
     description: "Return Blender version, scene path, and basic session statistics"
     source_file: scripts/get_session_info.py
@@ -142,3 +151,12 @@ tools:
     read_only: true
     destructive: false
     idempotent: true
+    input_schema:
+      type: object
+      properties: {}
+      additionalProperties: false
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false

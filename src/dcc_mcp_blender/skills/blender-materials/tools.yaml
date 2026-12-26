@@ -31,6 +31,15 @@ tools:
     read_only: true
     destructive: false
     idempotent: true
+    input_schema:
+      type: object
+      properties: {}
+      additionalProperties: false
+    annotations:
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
   - name: delete_material
     description: "Delete a material"
     source_file: scripts/delete_material.py
