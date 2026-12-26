@@ -162,7 +162,10 @@ The tool writes a temporary snapshot and runs background Blender with autoexec
 disabled. Use self-contained scenes with stable indexed triangles, plain mesh
 animation or embedded Cloth bakes. For Cloth, save first. The audit covers
 the saved file identified by `saved_sha256` (up to 512 MiB), excluding
-any unsaved changes. Dirty files are rejected. Only Armature, Subsurf, Solidify, Collision
+any unsaved changes. Dirty scenes are rejected by default. Background Blender
+4.5 can report dirty even after reopening. To screen only a known disk snapshot,
+pass its lowercase SHA-256 as `expected_saved_sha256`. A mismatch is incomplete.
+Check `scope: saved_file` and `live_dirty` before interpreting the result. Only Armature, Subsurf, Solidify, Collision
 and Cloth modifiers are supported. Linked libraries and rigid body worlds are
 unsupported. Assume vertex correspondence across frames.
 

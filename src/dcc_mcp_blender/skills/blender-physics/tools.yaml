@@ -1416,6 +1416,10 @@ tools:
           uniqueItems: true
         frame_start: {type: integer, minimum: -1048574, maximum: 1048574}
         frame_end: {type: integer, minimum: -1048574, maximum: 1048574}
+        expected_saved_sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: "For baked Cloth only. Audit this exact saved file even if Blender reports dirty. Excludes all live edits."
         max_tests: {type: integer, minimum: 1, maximum: 1000000, default: 250000}
     output_schema: *physics_result_schema
     read_only: true

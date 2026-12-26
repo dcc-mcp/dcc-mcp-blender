@@ -12,7 +12,7 @@ from dcc_mcp_core.skill import skill_error, skill_success
 from ._physics_ops import _cache_context
 
 
-def audit_cloth_motion(object_name, colliders, frame_start, frame_end, max_tests=250000):
+def audit_cloth_motion(object_name, colliders, frame_start, frame_end, max_tests=250000, expected_saved_sha256=None):
     """Inspect linear motion between integer samples without seeking the live scene."""
     import bpy
 
@@ -28,6 +28,12 @@ def audit_cloth_motion(object_name, colliders, frame_start, frame_end, max_tests
         or not -1048574 <= frame_start < frame_end <= 1048574
     ):
         return skill_error("Invalid motion request", "Use distinct mesh names, 2-48 frames and 1-1000000 tests.")
+    if expected_saved_sha256 is not None and (
+        not isinstance(expected_saved_sha256, str)
+        or len(expected_saved_sha256) != 64
+        or any(c not in "0123456789abcdef" for c in expected_saved_sha256)
+    ):
+        return skill_error("Invalid digest", "Supply a lowercase SHA-256 hex digest.")
     scene = bpy.context.scene
     layer = bpy.context.view_layer
     request = dict(
@@ -81,8 +87,14 @@ def audit_cloth_motion(object_name, colliders, frame_start, frame_end, max_tests
             # Library-only writes discard embedded point caches. Bind Cloth
             # reports to a byte copy of the saved file, never a fresh solve.
             request["bakes"] = bakes
+            if expected_saved_sha256 is not None and not bakes:
+                return receipt("incomplete", reason="embedded_bake_required")
             if bakes:
-                if bpy.data.is_dirty or not bpy.data.filepath:
+                # Background 4.5 reports dirty even immediately after reopening.
+                # Only an explicitly pinned saved copy can stand in for that file.
+                request["scope"] = "saved_file"
+                request["live_dirty"] = bool(bpy.data.is_dirty)
+                if not bpy.data.filepath or (request["live_dirty"] and expected_saved_sha256 is None):
                     return receipt("incomplete", reason="saved_scene_required")
                 digest = hashlib.sha256()
                 with Path(bpy.data.filepath).open("rb") as source, snapshot.open("wb") as dest:
@@ -91,6 +103,8 @@ def audit_cloth_motion(object_name, colliders, frame_start, frame_end, max_tests
                             return receipt("incomplete", reason="file_budget")
                         digest.update(chunk)
                         dest.write(chunk)
+                if expected_saved_sha256 is not None and digest.hexdigest() != expected_saved_sha256:
+                    return receipt("incomplete", reason="saved_digest_mismatch")
                 request["saved_sha256"] = digest.hexdigest()
             else:
                 bpy.data.libraries.write(str(snapshot), {scene}, path_remap="ABSOLUTE")

@@ -488,6 +488,8 @@ class TestParticleAuthoringE2E:
 
 
 def test_audit_cloth_motion(tmp_path):
+    import hashlib
+
     _new_scene()
     scene = bpy.context.scene
     for name in ("Panel", "Barrier"):
@@ -521,7 +523,20 @@ def test_audit_cloth_motion(tmp_path):
     scene.frame_set(1)
     bpy.ops.ptcache.bake_all(bake=True)
     assert cloth.point_cache.is_baked
-    bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "cloth.blend"))
-    saved = tool(*args)["context"]
-    assert saved["status"] == "clear" and len(saved["saved_sha256"]) == 64
-    assert cloth.point_cache.is_baked and not bpy.data.is_dirty
+    assert tool(*args)["context"]["reason"] == "saved_scene_required"
+    path = tmp_path / "cloth.blend"
+    bpy.ops.wm.save_as_mainfile(filepath=str(path))
+    dirty = bpy.data.is_dirty
+    default = tool(*args)["context"]
+    if dirty:
+        assert default["reason"] == "saved_scene_required" and not default["passed"]
+    else:
+        assert default["status"] == "clear", default
+    mismatch = tool(*args, expected_saved_sha256="0" * 64)["context"]
+    assert mismatch["status"] == "incomplete" and not mismatch["passed"]
+    assert mismatch["reason"] == "saved_digest_mismatch"
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    saved = tool(*args, expected_saved_sha256=digest)["context"]
+    assert saved["status"] == "clear" and saved["saved_sha256"] == digest, saved
+    assert saved["scope"] == "saved_file" and saved["live_dirty"] == dirty
+    assert cloth.point_cache.is_baked and bpy.data.is_dirty == dirty
