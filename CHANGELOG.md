@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.36](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.35...v0.2.36) (2026-12-26)
+
+
+### Features
+
+* add typed curve, text, metaball, and volume skills ([#417](https://github.com/dcc-mcp/dcc-mcp-blender/issues/417)) ([3e29ea8](https://github.com/dcc-mcp/dcc-mcp-blender/commit/3e29ea8cfb762b840425074c49e9c116f8fb98d5))
+* add typed sculpting and painting skills ([#416](https://github.com/dcc-mcp/dcc-mcp-blender/issues/416)) ([77143fb](https://github.com/dcc-mcp/dcc-mcp-blender/commit/77143fba7dbdc102677a4863708fadfcccab00c2))
+* **physics:** screen sampled cloth motion in a read-only snapshot ([#435](https://github.com/dcc-mcp/dcc-mcp-blender/issues/435)) ([1bee20a](https://github.com/dcc-mcp/dcc-mcp-blender/commit/1bee20adf155acaeddd1d948e740c90bcbec03d1)), refs [#440](https://github.com/dcc-mcp/dcc-mcp-blender/issues/440)
+
+
+### Bug Fixes
+
+* avoid importing unloaded packages during provenance checks ([#438](https://github.com/dcc-mcp/dcc-mcp-blender/issues/438)) ([59f909a](https://github.com/dcc-mcp/dcc-mcp-blender/commit/59f909adc45ce2a29454292bc2dc63e81ce8b9c3))
+* declare Blender scene and material queries as read-only ([#424](https://github.com/dcc-mcp/dcc-mcp-blender/issues/424)) ([bd62911](https://github.com/dcc-mcp/dcc-mcp-blender/commit/bd629118be44478f66eae943ef9a81c6c915ca67))
+* prune disjoint V bands before spending the UV overlap budget ([#434](https://github.com/dcc-mcp/dcc-mcp-blender/issues/434)) ([6acc88a](https://github.com/dcc-mcp/dcc-mcp-blender/commit/6acc88a5087ec9de20f8f8a9bca35313468c9f46))
+
 ## [0.2.35](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.34...v0.2.35) (2026-12-26)
 
 
