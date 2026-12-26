@@ -26,12 +26,13 @@ can carry the origin of the runtime they were produced by.
 
 from __future__ import annotations
 
-import importlib
 import logging
 import os
 import sys
 from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from ._extension_imports import ExtensionImportAliases
 
 logger = logging.getLogger(__name__)
 
@@ -202,29 +203,59 @@ def _module_root(module: Any) -> str:
     return ""
 
 
-def describe_module(name: str) -> Optional[ModuleProvenance]:
-    """Return the origin of an importable package, or ``None`` when absent.
+def _bridge_canonical_module(name: str) -> Optional[Any]:
+    """Return the already-loaded canonical module for a bridged public name.
 
-    The lookup goes through :func:`importlib.import_module`, so an extension
-    import bridge that maps ``dcc_mcp_blender`` onto
-    ``bl_ext.<repository>.dcc_mcp_blender`` reports the extension directory --
-    exactly the location that has to be detected, because it is the one that
-    silently wins over the resolved package.
+    Only bridges already installed on :data:`sys.meta_path` are consulted, so
+    checking provenance never imports an unbridged distribution from
+    ``sys.path``.
     """
-    try:
-        module = importlib.import_module(name)
-    except PackageProvenanceError:
-        # Importing the package tripped its own provenance gate. That is the
-        # verdict this module exists to produce, so it must not be reported as
-        # "not importable" -- swallowing it would turn a hard failure into a
-        # package that silently looks absent.
-        raise
-    except Exception as exc:  # noqa: BLE001 - a broken import is reported, not raised
-        logger.debug("provenance: %s is not importable: %s", name, exc)
+    for finder in sys.meta_path:
+        if not isinstance(finder, ExtensionImportAliases):
+            continue
+        if name == finder.public_package:
+            suffix = ""
+        elif name.startswith(f"{finder.public_package}."):
+            suffix = name[len(finder.public_package) :]
+        else:
+            continue
+        return sys.modules.get(f"{finder.canonical_package}{suffix}")
+    return None
+
+
+def _module_version(module: Any) -> str:
+    """Return a module's version without triggering lazy add-on imports."""
+    module_dict = getattr(module, "__dict__", None)
+    if isinstance(module_dict, dict):
+        target = module_dict.get("_dcc_mcp_alias_target", module)
+        target_dict = getattr(target, "__dict__", None)
+        if isinstance(target_dict, dict):
+            for attr in ("__version__", "__addon_version__"):
+                if attr in target_dict:
+                    return str(target_dict[attr] or "")
+    return str(getattr(module, "__version__", "") or "")
+
+
+def describe_module(name: str) -> Optional[ModuleProvenance]:
+    """Return the origin of an already-loaded package, or ``None`` when absent.
+
+    Checking provenance must never import ``name`` on its own: during Blender
+    extension startup, an older distribution on ``sys.path`` can be absent from
+    ``sys.modules`` before :class:`ExtensionImportAliases` is installed.
+    Importing it here would populate ``sys.modules`` with the stale copy and
+    cause the strict alias conflict guard to abort enablement. Already-loaded
+    modules (including alias facades) and modules exposed by an installed
+    :class:`ExtensionImportAliases` bridge are inspected without triggering
+    any imports.
+    """
+    module = sys.modules.get(name)
+    if module is None:
+        module = _bridge_canonical_module(name)
+    if module is None:
         return None
     return ModuleProvenance(
         name=name,
-        version=str(getattr(module, "__version__", "") or ""),
+        version=_module_version(module),
         origin=str(getattr(module, "__file__", "") or ""),
         root=_module_root(module),
     )
