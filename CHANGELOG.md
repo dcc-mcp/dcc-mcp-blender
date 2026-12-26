@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.2.35](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.34...v0.2.35) (2026-12-26)
+
+
+### Features
+
+* add Asset Browser and library override skills ([#432](https://github.com/dcc-mcp/dcc-mcp-blender/issues/432)) ([d5cebb4](https://github.com/dcc-mcp/dcc-mcp-blender/commit/d5cebb47b2c4cbd9eac02499ca970ef2b3eebb14))
+* add guarded Blender viewport framing tool ([#418](https://github.com/dcc-mcp/dcc-mcp-blender/issues/418)) ([2d02928](https://github.com/dcc-mcp/dcc-mcp-blender/commit/2d029283da0d476eceb038f8f4414259744e9e4f))
+* add motion tracking and masking skills ([#430](https://github.com/dcc-mcp/dcc-mcp-blender/issues/430)) ([ea4fc9c](https://github.com/dcc-mcp/dcc-mcp-blender/commit/ea4fc9ca467692213c58e2d28f9349ac4fc1401e))
+* add reference-driven modeling state quality checks ([#413](https://github.com/dcc-mcp/dcc-mcp-blender/issues/413)) ([6bf4235](https://github.com/dcc-mcp/dcc-mcp-blender/commit/6bf4235f053abdaeeb6f79e500650f814f174852))
+* add Video Sequencer and audio skills ([#414](https://github.com/dcc-mcp/dcc-mcp-blender/issues/414)) ([5c6d3c2](https://github.com/dcc-mcp/dcc-mcp-blender/commit/5c6d3c222563c2cc952ad3fd548ca7e6f4b69f5b))
+* expand animation coverage with Actions, NLA state, and animation data ([#415](https://github.com/dcc-mcp/dcc-mcp-blender/issues/415)) ([5ddac38](https://github.com/dcc-mcp/dcc-mcp-blender/commit/5ddac384b043baf23f93855c6539a8592f661952))
+* expand compositor and image-processing skills ([#429](https://github.com/dcc-mcp/dcc-mcp-blender/issues/429)) ([a3ce25d](https://github.com/dcc-mcp/dcc-mcp-blender/commit/a3ce25d4d37ec37b2d48a9bc3ea5acc78389591f))
+
+
+### Bug Fixes
+
+* detect registered Blender mesh operators before calling them ([#426](https://github.com/dcc-mcp/dcc-mcp-blender/issues/426)) ([c58abdd](https://github.com/dcc-mcp/dcc-mcp-blender/commit/c58abdd9dcee6401e3c8c7f2623e90a2bd3b4b2d))
+* **groom:** preserve existing material color when no hair color is given ([#422](https://github.com/dcc-mcp/dcc-mcp-blender/issues/422)) ([d463082](https://github.com/dcc-mcp/dcc-mcp-blender/commit/d46308236d87564aa8bff11bbccad0591780f23b))
+* load node_groups in append_from_blend and link_from_blend ([#423](https://github.com/dcc-mcp/dcc-mcp-blender/issues/423)) ([f2680f2](https://github.com/dcc-mcp/dcc-mcp-blender/commit/f2680f2ac8af78f5d30fbac0fbaae51762560619))
+
+
+### Code Refactoring
+
+* normalize Blender skill taxonomy and routing metadata ([#431](https://github.com/dcc-mcp/dcc-mcp-blender/issues/431)) ([160ba65](https://github.com/dcc-mcp/dcc-mcp-blender/commit/160ba65acd516eb5909c32a23f443b4c4765b5cb))
+
+
+### Documentation
+
+* refresh the generated DCC Buddy host matrix pointer ([#433](https://github.com/dcc-mcp/dcc-mcp-blender/issues/433)) ([2d91769](https://github.com/dcc-mcp/dcc-mcp-blender/commit/2d9176967fc44c08c0a0a089107f59178e7d7c12))
+
 ## [0.2.34](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.33...v0.2.34) (2026-12-21)
 
 
