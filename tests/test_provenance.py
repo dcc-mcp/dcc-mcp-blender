@@ -613,6 +613,70 @@ def test_describe_module_reads_addon_version_without_triggering_public_api(monke
     assert public_api_name not in sys.modules
 
 
+def test_describe_module_unwraps_version_submodule_binding(monkeypatch):
+    """Importing ``.__version__`` binds a submodule object onto the package dict.
+
+    ``server.py`` and ``_public_api.py`` both import ``.__version__`` before the
+    extension entry overwrites ``__version__`` with the string value. Provenance
+    inspection must extract the version string from the submodule (or fall back
+    to ``__addon_version__``) instead of stringifying the module repr.
+    """
+    from dcc_mcp_blender import _provenance
+
+    extension_name = "bl_ext.user_default.dcc_mcp_blender_ver_submodule"
+    module = _load_addon_entry(monkeypatch, extension_name)
+    version_submodule = importlib.import_module(f"{extension_name}.__version__")
+    monkeypatch.setitem(sys.modules, f"{extension_name}.__version__", version_submodule)
+
+    assert isinstance(module.__dict__.get("__version__"), ModuleType)
+    provenance = _provenance.describe_module(extension_name)
+    assert provenance is not None
+    assert provenance.version == version_submodule.__version__
+    assert "<module" not in provenance.version
+    assert _provenance.version_tuple(provenance.version) > (0, 0, 0)
+
+    # An empty/non-string submodule binding falls back to __addon_version__.
+    empty_submodule = ModuleType(f"{extension_name}.__version__")
+    monkeypatch.setitem(module.__dict__, "__version__", empty_submodule)
+    fallback = _provenance.describe_module(extension_name)
+    assert fallback is not None
+    assert fallback.version == module.__addon_version__
+
+    # An unrelated non-string without __addon_version__ yields "" rather than repr().
+    monkeypatch.delitem(module.__dict__, "__addon_version__", raising=False)
+    missing = _provenance.describe_module(extension_name)
+    assert missing is not None
+    assert missing.version == ""
+
+
+def test_describe_module_returns_plain_version_after_public_api_import(monkeypatch):
+    """Importing ``_public_api`` under an extension namespace must keep version clean."""
+    from dcc_mcp_blender import _provenance
+
+    extension_name = "bl_ext.user_default.dcc_mcp_blender_public_api_ver"
+    module = _load_addon_entry(monkeypatch, extension_name)
+    try:
+        public_api = importlib.import_module(f"{extension_name}._public_api")
+        assert isinstance(module.__dict__.get("__version__"), ModuleType)
+
+        provenance = _provenance.describe_module(extension_name)
+        assert provenance is not None
+        assert provenance.version == public_api.__version__
+        assert "<module" not in provenance.version
+
+        # In the wheel channel, IMPORT_PROVENANCE_REPORT runs while __version__
+        # is bound to the submodule; verify it reports a plain version string too.
+        wheel_report = importlib.import_module("dcc_mcp_blender").IMPORT_PROVENANCE_REPORT
+        blender_entries = [item for item in wheel_report.modules if item.name == "dcc_mcp_blender"]
+        assert blender_entries
+        assert blender_entries[0].version == public_api.__version__
+        assert "<module" not in blender_entries[0].version
+    finally:
+        for name in tuple(sys.modules):
+            if name == extension_name or name.startswith(f"{extension_name}."):
+                monkeypatch.delitem(sys.modules, name, raising=False)
+
+
 def test_register_succeeds_with_unloaded_older_distribution_on_sys_path(monkeypatch, tmp_path, capsys):
     """An unloaded older copy on ``sys.path`` must not block newer extension enablement."""
     from contextlib import nullcontext

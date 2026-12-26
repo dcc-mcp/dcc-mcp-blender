@@ -30,6 +30,7 @@ import logging
 import os
 import sys
 from dataclasses import dataclass, replace
+from types import ModuleType
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ._extension_imports import ExtensionImportAliases
@@ -223,6 +224,17 @@ def _bridge_canonical_module(name: str) -> Optional[Any]:
     return None
 
 
+def _version_string(value: Any) -> str:
+    """Extract a version string without stringifying submodule objects."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, ModuleType):
+        nested = value.__dict__.get("__version__")
+        if isinstance(nested, str):
+            return nested
+    return ""
+
+
 def _module_version(module: Any) -> str:
     """Return a module's version without triggering lazy add-on imports."""
     module_dict = getattr(module, "__dict__", None)
@@ -232,8 +244,10 @@ def _module_version(module: Any) -> str:
         if isinstance(target_dict, dict):
             for attr in ("__version__", "__addon_version__"):
                 if attr in target_dict:
-                    return str(target_dict[attr] or "")
-    return str(getattr(module, "__version__", "") or "")
+                    version = _version_string(target_dict[attr])
+                    if version:
+                        return version
+    return _version_string(getattr(module, "__version__", None))
 
 
 def describe_module(name: str) -> Optional[ModuleProvenance]:
