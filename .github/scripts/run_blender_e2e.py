@@ -66,6 +66,10 @@ def main() -> int:
     workspace = os.environ.get("GITHUB_WORKSPACE", ".")
     dep_dir = os.environ.get("BLENDER_E2E_SITE")
     if dep_dir and os.path.isdir(dep_dir) and dep_dir not in sys.path:
+        # The Docker fallback installer can target another Python ABI.
+        # Resolve Blender's native NumPy before exposing the dev wheels.
+        import numpy  # noqa: F401
+
         sys.path.insert(0, dep_dir)
 
     if workspace not in sys.path:
