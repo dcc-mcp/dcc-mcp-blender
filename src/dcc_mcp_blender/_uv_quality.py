@@ -8,7 +8,8 @@ than implicitly flushing it or auditing a stale object-mode copy.
 from __future__ import annotations
 
 import math
-from collections import Counter
+from collections import Counter, deque
+from heapq import merge
 from pathlib import Path
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
@@ -115,6 +116,23 @@ def _extract(obj, uv_map, remaining):
     return row, triangles, len(mesh.loop_triangles)
 
 
+def _u_sweep_candidates(group):
+    """Skip disjoint V bands without duplicating pairs or changing U sweep order."""
+    # At most 31 single/adjacent band ranges plus one shared queue for
+    # taller triangles. Clamping keeps unrestricted UVs bounded as well.
+    bands = {}
+    keys = []
+    for index, triangle in enumerate(group):
+        low, high = (min(15, max(0, int(v * 16))) for v in triangle[3][2:])
+        key = (low, high) if high - low <= 1 else (0, 15)
+        bands.setdefault(key, deque()).append(index)
+        keys.append(key)
+    neighbors = {key: [queue for (lo, hi), queue in bands.items() if lo <= key[1] and hi >= key[0]] for key in bands}
+    for key in keys:
+        bands[key].popleft()
+        yield merge(*neighbors[key])
+
+
 def audit_uv_layout(
     object_names,
     uv_map=None,
@@ -184,8 +202,8 @@ def audit_uv_layout(
             groups.setdefault(tri[0] if overlap_scope == "per_object" else 0, []).append(tri)
         for group in groups.values():
             group.sort(key=lambda t: t[3][0])
-            for i, first in enumerate(group):
-                for j in range(i + 1, len(group)):
+            for first, candidates in zip(group, _u_sweep_candidates(group)):
+                for j in candidates:
                     second = group[j]
                     if second[3][0] >= first[3][1]:
                         break

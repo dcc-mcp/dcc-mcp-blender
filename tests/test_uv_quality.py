@@ -218,3 +218,24 @@ def test_shared_atlas_accepts_large_object_sets_without_moving_uvs(install, tmp_
     assert result["edge_count"] == 3  # coincident edges are drawn once
     assert objects[0].data.uv_layers.active.data[0].uv == TRI[0]
     assert not export_uv_layout(names, str(tmp_path / "bad.svg"), layout_mode="wrong")["success"]
+
+
+def test_disjoint_v_bands_preserve_budget_for_actual_overlap(install):
+    # All U intervals coincide. Only the last two triangles overlap in V.
+    rows = [tuple((x, (i + y * 0.5) / 16) for x, y in TRI) for i in range(16)]
+    install(mesh(triangles=rows + [rows[-1]]))
+    report = context(audit_uv_layout(["Mesh"], max_pair_tests=1))
+    assert report["complete"] and not report["passed"]
+    assert report["pair_tests"] == 1
+    assert report["issue_counts"] == {"overlap_pairs": 1}
+    assert report["details"][0]["face_index"] == 15
+    assert report["details"][0]["other"]["face_index"] == 16
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_cross_band_triangles_compared_once_in_either_order(install, reverse):
+    small = ((0, 0.49), (0.02, 0.49), (0, 0.499))
+    pair = (TRI, small) if reverse else (small, TRI)
+    install(mesh(triangles=pair))
+    report = context(audit_uv_layout(["Mesh"], max_pair_tests=1))
+    assert report["complete"] and report["issue_counts"] == {"overlap_pairs": 1}
