@@ -160,14 +160,22 @@ Call `audit_cloth_motion` with a mesh `object_name`, 1–32 distinct `colliders`
 (mesh names), and inclusive `frame_start` and `frame_end` spanning 2–48 samples.
 The tool writes a temporary snapshot and runs background Blender with autoexec
 disabled. Use self-contained scenes with stable indexed triangles, plain mesh
-animation or embedded Cloth bakes. For Cloth, save first. The audit covers
-the saved file identified by `saved_sha256` (up to 512 MiB), excluding
-any unsaved changes. Dirty scenes are rejected by default. Background Blender
-4.5 can report dirty even after reopening. To screen only a known disk snapshot,
-pass its lowercase SHA-256 as `expected_saved_sha256`. A mismatch is incomplete.
-Check `scope: saved_file` and `live_dirty` before interpreting the result. Only Armature, Subsurf, Solidify, Collision
-and Cloth modifiers are supported. Linked libraries and rigid body worlds are
-unsupported. Assume vertex correspondence across frames.
+animation or embedded Cloth bakes. For Cloth, save first and always pass the
+saved file's lowercase SHA-256 as `expected_saved_sha256` (up to 512 MiB).
+The audit covers only that exact saved file, excluding any unsaved or live
+edits. Omitting `expected_saved_sha256` returns `incomplete`
+(`saved_scene_required`), and a digest mismatch returns `incomplete`
+(`saved_digest_mismatch`). `live_dirty` only reflects Blender's undo-stack
+dirty flag (`bpy.data.is_dirty`), which misses direct Python/RNA edits and
+behaves inconsistently in background mode. Check `scope: saved_file` and
+`saved_sha256` before interpreting the result. Screened objects and their
+collections must remain visible in the target view layer and evaluated by the
+depsgraph; hidden objects or unevaluated snapshots return `incomplete`
+(`hidden_object` or `snapshot_not_evaluated`). Only Armature, Subsurf,
+Solidify, Collision and Cloth modifiers are supported, and the worker
+re-verifies object type, visibility, modifier allowlist and Cloth bake
+availability after reopening the snapshot. Linked libraries and rigid body
+worlds are unsupported. Assume vertex correspondence across frames.
 
 Check `context.status` even on success. `clear` excludes triangle contact only
 for piecewise linear world-space vertex paths in the snapshot. This says

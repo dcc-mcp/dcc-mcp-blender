@@ -1419,7 +1419,7 @@ tools:
         expected_saved_sha256:
           type: string
           pattern: "^[0-9a-f]{64}$"
-          description: "For baked Cloth only. Audit this exact saved file even if Blender reports dirty. Excludes all live edits."
+          description: "Required for baked Cloth (scope: saved_file). Pin the exact saved .blend SHA-256 (lowercase hex). Excludes all live edits; live_dirty only tracks Blender's undo flag and misses Python/RNA edits."
         max_tests: {type: integer, minimum: 1, maximum: 1000000, default: 250000}
     output_schema: *physics_result_schema
     read_only: true

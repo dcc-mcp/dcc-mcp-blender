@@ -11,6 +11,8 @@ from dcc_mcp_core.skill import skill_error, skill_success
 
 from ._physics_ops import _cache_context
 
+ALLOWED_MODIFIERS = frozenset({"SUBSURF", "SOLIDIFY", "ARMATURE", "COLLISION", "CLOTH"})
+
 
 def audit_cloth_motion(object_name, colliders, frame_start, frame_end, max_tests=250000, expected_saved_sha256=None):
     """Inspect linear motion between integer samples without seeking the live scene."""
@@ -65,8 +67,10 @@ def audit_cloth_motion(object_name, colliders, frame_start, frame_end, max_tests
         obj = layer.objects.get(name)
         if obj is None or obj.type != "MESH":
             return skill_error("Missing mesh", name)
+        if not obj.visible_get(view_layer=layer):
+            return receipt("incomplete", reason="hidden_object")
         for mod in obj.modifiers:
-            if mod.type not in {"SUBSURF", "SOLIDIFY", "ARMATURE", "COLLISION", "CLOTH"}:
+            if mod.type not in ALLOWED_MODIFIERS:
                 return receipt("incomplete", reason="unsupported_modifier")
             if mod.type == "CLOTH":
                 bakes.append([name, mod.name])
@@ -90,11 +94,12 @@ def audit_cloth_motion(object_name, colliders, frame_start, frame_end, max_tests
             if expected_saved_sha256 is not None and not bakes:
                 return receipt("incomplete", reason="embedded_bake_required")
             if bakes:
-                # Background 4.5 reports dirty even immediately after reopening.
-                # Only an explicitly pinned saved copy can stand in for that file.
+                # Blender's is_dirty flag misses direct RNA/Python edits and
+                # behaves inconsistently in background mode, so saved-file
+                # audits always require an explicit caller-pinned digest.
                 request["scope"] = "saved_file"
                 request["live_dirty"] = bool(bpy.data.is_dirty)
-                if not bpy.data.filepath or (request["live_dirty"] and expected_saved_sha256 is None):
+                if not bpy.data.filepath or expected_saved_sha256 is None:
                     return receipt("incomplete", reason="saved_scene_required")
                 digest = hashlib.sha256()
                 with Path(bpy.data.filepath).open("rb") as source, snapshot.open("wb") as dest:

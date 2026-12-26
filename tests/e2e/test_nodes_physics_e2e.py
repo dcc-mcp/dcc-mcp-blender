@@ -492,12 +492,14 @@ def test_audit_cloth_motion(tmp_path):
 
     _new_scene()
     scene = bpy.context.scene
+    layer = bpy.context.view_layer
     for name in ("Panel", "Barrier"):
         mesh = bpy.data.meshes.new(name)
         mesh.from_pydata([(-1, -1, 0), (1, -1, 0), (0, 1, 0)], [], [(0, 1, 2)])
         obj = bpy.data.objects.new(name, mesh)
         scene.collection.objects.link(obj)
     panel = scene.objects["Panel"]
+    barrier = scene.objects["Barrier"]
     for frame, z in [(1, -1), (2, 1)]:
         panel.location.z = z
         panel.keyframe_insert(data_path="location", frame=frame)
@@ -511,6 +513,25 @@ def test_audit_cloth_motion(tmp_path):
     assert limited["reason"] == "pair_budget"
     contact = tool(*args)["context"]
     assert contact["status"] == "potential" and contact["complete"] and not contact["passed"]
+    panel.hide_viewport = True
+    hidden_obj = tool(*args)["context"]
+    assert hidden_obj["status"] == "incomplete" and not hidden_obj["passed"]
+    assert hidden_obj["reason"] == "hidden_object"
+    panel.hide_viewport = False
+    panel.hide_set(True, view_layer=layer)
+    hidden_eye = tool(*args)["context"]
+    assert hidden_eye["status"] == "incomplete" and not hidden_eye["passed"]
+    assert hidden_eye["reason"] == "hidden_object"
+    panel.hide_set(False, view_layer=layer)
+    hidden_col = bpy.data.collections.new("HiddenGroup")
+    scene.collection.children.link(hidden_col)
+    scene.collection.objects.unlink(panel)
+    hidden_col.objects.link(panel)
+    hidden_col.hide_viewport = True
+    col_hidden = tool(*args)["context"]
+    assert col_hidden["status"] == "incomplete" and not col_hidden["passed"]
+    assert col_hidden["reason"] == "hidden_object"
+    hidden_col.hide_viewport = False
     panel.location.x = 5
     panel.animation_data_clear()
     separated = tool(*args)["context"]
@@ -528,10 +549,8 @@ def test_audit_cloth_motion(tmp_path):
     bpy.ops.wm.save_as_mainfile(filepath=str(path))
     dirty = bpy.data.is_dirty
     default = tool(*args)["context"]
-    if dirty:
-        assert default["reason"] == "saved_scene_required" and not default["passed"]
-    else:
-        assert default["status"] == "clear", default
+    assert default["status"] == "incomplete" and not default["passed"]
+    assert default["reason"] == "saved_scene_required"
     mismatch = tool(*args, expected_saved_sha256="0" * 64)["context"]
     assert mismatch["status"] == "incomplete" and not mismatch["passed"]
     assert mismatch["reason"] == "saved_digest_mismatch"
@@ -540,3 +559,67 @@ def test_audit_cloth_motion(tmp_path):
     assert saved["status"] == "clear" and saved["saved_sha256"] == digest, saved
     assert saved["scope"] == "saved_file" and saved["live_dirty"] == dirty
     assert cloth.point_cache.is_baked and bpy.data.is_dirty == dirty
+
+    # Direct RNA mutation after save must still be refused without a pinned digest.
+    barrier.location.x = 5.0
+    rna_default = tool(*args)["context"]
+    assert rna_default["status"] == "incomplete" and not rna_default["passed"]
+    assert rna_default["reason"] == "saved_scene_required"
+
+    # Baked Cloth positive crossing, hidden object/collection, and snapshot modifier allowlist.
+    _new_scene()
+    scene = bpy.context.scene
+    cloth_mesh = bpy.data.meshes.new("ClothPanel")
+    cloth_mesh.from_pydata([(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)], [], [(0, 1, 2, 3)])
+    cloth_obj = bpy.data.objects.new("ClothPanel", cloth_mesh)
+    cloth_obj.location.z = 0.25
+    sub_col = bpy.data.collections.new("ClothCol")
+    scene.collection.children.link(sub_col)
+    sub_col.objects.link(cloth_obj)
+    wall_mesh = bpy.data.meshes.new("Wall")
+    wall_mesh.from_pydata([(-2, -2, 0), (2, -2, 0), (2, 2, 0), (-2, 2, 0)], [], [(0, 1, 2, 3)])
+    wall_obj = bpy.data.objects.new("Wall", wall_mesh)
+    scene.collection.objects.link(wall_obj)
+    cloth_mod = cloth_obj.modifiers.new("Cloth", "CLOTH")
+    cloth_mod.point_cache.frame_start = 1
+    cloth_mod.point_cache.frame_end = 15
+    scene.frame_set(1)
+    bpy.ops.ptcache.bake_all(bake=True)
+    assert cloth_mod.point_cache.is_baked
+    cross_path = tmp_path / "cloth_cross.blend"
+    bpy.ops.wm.save_as_mainfile(filepath=str(cross_path))
+    cross_digest = hashlib.sha256(cross_path.read_bytes()).hexdigest()
+    cross_args = ("ClothPanel", ["Wall"], 1, 15)
+    crossed = tool(*cross_args, expected_saved_sha256=cross_digest)["context"]
+    assert crossed["status"] == "potential" and crossed["complete"] and not crossed["passed"], crossed
+
+    cloth_obj.hide_viewport = True
+    crossed_hidden = tool(*cross_args, expected_saved_sha256=cross_digest)["context"]
+    assert crossed_hidden["status"] == "incomplete" and not crossed_hidden["passed"]
+    assert crossed_hidden["reason"] == "hidden_object"
+    cloth_obj.hide_viewport = False
+
+    sub_col.hide_viewport = True
+    crossed_col_hidden = tool(*cross_args, expected_saved_sha256=cross_digest)["context"]
+    assert crossed_col_hidden["status"] == "incomplete" and not crossed_col_hidden["passed"]
+    assert crossed_col_hidden["reason"] == "hidden_object"
+
+    # Worker must also reject a hidden collection saved in the snapshot even when live is visible.
+    col_hidden_path = tmp_path / "cloth_col_hidden.blend"
+    bpy.ops.wm.save_as_mainfile(filepath=str(col_hidden_path))
+    col_hidden_digest = hashlib.sha256(col_hidden_path.read_bytes()).hexdigest()
+    sub_col.hide_viewport = False
+    snap_col_hidden = tool(*cross_args, expected_saved_sha256=col_hidden_digest)["context"]
+    assert snap_col_hidden["status"] == "incomplete" and not snap_col_hidden["passed"]
+    assert snap_col_hidden["reason"] == "hidden_object"
+
+    # Worker must re-verify modifier allowlist inside the reopened snapshot.
+    disp = cloth_obj.modifiers.new("Disp", "DISPLACE")
+    assert cloth_mod.point_cache.is_baked
+    bypass_path = tmp_path / "cloth_bypass.blend"
+    bpy.ops.wm.save_as_mainfile(filepath=str(bypass_path))
+    bypass_digest = hashlib.sha256(bypass_path.read_bytes()).hexdigest()
+    cloth_obj.modifiers.remove(disp)
+    bypassed = tool(*cross_args, expected_saved_sha256=bypass_digest)["context"]
+    assert bypassed["status"] == "incomplete" and not bypassed["passed"]
+    assert bypassed["reason"] == "unsupported_modifier"

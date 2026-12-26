@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 GRID = 1 << 33
+ALLOWED_MODIFIERS = frozenset({"SUBSURF", "SOLIDIFY", "ARMATURE", "COLLISION", "CLOTH"})
 
 
 def _separated(a, b, axis, depth):
@@ -106,11 +107,15 @@ def screen(first, last, frame, names, stats, limit):
                 )
 
 
-def sample(objects, graph, topology):
+def sample(objects, graph, topology, layer=None):
     result = []
     remaining = 200000
     for obj in objects:
+        if layer is not None and not obj.visible_get(view_layer=layer):
+            raise ValueError("hidden_object")
         evaluated = obj.evaluated_get(graph)
+        if not evaluated.is_evaluated:
+            raise ValueError("snapshot_not_evaluated")
         mesh = evaluated.data
         remaining -= len(mesh.loop_triangles)
         if remaining < 0 or not mesh.loop_triangles or len(mesh.vertices) > 200000:
@@ -141,7 +146,13 @@ def audit(request):
         if bpy.data.libraries or scene.rigidbody_world:
             raise ValueError("unsupported_snapshot")
         for obj in objects:
+            if obj.type != "MESH":
+                raise ValueError("unsupported_object")
+            if not obj.visible_get(view_layer=layer):
+                raise ValueError("hidden_object")
             for modifier in obj.modifiers:
+                if modifier.type not in ALLOWED_MODIFIERS:
+                    raise ValueError("unsupported_modifier")
                 if modifier.type == "CLOTH":
                     cache = modifier.point_cache
                     if (
@@ -162,7 +173,7 @@ def audit(request):
         with bpy.context.temp_override(scene=scene, view_layer=layer):
             for frame in range(request["frame_start"], request["frame_end"] + 1):
                 scene.frame_set(frame)
-                current = sample(objects, bpy.context.evaluated_depsgraph_get(), topology)
+                current = sample(objects, bpy.context.evaluated_depsgraph_get(), topology, layer)
                 if bpy.app.autoexec_fail:
                     raise ValueError("blocked_driver")
                 if previous is not None:

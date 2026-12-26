@@ -1,8 +1,17 @@
-"""Synthetic, grid-exact motion witnesses for the isolated screening worker."""
+"""Synthetic, grid-exact motion witnesses and contract tests for motion screening."""
+
+import hashlib
+import json
+import subprocess
+import sys
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from dcc_mcp_blender import _motion_audit, _motion_worker
 from dcc_mcp_blender._motion_worker import GRID, screen
 
 
@@ -14,6 +23,87 @@ def check(first, last, limit=100):
     stats = dict(pair_tests=0, box_tests=0, potential_pairs=0, examples=[])
     screen(first, last, 5, ["plane"], stats, limit)
     return stats
+
+
+def _make_fake_cache(
+    is_baked=True,
+    use_disk_cache=False,
+    use_external=False,
+    is_outdated=False,
+    frame_start=1,
+    frame_end=10,
+):
+    return SimpleNamespace(
+        is_baked=is_baked,
+        use_disk_cache=use_disk_cache,
+        use_external=use_external,
+        is_outdated=is_outdated,
+        frame_start=frame_start,
+        frame_end=frame_end,
+    )
+
+
+def _make_fake_obj(name, obj_type="MESH", visible=True, modifiers=()):
+    return SimpleNamespace(
+        name=name,
+        type=obj_type,
+        modifiers=list(modifiers),
+        visible_get=lambda view_layer=None: visible,
+    )
+
+
+def _install_fake_bpy(
+    monkeypatch,
+    objects,
+    *,
+    filepath="",
+    is_dirty=False,
+    libraries=(),
+    rigidbody_world=None,
+    write_library=None,
+):
+    class _FakeScene:
+        def __init__(self):
+            self.name = "Scene"
+            self.rigidbody_world = rigidbody_world
+            self.view_layers = {"ViewLayer": layer}
+
+    layer = SimpleNamespace(name="ViewLayer", objects={obj.name: obj for obj in objects})
+    scene = _FakeScene()
+    writer = write_library or (lambda path, *_args, **_kw: Path(path).write_bytes(b"blend"))
+    bpy = SimpleNamespace(
+        app=SimpleNamespace(binary_path="blender", autoexec_fail=False),
+        context=SimpleNamespace(
+            scene=scene,
+            view_layer=layer,
+            temp_override=lambda **_kw: nullcontext(),
+            evaluated_depsgraph_get=lambda: None,
+        ),
+        data=SimpleNamespace(
+            libraries=type("Libs", (list,), {"write": staticmethod(writer)})(libraries),
+            filepath=filepath,
+            is_dirty=is_dirty,
+            scenes={"Scene": scene},
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "bpy", bpy)
+    return bpy
+
+
+def _mock_worker(monkeypatch, payload=None, side_effect=None):
+    calls = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(cmd)
+        if side_effect is not None:
+            raise side_effect
+        scratch = Path(cmd[-1])
+        if payload is not None:
+            (scratch / "response.json").write_text(json.dumps(payload))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(_motion_audit.subprocess, "run", fake_run)
+    return calls
 
 
 def test_moving_collider_crosses_between_clear_endpoints():
@@ -64,3 +154,147 @@ def test_small_panel_against_sloped_barrier():
     hit = check([panel - [0, 0, 13 * (GRID // 1024)], barrier], [panel + [0, 0, 10 * (GRID // 1024)], barrier])
     lo, hi = hit["examples"][0]["window"]
     assert lo <= 12 / 23 <= hi
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("Panel", "Barrier", 1, 2, 250000, None),
+        ("Panel", [], 1, 2, 250000, None),
+        ("Panel", ["Panel"], 1, 2, 250000, None),
+        ("Panel", [""], 1, 2, 250000, None),
+        ("Panel", ["Barrier"], 1, 49, 250000, None),
+        ("Panel", ["Barrier"], 2, 2, 250000, None),
+        ("Panel", ["Barrier"], 1, 2, 0, None),
+        ("Panel", ["Barrier"], 1, 2, 1000001, None),
+        ("Panel", ["Barrier"], 1, 2, True, None),
+        ("Panel", ["Barrier"], 1, 2, 250000, "ABC"),
+        ("Panel", ["Barrier"], 1, 2, 250000, "A" * 64),
+    ],
+)
+def test_audit_cloth_motion_rejects_invalid_inputs(monkeypatch, args):
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel"), _make_fake_obj("Barrier")])
+    res = _motion_audit.audit_cloth_motion(*args)
+    assert res["success"] is False
+
+
+def test_audit_cloth_motion_preflight_guards(monkeypatch):
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel")])
+    assert _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2)["success"] is False
+
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel", obj_type="CAMERA"), _make_fake_obj("Barrier")])
+    assert _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2)["success"] is False
+
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel", visible=False), _make_fake_obj("Barrier")])
+    hidden = _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2)["context"]
+    assert hidden["status"] == "incomplete" and not hidden["passed"] and hidden["reason"] == "hidden_object"
+
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel"), _make_fake_obj("Barrier")], libraries=["lib.blend"])
+    assert _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2)["context"]["reason"] == "unsupported_scene"
+
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel"), _make_fake_obj("Barrier")], rigidbody_world=object())
+    assert _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2)["context"]["reason"] == "unsupported_scene"
+
+    displace = SimpleNamespace(name="Disp", type="DISPLACE")
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel", modifiers=[displace]), _make_fake_obj("Barrier")])
+    assert _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2)["context"]["reason"] == "unsupported_modifier"
+
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel"), _make_fake_obj("Barrier")])
+    non_cloth = _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2, expected_saved_sha256="0" * 64)["context"]
+    assert non_cloth["status"] == "incomplete" and non_cloth["reason"] == "embedded_bake_required"
+
+    bad_cloth = SimpleNamespace(name="Cloth", type="CLOTH", point_cache=_make_fake_cache(is_baked=False))
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel", modifiers=[bad_cloth]), _make_fake_obj("Barrier")])
+    assert _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2)["context"]["reason"] == "embedded_bake_required"
+
+
+def test_audit_cloth_motion_saved_file_requires_explicit_digest(monkeypatch, tmp_path):
+    blend = tmp_path / "cloth.blend"
+    blend.write_bytes(b"fake-blend-data")
+    digest = hashlib.sha256(blend.read_bytes()).hexdigest()
+    cloth = SimpleNamespace(name="Cloth", type="CLOTH", point_cache=_make_fake_cache())
+
+    _install_fake_bpy(
+        monkeypatch,
+        [_make_fake_obj("Panel", modifiers=[cloth]), _make_fake_obj("Barrier")],
+        filepath="",
+        is_dirty=False,
+    )
+    assert _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2)["context"]["reason"] == "saved_scene_required"
+
+    _install_fake_bpy(
+        monkeypatch,
+        [_make_fake_obj("Panel", modifiers=[cloth]), _make_fake_obj("Barrier")],
+        filepath=str(blend),
+        is_dirty=False,
+    )
+    calls = _mock_worker(monkeypatch, payload={"status": "clear", "pair_tests": 1})
+    default = _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2)["context"]
+    assert default["status"] == "incomplete" and not default["passed"]
+    assert default["reason"] == "saved_scene_required"
+    assert not calls
+
+    mismatch = _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2, expected_saved_sha256="0" * 64)["context"]
+    assert mismatch["status"] == "incomplete" and mismatch["reason"] == "saved_digest_mismatch"
+    assert not calls
+
+    ok = _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2, expected_saved_sha256=digest)["context"]
+    assert ok["status"] == "clear" and ok["complete"] and ok["passed"]
+    assert ok["scope"] == "saved_file" and ok["saved_sha256"] == digest and ok["live_dirty"] is False
+    assert ok["mutation_applied"] is False and len(calls) == 1
+
+
+def test_audit_cloth_motion_worker_failures_fail_closed(monkeypatch):
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel"), _make_fake_obj("Barrier")])
+
+    _mock_worker(monkeypatch, side_effect=subprocess.TimeoutExpired(cmd="blender", timeout=20))
+    timeout = _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2)["context"]
+    assert timeout["status"] == "incomplete" and not timeout["passed"] and timeout["reason"] == "worker_timeout"
+
+    _mock_worker(monkeypatch, side_effect=subprocess.CalledProcessError(returncode=1, cmd="blender"))
+    crashed = _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2)["context"]
+    assert crashed["status"] == "incomplete" and not crashed["passed"] and crashed["reason"] == "snapshot_failed"
+
+    _mock_worker(monkeypatch, payload=None)
+    missing = _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2)["context"]
+    assert missing["status"] == "incomplete" and not missing["passed"] and missing["reason"] == "snapshot_failed"
+
+
+def test_worker_sample_rejects_hidden_or_unevaluated_objects():
+    hidden_obj = SimpleNamespace(
+        name="Panel",
+        visible_get=lambda view_layer=None: False,
+        evaluated_get=lambda _graph: SimpleNamespace(is_evaluated=True),
+    )
+    with pytest.raises(ValueError, match="hidden_object"):
+        _motion_worker.sample([hidden_obj], None, {}, layer=object())
+
+    uneval_obj = SimpleNamespace(
+        name="Panel",
+        visible_get=lambda view_layer=None: True,
+        evaluated_get=lambda _graph: SimpleNamespace(is_evaluated=False),
+    )
+    with pytest.raises(ValueError, match="snapshot_not_evaluated"):
+        _motion_worker.sample([uneval_obj], None, {}, layer=object())
+
+
+def test_worker_audit_rechecks_object_type_visibility_and_modifier_allowlist(monkeypatch):
+    base_request = {
+        "scene": "Scene",
+        "layer": "ViewLayer",
+        "object_name": "Panel",
+        "colliders": ["Barrier"],
+        "frame_start": 1,
+        "frame_end": 2,
+        "max_tests": 100,
+        "bakes": [],
+    }
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel", obj_type="CAMERA"), _make_fake_obj("Barrier")])
+    assert _motion_worker.audit(base_request)["reason"] == "unsupported_object"
+
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel", visible=False), _make_fake_obj("Barrier")])
+    assert _motion_worker.audit(base_request)["reason"] == "hidden_object"
+
+    displace = SimpleNamespace(name="Disp", type="DISPLACE")
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel", modifiers=[displace]), _make_fake_obj("Barrier")])
+    assert _motion_worker.audit(base_request)["reason"] == "unsupported_modifier"
