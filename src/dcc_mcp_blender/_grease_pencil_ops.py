@@ -13,6 +13,7 @@ names rather than flattening them behind ambiguous labels.
 
 from __future__ import annotations
 
+import itertools
 from typing import Any, Dict, List, Optional, Tuple
 
 from dcc_mcp_core.skill import skill_error, skill_exception, skill_success
@@ -154,8 +155,6 @@ SUPPORTED_READ_FIELDS: Dict[str, Dict[str, List[str]]] = {
             "softness",
             "fill_color",
             "fill_opacity",
-            "aspect_ratio",
-            "time_start",
             "points",
         ],
         "point": [
@@ -166,8 +165,6 @@ SUPPORTED_READ_FIELDS: Dict[str, Dict[str, List[str]]] = {
             "delta_time",
             "select",
             "vertex_color",
-            "handle_left",
-            "handle_right",
         ],
     },
     DATA_MODEL_NONE: {},
@@ -399,17 +396,25 @@ def _active_frame_of(layer: Any, data_model: str) -> Any:
     return getattr(layer, "active_frame", None)
 
 
-def _frame_strokes_and_storage(frame: Any, data_model: str) -> Tuple[List[Any], str]:
+def _reiterable_collection(coll: Any) -> Any:
+    if coll is None:
+        return ()
+    if hasattr(coll, "__len__"):
+        return coll
+    return list(coll)
+
+
+def _frame_strokes_and_storage(frame: Any, data_model: str) -> Tuple[Any, str]:
     if frame is None:
-        return [], "none"
+        return (), "none"
     if data_model == DATA_MODEL_V3:
         drawing = getattr(frame, "drawing", None)
         if drawing is not None:
             strokes = getattr(drawing, "strokes", None)
-            return list(strokes) if strokes is not None else [], "frame.drawing.strokes"
-        return [], "frame.drawing.strokes"
+            return _reiterable_collection(strokes), "frame.drawing.strokes"
+        return (), "frame.drawing.strokes"
     strokes = getattr(frame, "strokes", None)
-    return list(strokes) if strokes is not None else [], "frame.strokes"
+    return _reiterable_collection(strokes), "frame.strokes"
 
 
 def _extract_onion_skin(gp_data: Any) -> Dict[str, Any]:
@@ -471,8 +476,14 @@ def _extract_layer_groups(gp_data: Any, data_model: str) -> Dict[str, Any]:
     groups: List[Dict[str, Any]] = []
     for order_index, group in enumerate(groups_coll):
         parent_group = getattr(group, "parent_group", None)
-        children_raw = getattr(group, "children", None) or ()
-        child_names = [str(getattr(child, "name", "") or getattr(child, "info", "") or "") for child in children_raw]
+        children_raw = getattr(group, "children", None)
+        if children_raw is None:
+            # Blender 4.3-5.0 (including 4.5 LTS) lacks GreasePencilLayerGroup.children.
+            child_names: Optional[List[str]] = None
+        else:
+            child_names = [
+                str(getattr(child, "name", "") or getattr(child, "info", "") or "") for child in children_raw
+            ]
         groups.append(
             {
                 "name": str(getattr(group, "name", "") or ""),
@@ -526,14 +537,15 @@ def _extract_drawing_attributes(drawing: Any, max_attributes: int = _DEFAULT_MAX
 
 
 def _extract_point_summary(
-    points: List[Any],
+    points: Any,
     data_model: str,
     *,
     include_points: bool,
     max_points: int,
 ) -> Dict[str, Any]:
-    total_points = len(points)
-    if not include_points:
+    points_coll = () if points is None else points
+    total_points = _safe_len(points_coll)
+    if not include_points or max_points <= 0:
         return {
             "total_points": total_points,
             "returned_points": 0,
@@ -541,7 +553,7 @@ def _extract_point_summary(
             "samples": [],
         }
 
-    limited = points[:max_points]
+    limited = itertools.islice(points_coll, max_points)
     samples: List[Dict[str, Any]] = []
     for idx, pt in enumerate(limited):
         if data_model == DATA_MODEL_V3:
@@ -585,7 +597,7 @@ def _extract_stroke_summary(
     include_points: bool,
     max_points: int,
 ) -> Dict[str, Any]:
-    points = list(getattr(stroke, "points", None) or ())
+    points = _reiterable_collection(getattr(stroke, "points", None))
     point_summary = _extract_point_summary(
         points,
         data_model,
@@ -596,7 +608,7 @@ def _extract_stroke_summary(
         "index": index,
         "material_index": getattr(stroke, "material_index", None),
         "select": getattr(stroke, "select", None),
-        "point_count": len(points),
+        "point_count": point_summary["total_points"],
         "points": point_summary,
     }
     if data_model == DATA_MODEL_V3:
@@ -630,6 +642,7 @@ def _extract_layer_summary(
     order_index: int,
     *,
     is_active: bool,
+    include_geometry_counts: bool = True,
 ) -> Dict[str, Any]:
     name, name_source = _layer_name(layer, data_model)
     frames = list(getattr(layer, "frames", None) or ())
@@ -640,12 +653,18 @@ def _extract_layer_summary(
         fn = getattr(frame, "frame_number", None)
         if fn is not None:
             frame_numbers.append(int(fn))
-        strokes, _ = _frame_strokes_and_storage(frame, data_model)
-        stroke_count += len(strokes)
-        for stroke in strokes:
-            point_count += _safe_len(getattr(stroke, "points", None))
+        if include_geometry_counts:
+            strokes, _ = _frame_strokes_and_storage(frame, data_model)
+            stroke_count += _safe_len(strokes)
+            for stroke in strokes:
+                point_count += _safe_len(getattr(stroke, "points", None))
 
     active_frame = _active_frame_of(layer, data_model)
+    active_frame_number: Optional[int] = None
+    if active_frame is not None:
+        active_fn = getattr(active_frame, "frame_number", None)
+        if active_fn is not None:
+            active_frame_number = int(active_fn)
     parent = getattr(layer, "parent", None)
     parent_group = getattr(layer, "parent_group", None) if data_model == DATA_MODEL_V3 else None
 
@@ -667,7 +686,7 @@ def _extract_layer_summary(
         "channel_color": _safe_list_rgba_or_vec(getattr(layer, "channel_color", None)),
         "parent": str(getattr(parent, "name", "") or "") if parent is not None else None,
         "parent_bone": getattr(layer, "parent_bone", None),
-        "active_frame_number": int(getattr(active_frame, "frame_number")) if active_frame is not None else None,
+        "active_frame_number": active_frame_number,
         "frame_count": len(frames),
         "frame_numbers": frame_numbers,
         "stroke_count": stroke_count,
@@ -951,7 +970,11 @@ def inspect_grease_pencil_layer(
         frames_raw = list(getattr(target_layer, "frames", None) or ())
         if frame_number is not None:
             target_fn = int(frame_number)
-            selected_frames = [f for f in frames_raw if int(getattr(f, "frame_number", -999999)) == target_fn]
+            selected_frames = [
+                f
+                for f in frames_raw
+                if getattr(f, "frame_number", None) is not None and int(getattr(f, "frame_number")) == target_fn
+            ]
             if not selected_frames:
                 return skill_error(
                     "Frame not found",
@@ -974,6 +997,7 @@ def inspect_grease_pencil_layer(
             data_model,
             target_order_index,
             is_active=(target_layer is active_layer),
+            include_geometry_counts=(frame_number is not None),
         )
 
         frame_summaries: List[Dict[str, Any]] = []
@@ -981,12 +1005,12 @@ def inspect_grease_pencil_layer(
         total_points = 0
         for frame in selected_frames:
             strokes_raw, storage_kind = _frame_strokes_and_storage(frame, data_model)
-            stroke_total = len(strokes_raw)
+            stroke_total = _safe_len(strokes_raw)
             point_total = sum(_safe_len(getattr(s, "points", None)) for s in strokes_raw)
             total_strokes += stroke_total
             total_points += point_total
 
-            limited_strokes = strokes_raw[:bounded_max_strokes]
+            limited_strokes = itertools.islice(strokes_raw, bounded_max_strokes) if bounded_max_strokes > 0 else ()
             stroke_summaries = [
                 _extract_stroke_summary(
                     stroke,
@@ -998,8 +1022,9 @@ def inspect_grease_pencil_layer(
                 for idx, stroke in enumerate(limited_strokes)
             ]
 
+            raw_fn = getattr(frame, "frame_number", None)
             frame_entry: Dict[str, Any] = {
-                "frame_number": int(getattr(frame, "frame_number", 0)),
+                "frame_number": int(raw_fn) if raw_fn is not None else None,
                 "keyframe_type": getattr(frame, "keyframe_type", None),
                 "select": getattr(frame, "select", None),
                 "stroke_storage": storage_kind,
@@ -1019,6 +1044,10 @@ def inspect_grease_pencil_layer(
                     "truncated": False,
                 }
             frame_summaries.append(frame_entry)
+
+        if frame_number is None:
+            layer_summary["stroke_count"] = total_strokes
+            layer_summary["point_count"] = total_points
 
         return skill_success(
             "Inspected layer '{}' on {} object '{}'".format(layer_name, data_model, object_name),

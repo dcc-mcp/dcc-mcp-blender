@@ -669,3 +669,199 @@ def test_none_host_and_error_paths(monkeypatch):
     missing_frame = gp_ops.inspect_grease_pencil_layer("HeroGP", "Lines", frame_number=999)
     assert missing_frame["success"] is False
     assert missing_frame["context"]["frame_number"] == 999
+
+
+class _CountingSequence:
+    """Sequence double with __len__ that counts iteration and yielded items."""
+
+    def __init__(self, items: List[Any]):
+        self._items = list(items)
+        self.iter_count = 0
+        self.yielded_count = 0
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __iter__(self):
+        self.iter_count += 1
+        for item in self._items:
+            self.yielded_count += 1
+            yield item
+
+
+def _make_v3_45_bpy_without_group_children(*, empty_group_with_attr: bool = False) -> types.ModuleType:
+    bpy = types.ModuleType("bpy")
+    bpy.app = types.SimpleNamespace(version=(4, 5, 13))
+    bpy.types = types.SimpleNamespace(Object=_make_object_class(["MESH", "GREASEPENCIL"]))
+
+    pts = [_FakeV3Point((0.0, 0.0, 0.0))]
+    frame1 = _FakeV3Frame(1, _FakeV3Drawing([_FakeV3Stroke(pts)]))
+
+    class _Fake45LayerGroup:
+        def __init__(self, name: str):
+            self.name = name
+            self.hide = False
+            self.lock = False
+            self.select = False
+            self.use_masks = False
+            self.use_onion_skinning = True
+            self.color_tag = "NONE"
+            self.is_expanded = True
+            self.parent_group = None
+
+    if empty_group_with_attr:
+        grp: Any = _FakeLayerGroup("EmptyGroup", children=[])
+    else:
+        grp = _Fake45LayerGroup("SketchGroup")
+
+    layer = _FakeV3Layer("InkLayer", [frame1], parent_group=None if empty_group_with_attr else grp)
+    gp_data = _FakeGPData("V3Data45", _FakeNamedCollection([layer], active=layer), layer_groups=[grp])
+    gp_obj = _FakeObject("V3Hero45", "GREASEPENCIL", gp_data)
+
+    bpy.data = types.SimpleNamespace(
+        grease_pencils=_FakeNamedCollection([gp_data], rna_id="BlendDataGreasePencilsV3"),
+        objects=_FakeNamedCollection([gp_obj]),
+    )
+    bpy.ops = types.SimpleNamespace(
+        object=_FakeNamespace({"convert": _FakeConvertOp(["CURVE", "MESH"])}),
+        grease_pencil=_FakeNamespace({"layer_add": lambda: None}),
+    )
+    return bpy
+
+
+def test_supported_read_fields_match_actual_output(monkeypatch):
+    # Legacy GPencil
+    monkeypatch.setitem(sys.modules, "bpy", _make_legacy_bpy())
+    legacy_caps = gp_ops.get_grease_pencil_capabilities()["context"]["supported_read_fields"]
+    legacy_layer = gp_ops.inspect_grease_pencil_layer("HeroGP", "Lines", frame_number=1)["context"]
+    legacy_stroke = legacy_layer["frames"][0]["strokes"][0]
+    legacy_point = legacy_stroke["points"]["samples"][0]
+    assert set(legacy_caps["stroke"]).issubset(set(legacy_stroke.keys()))
+    assert set(legacy_caps["point"]).issubset(set(legacy_point.keys()))
+
+    # Grease Pencil v3
+    monkeypatch.setitem(sys.modules, "bpy", _make_v3_bpy())
+    v3_caps = gp_ops.get_grease_pencil_capabilities()["context"]["supported_read_fields"]
+    v3_obj = gp_ops.inspect_grease_pencil_object("V3Hero")["context"]
+    v3_group = v3_obj["layer_groups"]["groups"][0]
+    v3_layer = gp_ops.inspect_grease_pencil_layer("V3Hero", "InkLayer", frame_number=5)["context"]
+    v3_stroke = v3_layer["frames"][0]["strokes"][0]
+    v3_point = v3_stroke["points"]["samples"][0]
+
+    assert set(v3_caps["layer_group"]).issubset(set(v3_group.keys()))
+    assert set(v3_caps["stroke"]).issubset(set(v3_stroke.keys()))
+    assert set(v3_caps["point"]).issubset(set(v3_point.keys()))
+    for unimplemented in ("aspect_ratio", "time_start"):
+        assert unimplemented not in v3_caps["stroke"]
+    for unimplemented in ("handle_left", "handle_right"):
+        assert unimplemented not in v3_caps["point"]
+
+
+def test_v3_blender_45_layer_group_without_children_reports_none(monkeypatch):
+    monkeypatch.setitem(sys.modules, "bpy", _make_v3_45_bpy_without_group_children(empty_group_with_attr=False))
+    res = gp_ops.inspect_grease_pencil_object("V3Hero45")
+    assert res["success"] is True
+    ctx = res["context"]
+    assert ctx["layer_groups"]["supported"] is True
+    assert ctx["layer_groups"]["groups"][0]["name"] == "SketchGroup"
+    assert ctx["layer_groups"]["groups"][0]["children"] is None
+    assert ctx["layers"][0]["parent_group"] == "SketchGroup"
+
+    # A group that exposes .children=[] (Blender 5.1+) still reports [].
+    monkeypatch.setitem(sys.modules, "bpy", _make_v3_45_bpy_without_group_children(empty_group_with_attr=True))
+    empty_res = gp_ops.inspect_grease_pencil_object("V3Hero45")
+    assert empty_res["success"] is True
+    assert empty_res["context"]["layer_groups"]["groups"][0]["children"] == []
+
+
+def test_bounded_point_and_stroke_reading_avoids_full_iteration(monkeypatch):
+    pts_seq = _CountingSequence([_FakeV3Point((float(i), 0.0, 0.0)) for i in range(10)])
+    pts_seq_2 = _CountingSequence([_FakeV3Point((float(i), 1.0, 0.0)) for i in range(5)])
+    strokes_seq = _CountingSequence([_FakeV3Stroke(pts_seq), _FakeV3Stroke(pts_seq_2)])
+
+    bpy = types.ModuleType("bpy")
+    bpy.app = types.SimpleNamespace(version=(5, 2, 3))
+    bpy.types = types.SimpleNamespace(Object=_make_object_class(["GREASEPENCIL"]))
+    frame = _FakeV3Frame(1, _FakeV3Drawing(strokes_seq))
+    layer = _FakeV3Layer("DenseLayer", [frame])
+    gp_data = _FakeGPData("DenseData", _FakeNamedCollection([layer], active=layer), layer_groups=[])
+    bpy.data = types.SimpleNamespace(
+        grease_pencils=_FakeNamedCollection([gp_data], rna_id="BlendDataGreasePencilsV3"),
+        objects=_FakeNamedCollection([_FakeObject("DenseGP", "GREASEPENCIL", gp_data)]),
+    )
+    bpy.ops = types.SimpleNamespace()
+    monkeypatch.setitem(sys.modules, "bpy", bpy)
+
+    # include_points=False must never iterate stroke.points.
+    res_no_pts = gp_ops.inspect_grease_pencil_layer("DenseGP", "DenseLayer", include_points=False)
+    assert res_no_pts["success"] is True
+    assert pts_seq.iter_count == 0
+    assert pts_seq.yielded_count == 0
+    assert pts_seq_2.iter_count == 0
+    assert res_no_pts["context"]["layer"]["stroke_count"] == 2
+    assert res_no_pts["context"]["layer"]["point_count"] == 15
+    assert res_no_pts["context"]["frames"][0]["strokes"][0]["point_count"] == 10
+    assert res_no_pts["context"]["frames"][0]["strokes"][0]["points"]["truncated"] is True
+    # Only one pass over strokes_seq when frame_number is omitted.
+    assert strokes_seq.iter_count == 2  # 1 for point_total sum, 1 for islice(strokes_seq, max_strokes)
+
+    # max_points_per_stroke=0 must never iterate stroke.points.
+    res_zero_pts = gp_ops.inspect_grease_pencil_layer(
+        "DenseGP", "DenseLayer", include_points=True, max_points_per_stroke=0
+    )
+    assert res_zero_pts["success"] is True
+    assert pts_seq.iter_count == 0
+    assert pts_seq.yielded_count == 0
+    assert res_zero_pts["context"]["frames"][0]["strokes"][0]["points"]["returned_points"] == 0
+    assert res_zero_pts["context"]["frames"][0]["strokes"][0]["points"]["truncated"] is True
+
+    # max_strokes=0 must not call _extract_stroke_summary or iterate points.
+    strokes_seq.iter_count = 0
+    res_zero_strokes = gp_ops.inspect_grease_pencil_layer("DenseGP", "DenseLayer", max_strokes=0)
+    assert res_zero_strokes["success"] is True
+    assert pts_seq.iter_count == 0
+    assert res_zero_strokes["context"]["frames"][0]["strokes"] == []
+    assert res_zero_strokes["context"]["frames"][0]["strokes_truncated"] is True
+    assert strokes_seq.iter_count == 1  # only point_total sum, no islice pass
+
+    # max_points_per_stroke=2 with max_strokes=1 must yield only 2 points from stroke 0 and never touch stroke 1.
+    pts_seq.iter_count = 0
+    pts_seq.yielded_count = 0
+    pts_seq_2.iter_count = 0
+    res_partial = gp_ops.inspect_grease_pencil_layer(
+        "DenseGP",
+        "DenseLayer",
+        max_strokes=1,
+        max_points_per_stroke=2,
+        include_points=True,
+    )
+    assert res_partial["success"] is True
+    assert pts_seq.iter_count == 1
+    assert pts_seq.yielded_count == 2
+    assert pts_seq_2.iter_count == 0
+    s0 = res_partial["context"]["frames"][0]["strokes"][0]
+    assert s0["points"]["total_points"] == 10
+    assert s0["points"]["returned_points"] == 2
+    assert s0["points"]["truncated"] is True
+
+
+def test_none_frame_number_handled_without_type_error(monkeypatch):
+    bpy = _make_legacy_bpy()
+    gp_obj = bpy.data.objects[1]
+    layer = gp_obj.data.layers[0]
+    none_frame = _FakeLegacyFrame(None, [_FakeLegacyStroke([_FakeLegacyPoint((0.0, 0.0, 0.0))])])  # type: ignore[arg-type]
+    layer.frames.append(none_frame)
+    layer.active_frame = none_frame
+    monkeypatch.setitem(sys.modules, "bpy", bpy)
+
+    obj_res = gp_ops.inspect_grease_pencil_object("HeroGP")
+    assert obj_res["success"] is True
+    assert obj_res["context"]["layers"][0]["active_frame_number"] is None
+
+    all_frames = gp_ops.inspect_grease_pencil_layer("HeroGP", "Lines")
+    assert all_frames["success"] is True
+    assert all_frames["context"]["frames"][-1]["frame_number"] is None
+
+    filtered = gp_ops.inspect_grease_pencil_layer("HeroGP", "Lines", frame_number=1)
+    assert filtered["success"] is True
+    assert [f["frame_number"] for f in filtered["context"]["frames"]] == [1]
