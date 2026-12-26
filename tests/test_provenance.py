@@ -551,3 +551,221 @@ def test_register_rejects_a_runtime_outside_the_declared_root(monkeypatch, tmp_p
 
     assert type(raised.value).__name__ == "PackageProvenanceError"
     assert "resolved outside the expected package root" in str(raised.value)
+
+
+# --------------------------------------------------------------------------- #
+# Unloaded older distribution coexistence (#437)
+# --------------------------------------------------------------------------- #
+
+
+def test_describe_module_does_not_import_unloaded_package(monkeypatch, tmp_path):
+    """Provenance inspection must not execute or register an unloaded package."""
+    from dcc_mcp_blender import _provenance
+
+    package = tmp_path / "probe_unloaded"
+    package.mkdir()
+    (package / "__init__.py").write_text('raise RuntimeError("must not be imported")\n', encoding="utf-8")
+    (package / "__version__.py").write_text('__version__ = "0.2.34"\n', encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "probe_unloaded", raising=False)
+
+    assert _provenance.describe_module("probe_unloaded") is None
+    assert "probe_unloaded" not in sys.modules
+
+
+def test_describe_module_reports_bridged_canonical_module_without_importing(monkeypatch, tmp_path):
+    """After detach(), an installed alias bridge still reports the active copy."""
+    from dcc_mcp_blender import _extension_imports, _provenance
+
+    canonical_origin = _write_distribution(tmp_path, name="probe_bridged_canonical", version="0.2.35")
+    canonical = _fake_module("probe_bridged_canonical", canonical_origin, "0.2.35")
+    monkeypatch.setitem(sys.modules, "probe_bridged_canonical", canonical)
+    monkeypatch.delitem(sys.modules, "probe_bridged", raising=False)
+    bridge = _extension_imports.install_extension_import_aliases("probe_bridged_canonical", "probe_bridged")
+    try:
+        bridge.detach()
+        assert "probe_bridged" not in sys.modules
+
+        provenance = _provenance.describe_module("probe_bridged")
+
+        assert provenance is not None
+        assert provenance.version == "0.2.35"
+        assert os.path.realpath(provenance.origin) == os.path.realpath(str(canonical_origin))
+        assert "probe_bridged" not in sys.modules
+    finally:
+        bridge.uninstall()
+        monkeypatch.delitem(sys.modules, "probe_bridged", raising=False)
+
+
+def test_describe_module_reads_addon_version_without_triggering_public_api(monkeypatch):
+    """Reading an extension entry's version must not eagerly import ``_public_api``."""
+    from dcc_mcp_blender import _provenance
+
+    extension_name = "bl_ext.user_default.dcc_mcp_blender_lazy_ver"
+    module = _load_addon_entry(monkeypatch, extension_name)
+    public_api_name = f"{extension_name}._public_api"
+    monkeypatch.delitem(sys.modules, public_api_name, raising=False)
+
+    provenance = _provenance.describe_module(extension_name)
+
+    assert provenance is not None
+    assert provenance.version == module.__addon_version__
+    assert public_api_name not in sys.modules
+
+
+def test_describe_module_unwraps_version_submodule_binding(monkeypatch):
+    """Importing ``.__version__`` binds a submodule object onto the package dict.
+
+    ``server.py`` and ``_public_api.py`` both import ``.__version__`` before the
+    extension entry overwrites ``__version__`` with the string value. Provenance
+    inspection must extract the version string from the submodule (or fall back
+    to ``__addon_version__``) instead of stringifying the module repr.
+    """
+    from dcc_mcp_blender import _provenance
+
+    extension_name = "bl_ext.user_default.dcc_mcp_blender_ver_submodule"
+    module = _load_addon_entry(monkeypatch, extension_name)
+    version_submodule = importlib.import_module(f"{extension_name}.__version__")
+    monkeypatch.setitem(sys.modules, f"{extension_name}.__version__", version_submodule)
+
+    assert isinstance(module.__dict__.get("__version__"), ModuleType)
+    provenance = _provenance.describe_module(extension_name)
+    assert provenance is not None
+    assert provenance.version == version_submodule.__version__
+    assert "<module" not in provenance.version
+    assert _provenance.version_tuple(provenance.version) > (0, 0, 0)
+
+    # An empty/non-string submodule binding falls back to __addon_version__.
+    empty_submodule = ModuleType(f"{extension_name}.__version__")
+    monkeypatch.setitem(module.__dict__, "__version__", empty_submodule)
+    fallback = _provenance.describe_module(extension_name)
+    assert fallback is not None
+    assert fallback.version == module.__addon_version__
+
+    # An unrelated non-string without __addon_version__ yields "" rather than repr().
+    monkeypatch.delitem(module.__dict__, "__addon_version__", raising=False)
+    missing = _provenance.describe_module(extension_name)
+    assert missing is not None
+    assert missing.version == ""
+
+
+def test_describe_module_returns_plain_version_after_public_api_import(monkeypatch):
+    """Importing ``_public_api`` under an extension namespace must keep version clean."""
+    from dcc_mcp_blender import _provenance
+
+    extension_name = "bl_ext.user_default.dcc_mcp_blender_public_api_ver"
+    module = _load_addon_entry(monkeypatch, extension_name)
+    try:
+        public_api = importlib.import_module(f"{extension_name}._public_api")
+        assert isinstance(module.__dict__.get("__version__"), ModuleType)
+
+        provenance = _provenance.describe_module(extension_name)
+        assert provenance is not None
+        assert provenance.version == public_api.__version__
+        assert "<module" not in provenance.version
+
+        # In the wheel channel, IMPORT_PROVENANCE_REPORT runs while __version__
+        # is bound to the submodule; verify it reports a plain version string too.
+        wheel_report = importlib.import_module("dcc_mcp_blender").IMPORT_PROVENANCE_REPORT
+        blender_entries = [item for item in wheel_report.modules if item.name == "dcc_mcp_blender"]
+        assert blender_entries
+        assert blender_entries[0].version == public_api.__version__
+        assert "<module" not in blender_entries[0].version
+    finally:
+        for name in tuple(sys.modules):
+            if name == extension_name or name.startswith(f"{extension_name}."):
+                monkeypatch.delitem(sys.modules, name, raising=False)
+
+
+def test_register_succeeds_with_unloaded_older_distribution_on_sys_path(monkeypatch, tmp_path, capsys):
+    """An unloaded older copy on ``sys.path`` must not block newer extension enablement."""
+    from contextlib import nullcontext
+
+    extension_name = "bl_ext.user_default.dcc_mcp_blender_upgrade_repro"
+    module = _load_addon_entry(monkeypatch, extension_name)
+
+    older = tmp_path / "older"
+    package = older / "dcc_mcp_blender"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text('raise RuntimeError("older copy must not be imported")\n', encoding="utf-8")
+    (package / "__version__.py").write_text('__version__ = "0.2.34"\n', encoding="utf-8")
+    monkeypatch.syspath_prepend(str(older))
+
+    newer = tmp_path / "newer"
+    _write_distribution(newer, version="0.2.35")
+    monkeypatch.setattr(module, "_own_package_dir", lambda: str(newer / "dcc_mcp_blender"))
+    monkeypatch.delenv("DCC_MCP_BLENDER_PACKAGE_ROOT", raising=False)
+    monkeypatch.delenv("DCC_MCP_PACKAGE_ROOT", raising=False)
+    monkeypatch.delenv("DCC_MCP_BACKGROUND_RENDER", raising=False)
+    monkeypatch.delenv("DCC_MCP_UI_CONTROL_PROCESS_ID", raising=False)
+
+    fake_server = SimpleNamespace(is_running=True, mcp_url="http://127.0.0.1:1234/mcp")
+    fake_dispatcher = SimpleNamespace(start=lambda: None, stop=lambda: None)
+    fake_core = SimpleNamespace(capture_bootstrap_errors=lambda *a, **kw: nullcontext())
+    monkeypatch.setitem(sys.modules, "dcc_mcp_core", fake_core)
+
+    original_addon_module = module._addon_module
+
+    def addon_module(name):
+        if name == "_core_compat":
+            return SimpleNamespace(require_compatible_core=lambda: None)
+        if name == "host":
+            return SimpleNamespace(BlenderUiDispatcher=lambda: fake_dispatcher)
+        if name == "server":
+            return SimpleNamespace(
+                get_server=lambda: None,
+                start_server=lambda **kw: fake_server,
+                stop_server=lambda: None,
+            )
+        return original_addon_module(name)
+
+    monkeypatch.setattr(module, "_addon_module", addon_module)
+    monkeypatch.setattr(module, "_restore_isolated_pythonpath", lambda: None)
+
+    try:
+        # Simulate _public_api running its import-time provenance report too.
+        original_addon_module("_provenance").check_provenance(raise_on_violation=False)
+        module.register()
+
+        assert "keeping the extension" in capsys.readouterr().out
+        public = importlib.import_module("dcc_mcp_blender")
+        assert public._dcc_mcp_alias_target is module
+    finally:
+        module._remove_runtime_import_aliases()
+        for name in tuple(sys.modules):
+            if name == "dcc_mcp_blender" or name.startswith("dcc_mcp_blender."):
+                monkeypatch.delitem(sys.modules, name, raising=False)
+
+
+def test_register_still_rejects_preloaded_conflicting_public_package(monkeypatch, tmp_path):
+    """The strict alias conflict guard must stay intact for genuinely loaded modules."""
+    from contextlib import nullcontext
+
+    extension_name = "bl_ext.user_default.dcc_mcp_blender_preloaded_conflict"
+    module = _load_addon_entry(monkeypatch, extension_name)
+
+    conflicting = _fake_module("dcc_mcp_blender", str(tmp_path / "stale" / "dcc_mcp_blender" / "__init__.py"), "0.2.34")
+    monkeypatch.setitem(sys.modules, "dcc_mcp_blender", conflicting)
+    monkeypatch.delenv("DCC_MCP_BLENDER_PACKAGE_ROOT", raising=False)
+    monkeypatch.delenv("DCC_MCP_PACKAGE_ROOT", raising=False)
+    monkeypatch.delenv("DCC_MCP_BACKGROUND_RENDER", raising=False)
+    monkeypatch.delenv("DCC_MCP_UI_CONTROL_PROCESS_ID", raising=False)
+
+    fake_core = SimpleNamespace(capture_bootstrap_errors=lambda *a, **kw: nullcontext())
+    monkeypatch.setitem(sys.modules, "dcc_mcp_core", fake_core)
+
+    original_addon_module = module._addon_module
+
+    def addon_module(name):
+        if name == "_core_compat":
+            return SimpleNamespace(require_compatible_core=lambda: None)
+        return original_addon_module(name)
+
+    monkeypatch.setattr(module, "_addon_module", addon_module)
+    monkeypatch.setattr(module, "_restore_isolated_pythonpath", lambda: None)
+
+    try:
+        with pytest.raises(RuntimeError, match="Cannot expose 'dcc_mcp_blender': a different module is already loaded"):
+            module.register()
+    finally:
+        module._remove_runtime_import_aliases()
