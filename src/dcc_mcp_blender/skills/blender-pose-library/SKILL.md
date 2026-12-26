@@ -10,6 +10,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: authoring
+    domain: animation
     version: "1.0.0"
     tags: [blender, pose, pose-library, armature, animation, retargeting]
     search-hint: >-
@@ -20,7 +21,7 @@ metadata:
     recall-context:
       app_type: blender
       domain: animation
-      workflow_stage: posing
+      workflow_stage: authoring
       task_category: mutate
     preconditions:
       - type: software

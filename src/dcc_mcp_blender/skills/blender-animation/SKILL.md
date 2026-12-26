@@ -8,10 +8,12 @@ metadata:
     dcc: blender
     layer: domain
     stage: animation
+    domain: animation
     version: "1.0.0"
     tags: [blender, animation, keyframes, curves, baking, timeline, NLA, action, fcurve]
     search-hint: "keyframe, pose bone keyframe, key bone transform, animation, frame range, action slot, timeline, fcurve, delete keyframes, bake animation, NLA track, NLA strip, action editor, extrapolation"
     search-aliases: [animate, set keyframe, keyframe editor, f-curve, action editor, delete animation, bake to keyframes, timeline scrubbing, NLA editor, animation layer, strip blending, cycle animation, action strip]
+    intent: "Key object and pose-bone transforms, inspect or delete keys, bake actions, manage Actions/animation data, and edit NLA tracks and strips."
     recall-context:
       app_type: blender
       domain: animation

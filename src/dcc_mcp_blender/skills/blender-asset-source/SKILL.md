@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: pipeline
+    domain: interchange
     version: "1.0.0"
     tags: [blender, asset, source, search, discovery, import]
     search-hint: "search assets, find assets, asset browser, asset library, browse files, discover 3D files, asset source"
@@ -15,8 +16,8 @@ metadata:
     intent: "Search discoverable asset sources (filesystem directories and Blender asset libraries) and return validated AssetDescriptors for the downstream import pipeline."
     recall-context:
       app_type: blender
-      domain: pipeline
-      workflow_stage: source
+      domain: interchange
+      workflow_stage: pipeline
       task_category: query
     preconditions:
       - type: software

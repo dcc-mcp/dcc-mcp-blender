@@ -11,6 +11,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: pipeline
+    domain: render
     version: 1.0.0
     tags:
     - blender
@@ -24,6 +25,8 @@ metadata:
       submit render job, distributed render, deadline queue, farm submission,
       validate scene for farm, render job spec, render job status, flamenco,
       cancel render, render farm status, list render jobs
+    search-aliases: [deadline submission, flamenco submission, distributed render, farm job status, cancel farm job, render queue]
+    intent: "Validate scenes and submit or monitor Deadline/Flamenco farm render jobs; not for local renders."
     recall-context:
       app_type: blender
       domain: render
@@ -31,6 +34,12 @@ metadata:
       task_category: submit
     depends:
     - blender-render
+    side-effects:
+      creates: true
+      modifies: true
+      deletes: true
+      file_output: true
+      targets: [render_job]
     tools: tools.yaml
     groups: groups.yaml
 ---

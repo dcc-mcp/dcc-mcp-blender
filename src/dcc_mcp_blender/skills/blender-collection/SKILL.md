@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: scene
+    domain: scene
     version: "1.0.0"
     tags: [blender, collection, hierarchy, organization]
     search-hint: "collection, group, organize, hierarchy, link object, list collections"
@@ -16,7 +17,7 @@ metadata:
     recall-context:
       app_type: blender
       domain: scene
-      workflow_stage: authoring
+      workflow_stage: scene
       task_category: mutate
     preconditions:
       - type: software

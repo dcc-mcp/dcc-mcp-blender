@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: lookdev
+    domain: render
     version: "1.0.0"
     tags: [blender, lighting, motivated, hdri, sun, agx, toy, color]
     search-hint: "motivated light, sun through window, lamp, screen light, outdoor HDRI, Poly Haven, sun angle, AgX, saturated color, hero background contrast"
@@ -15,8 +16,8 @@ metadata:
     intent: "Configure and validate the motivated lighting and color-management contract for photographically rendered toy shots."
     recall-context:
       app_type: blender
-      domain: lookdev
-      workflow_stage: lighting
+      domain: render
+      workflow_stage: lookdev
       task_category: mutate
     preconditions:
       - type: software

@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: render
+    domain: render
     version: "1.0.0"
     tags: [blender, camera, photography, depth-of-field, motion-blur, toy, shot]
     search-hint: "physical camera, 36 mm sensor, toy camera, ground-level camera, depth of field, focus eyes, continuous camera move, eased camera animation"
@@ -15,7 +16,7 @@ metadata:
     intent: "Configure and validate a physical ground-level camera for photographically rendered toy shots."
     recall-context:
       app_type: blender
-      domain: shot
+      domain: render
       workflow_stage: render
       task_category: mutate
     preconditions:

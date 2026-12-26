@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: authoring
+    domain: modeling
     version: "1.0.0"
     tags: [blender, mesh, modifier, geometry]
     search-hint: "modifier, subdivision, smooth, apply modifier, mesh edit, list modifiers, mesh info"

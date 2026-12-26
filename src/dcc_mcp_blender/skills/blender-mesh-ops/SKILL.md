@@ -12,6 +12,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: authoring
+    domain: modeling
     version: "1.0.0"
     tags: [blender, mesh, polygon, topology, modeling]
     search-hint: >-
@@ -26,7 +27,7 @@ metadata:
     recall-context:
       app_type: blender
       domain: modeling
-      workflow_stage: modeling
+      workflow_stage: authoring
       task_category: mutate
     preconditions:
       - type: software

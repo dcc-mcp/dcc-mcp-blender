@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: bootstrap
+    domain: scene
     version: "1.0.1"
     tags: [blender, scene, hierarchy]
     search-hint: "new scene, open, save, list objects, hierarchy, scene info, session, diagnostics"

@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: pipeline
+    domain: pipeline
     version: "1.0.0"
     tags: [blender, pipeline, metadata, publish, manifest, asset, build, snapshot, contract]
     search-hint: "asset build manifest, build contract, scene snapshot, compare rebuild, asset metadata, project context, publish manifest, prepare publish package, publish GLB to ComfyUI, local pipeline"
@@ -16,7 +17,7 @@ metadata:
     recall-context:
       app_type: blender
       domain: pipeline
-      workflow_stage: publish
+      workflow_stage: pipeline
       task_category: mutate
     preconditions:
       - type: software

@@ -7,10 +7,24 @@ metadata:
     dcc: blender
     layer: domain
     stage: interchange
+    domain: interchange
     version: "1.0.0"
+    recall-context:
+      app_type: blender
+      domain: interchange
+      workflow_stage: interchange
+      task_category: file_output
+    side-effects:
+      creates: false
+      modifies: false
+      deletes: false
+      file_output: true
+      targets: [file:blend, path_metadata]
     tools: tools.yaml
     tags: [blender, publish, native, paths, portable]
     search-hint: publish portable self-contained native blend copy private path metadata
+    search-aliases: [portable blend, relative path, public native copy, privacy audit, self-contained blend, bpy.ops.wm.save_as_mainfile]
+    intent: "Save a new bounded self-contained native scene copy with relative paths audited for publication; never overwrites."
 ---
 
 # Self-contained scene copy

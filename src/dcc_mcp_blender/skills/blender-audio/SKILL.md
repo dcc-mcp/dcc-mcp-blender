@@ -8,10 +8,23 @@ metadata:
     dcc: blender
     layer: domain
     stage: interchange
+    domain: interchange
     version: "1.0.0"
     tags: [blender, audio, wav, mixdown, isolation]
     search-hint: "audio export, WAV, VSE mixdown, isolated audio job"
+    search-aliases: [audio mixdown, WAV export, VSE audio, sound strip, isolated audio job, bpy.types.Sound]
     intent: "Export saved native audio scenes without executing native mixdown inside the interactive editor."
+    recall-context:
+      app_type: blender
+      domain: interchange
+      workflow_stage: interchange
+      task_category: file_output
+    side-effects:
+      creates: false
+      modifies: false
+      deletes: false
+      file_output: true
+      targets: [audio_file, audio_job]
     tools: tools.yaml
 ---
 

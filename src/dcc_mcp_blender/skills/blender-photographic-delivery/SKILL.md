@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: pipeline
+    domain: render
     version: "1.0.0"
     tags: [blender, delivery, ffmpeg, h264, crf, yuv420p, bt709, video]
     search-hint: "H.264 delivery, CRF 15, yuv420p, BT.709, 24 fps, FFmpeg, encode frame sequence, video output"
@@ -15,8 +16,8 @@ metadata:
     intent: "Prepare Blender output and encode a photographic render sequence with exact delivery metadata."
     recall-context:
       app_type: blender
-      domain: delivery
-      workflow_stage: publish
+      domain: render
+      workflow_stage: pipeline
       task_category: mutate
     preconditions:
       - type: software

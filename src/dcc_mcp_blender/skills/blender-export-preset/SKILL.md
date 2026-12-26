@@ -10,6 +10,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: interchange
+    domain: interchange
     version: "1.0.0"
     tags: [blender, export, preset, interchange, pipeline]
     search-hint: >-
@@ -19,7 +20,7 @@ metadata:
     intent: "Manage reusable, scene-stored export presets — save, list, load, and delete named export configurations for consistent batch interchange."
     recall-context:
       app_type: blender
-      domain: io
+      domain: interchange
       workflow_stage: interchange
       task_category: mutate
     preconditions:

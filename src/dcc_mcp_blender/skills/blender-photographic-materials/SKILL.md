@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: lookdev
+    domain: lookdev
     version: "1.0.0"
     tags: [blender, material, toy, pbr, bevel, alpha, translucency, lookdev]
     search-hint: "painted toy material, gloss black eyes, scanned PBR, box projection, alpha leaves, translucency, toy bevel, millimetre bevel"
@@ -16,7 +17,7 @@ metadata:
     recall-context:
       app_type: blender
       domain: lookdev
-      workflow_stage: authoring
+      workflow_stage: lookdev
       task_category: mutate
     preconditions:
       - type: software

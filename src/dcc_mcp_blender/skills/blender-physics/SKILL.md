@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: simulation
+    domain: simulation
     version: "2.0.0"
     tags: [blender, physics, rigid-body, soft-body, cloth, collision, force-field, particle, hair, mantaflow, fluid, dynamic-paint, constraint, simulation, cache]
     search-hint: "rigid body, soft body, physics, cloth modifier, collision modifier, force field, particle system, rigid body constraint, simulation cache, bake, mass, friction, restitution, Mantaflow, fluid, smoke, fire, dynamic paint, canvas, brush, hair, children, instancing"

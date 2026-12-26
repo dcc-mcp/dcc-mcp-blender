@@ -8,6 +8,7 @@ metadata:
     dcc: blender
     layer: domain
     stage: render
+    domain: render
     version: "1.0.1"
     tags: [blender, render, viewport, camera, AOV, denoise, exr, border]
     search-hint: "render, viewport screenshot, output, resolution, camera, cycles, eevee, render preview, AOV, render pass, denoise, multilayer EXR, border render, frame range, fractional frame rate, fps, timebase, CPU render threads, thread budget"

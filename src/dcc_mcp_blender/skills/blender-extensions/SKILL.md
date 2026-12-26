@@ -8,9 +8,11 @@ metadata:
     dcc: blender
     layer: infrastructure
     stage: bootstrap
+    domain: pipeline
     version: "0.1.0"
     tags: [blender, extension, addon, package, install]
     search-hint: "install Blender extension ZIP legacy addon package from disk"
+    search-aliases: [install extension, install addon, package zip, blender manifest, legacy addon, Extensions preferences]
     recall-context:
       app_type: blender
       domain: pipeline
