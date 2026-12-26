@@ -55,7 +55,7 @@ The list must include `dcc_type=blender`. If it does not, follow the
 **dcc-mcp-blender** — Core Blender adapter for DCC Buddy — Blender add-on with
 in-process MCP server.
 
-It is one of **49 host adapters** in the DCC Buddy catalog. Every adapter speaks the
+It is one of **51 host adapters** in the DCC Buddy catalog. Every adapter speaks the
 same MCP protocol and builds on the same core runtime contract; each one exposes the
 tools its own host needs on top of that.
 
