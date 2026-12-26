@@ -293,12 +293,58 @@ def _select_brush(bpy: Any, brush_name: str) -> tuple[dict | None, dict | None]:
 
 
 def _values_close(actual: Any, expected: Any, prop_rna: Any = None) -> bool:
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return actual == expected
     if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
-        # Blender RNA stores floats as 32-bit C floats; allow float precision
-        # error (near the bound or zero) while still catching real clamping.
-        tolerance = 1e-5 * max(1.0, abs(float(expected)))
-        return math.isclose(float(actual), float(expected), rel_tol=1e-5, abs_tol=tolerance)
+        # Blender RNA stores floats as 32-bit C floats; allow single-precision
+        # rounding (e.g. 35.1 -> 35.099998474121094) while catching clamping
+        # even near small bounds such as constant_detail_resolution (1e-4).
+        return math.isclose(float(actual), float(expected), rel_tol=1e-5, abs_tol=1e-7)
     return actual == expected
+
+
+def _sculpt_update_error(
+    unavailable_title: str,
+    errors: list[dict],
+    applied: dict[str, dict],
+    blender_version: list[int],
+    *,
+    include_unsupported: bool = False,
+) -> dict:
+    """Build an error response that preserves clamp details and readbacks."""
+    clamped: dict[str, dict] = {}
+    unavailable: list[str] = []
+    details: list[str] = []
+    for item in errors:
+        key = item["property"]
+        err = item["error"]
+        ctx = err.get("context", {})
+        if err.get("message") == "Sculpt value out of range":
+            clamped[key] = {
+                "property": ctx.get("property", key),
+                "requested": ctx.get("requested"),
+                "actual": ctx.get("actual"),
+            }
+        else:
+            unavailable.append(key)
+        detail = err.get("error") or err.get("message") or key
+        details.append(detail)
+    if clamped and not unavailable:
+        title = "Sculpt value out of range"
+    elif clamped:
+        title = "Sculpt settings update failed"
+    else:
+        title = unavailable_title
+    extra: dict[str, Any] = {
+        "errors": errors,
+        "applied": applied,
+        "blender_version": blender_version,
+    }
+    if clamped:
+        extra["clamped"] = clamped
+    if include_unsupported:
+        extra["unsupported"] = unavailable
+    return skill_error(title, " ".join(details), **extra)
 
 
 def _set_sculpt_property(bpy: Any, canonical: str, value: Any) -> tuple[str | None, dict | None]:
@@ -659,12 +705,11 @@ def set_sculpt_settings(
                 continue
             applied[key] = {"property": prop, "value": getattr(_sculpt_settings(bpy), prop)}
         if errors:
-            return skill_error(
+            return _sculpt_update_error(
                 "Sculpt properties unavailable",
-                "Could not apply: {}.".format(", ".join(sorted(item["property"] for item in errors))),
-                errors=errors,
-                applied=applied,
-                blender_version=_version_tuple(bpy),
+                errors,
+                applied,
+                _version_tuple(bpy),
             )
         return skill_success(
             "Updated {} sculpt setting(s) on {}".format(len(applied), object_name),
@@ -1003,6 +1048,14 @@ def add_multires(object_name: str, levels: int = 1, sculpt_levels: int | None = 
                 error = _validate_int(name, value, minimum=0, maximum=12)
                 if error:
                     return error
+        if sculpt_levels is not None and sculpt_levels > levels:
+            return skill_error(
+                "Multires level out of range",
+                "sculpt_levels {} exceeds levels {}.".format(sculpt_levels, levels),
+                property="sculpt_levels",
+                requested=sculpt_levels,
+                total_levels=levels,
+            )
         existing = _find_multires(obj)
         if existing is not None:
             return skill_error(
@@ -1019,6 +1072,10 @@ def add_multires(object_name: str, levels: int = 1, sculpt_levels: int | None = 
                 obj.modifiers.remove(obj.modifiers[modifier_name])
 
         _activate_object(bpy, obj)
+        expected_levels = {
+            "levels": int(levels),
+            "sculpt_levels": int(levels if sculpt_levels is None else sculpt_levels),
+        }
         try:
             if _has_operator(bpy, "object", "multires_subdivide") and levels > 0:
                 for _ in range(int(levels)):
@@ -1026,7 +1083,7 @@ def add_multires(object_name: str, levels: int = 1, sculpt_levels: int | None = 
                     if "FINISHED" not in result:
                         _cleanup()
                         return skill_error("Multires subdivision failed", "Blender returned {}.".format(result))
-                total_levels = int(modifier.total_levels)
+                total_levels = int(getattr(modifier, "total_levels", levels))
                 if sculpt_levels is not None:
                     if int(sculpt_levels) > total_levels:
                         _cleanup()
@@ -1039,20 +1096,52 @@ def add_multires(object_name: str, levels: int = 1, sculpt_levels: int | None = 
                         )
                     modifier.sculpt_levels = int(sculpt_levels)
             else:
-                modifier.levels = int(levels)
-                modifier.sculpt_levels = int(levels if sculpt_levels is None else sculpt_levels)
-                modifier.render_levels = int(levels)
+                total_levels = int(getattr(modifier, "total_levels", 0))
+                if int(levels) > total_levels:
+                    _cleanup()
+                    return skill_error(
+                        "Multires level out of range",
+                        "levels {} exceeds total_levels {}.".format(levels, total_levels),
+                        property="levels",
+                        requested=levels,
+                        total_levels=total_levels,
+                    )
+                if expected_levels["sculpt_levels"] > total_levels:
+                    _cleanup()
+                    return skill_error(
+                        "Multires level out of range",
+                        "sculpt_levels {} exceeds total_levels {}.".format(
+                            expected_levels["sculpt_levels"], total_levels
+                        ),
+                        property="sculpt_levels",
+                        requested=expected_levels["sculpt_levels"],
+                        total_levels=total_levels,
+                    )
+                modifier.levels = expected_levels["levels"]
+                modifier.sculpt_levels = expected_levels["sculpt_levels"]
+                modifier.render_levels = expected_levels["levels"]
         except Exception as exc:
             _cleanup()
             return skill_exception(exc, message="Failed to add MULTIRES on {}".format(object_name))
         info = _multires_info(modifier)
+        mismatches = {name: val for name, val in expected_levels.items() if info[name] != val}
+        if mismatches:
+            _cleanup()
+            return skill_error(
+                "Multires level readback mismatch",
+                "Blender did not apply requested levels: {}.".format(mismatches),
+                object_name=object_name,
+                modifier_name=modifier_name,
+                expected=expected_levels,
+                actual=info,
+            )
         return skill_success(
             "Added MULTIRES modifier on {}".format(object_name),
             verified=True,
             postcondition={
                 "method": "modifier_readback",
-                "expected": {"levels": levels},
-                "actual": {"levels": info["levels"]},
+                "expected": expected_levels,
+                "actual": {name: info[name] for name in expected_levels},
             },
             **_context_snapshot(bpy, obj),
             multires=info,
@@ -1373,13 +1462,12 @@ def set_sculpt_detail(
                 continue
             applied[key] = {"property": prop, "value": getattr(_sculpt_settings(bpy), prop)}
         if errors:
-            return skill_error(
+            return _sculpt_update_error(
                 "Sculpt detail properties unavailable",
-                "Could not apply: {}.".format(", ".join(sorted(item["property"] for item in errors))),
-                unsupported=[item["property"] for item in errors],
-                errors=errors,
-                applied=applied,
-                blender_version=_version_tuple(bpy),
+                errors,
+                applied,
+                _version_tuple(bpy),
+                include_unsupported=True,
             )
         return skill_success(
             "Updated sculpt detail settings on {}".format(object_name),
@@ -1590,18 +1678,63 @@ def set_vertex_color(
                 vertex_indices=missing,
                 domain=domain,
             )
-        written = 0
+        data_type = getattr(attribute, "data_type", "BYTE_COLOR")
+        # BYTE_COLOR stores 8-bit sRGB RGB (max half-step ~0.0043 near 1.0) and
+        # linear alpha (half-step ~0.0020); FLOAT_COLOR stores 32-bit floats.
+        if data_type == "BYTE_COLOR":
+            rel_tol, abs_tol = 0.0, 0.005
+        else:
+            rel_tol, abs_tol = 1e-4, 1e-5
+        expected_slots: list[tuple[int, int, list[float]]] = []
         for index in unique_indices:
             for slot in slots_by_vertex[index]:
-                current = attribute.data[slot].color
-                attribute.data[slot].color = [
-                    current[channel] * (1.0 - factor) + target[channel] * factor for channel in range(4)
-                ]
-                written += 1
+                current = [float(v) for v in attribute.data[slot].color]
+                expected = [current[channel] * (1.0 - factor) + target[channel] * factor for channel in range(4)]
+                attribute.data[slot].color = expected
+                expected_slots.append((index, slot, expected))
+        written = len(expected_slots)
+        mismatches = []
+        matched = 0
+        for index, slot, expected in expected_slots:
+            actual = [float(v) for v in attribute.data[slot].color]
+            if all(
+                math.isclose(actual[channel], expected[channel], rel_tol=rel_tol, abs_tol=abs_tol)
+                for channel in range(4)
+            ):
+                matched += 1
+            else:
+                mismatches.append({"vertex_index": index, "slot": slot, "expected": expected, "actual": actual})
         readback = []
         for index in unique_indices[: min(len(unique_indices), 8)]:
             slot = slots_by_vertex[index][0]
             readback.append({"vertex_index": index, "color": [float(v) for v in attribute.data[slot].color]})
+        if mismatches:
+            return skill_error(
+                "Vertex color readback mismatch",
+                "Stored color differed from expected blended value in {} of {} slot(s).".format(
+                    len(mismatches), written
+                ),
+                verified=False,
+                postcondition={
+                    "method": "color_attribute_readback",
+                    "expected": written,
+                    "actual": matched,
+                },
+                **_context_snapshot(bpy, obj),
+                attribute_name=attribute.name,
+                domain=domain,
+                data_type=data_type,
+                vertex_indices=indices,
+                unique_vertex_count=len(unique_indices),
+                color=target,
+                blend=factor,
+                slots_written=written,
+                slots_matched=matched,
+                mismatch_count=len(mismatches),
+                mismatches=mismatches[:8],
+                readback_count=len(readback),
+                readback=readback,
+            )
         return skill_success(
             "Updated {} vertex color value(s) on {}".format(len(unique_indices), object_name),
             verified=True,
@@ -1609,15 +1742,19 @@ def set_vertex_color(
                 "method": "color_attribute_readback",
                 "expected": len(unique_indices),
                 "actual": len(unique_indices),
+                "slots_expected": written,
+                "slots_matched": matched,
             },
             **_context_snapshot(bpy, obj),
             attribute_name=attribute.name,
             domain=domain,
+            data_type=data_type,
             vertex_indices=indices,
             unique_vertex_count=len(unique_indices),
             color=target,
             blend=factor,
             slots_written=written,
+            slots_matched=matched,
             readback_count=len(readback),
             readback=readback,
         )

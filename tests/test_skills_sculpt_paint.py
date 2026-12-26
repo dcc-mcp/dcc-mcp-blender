@@ -243,13 +243,71 @@ def test_sculpt_settings_and_capability_guards():
     assert detail["success"] is True
     assert detail["context"]["settings"]["detail_size"]["value"] == 0.8
 
-    # Mocks do not clamp RNA values; real Blender clamps detail_size to [0.5, 40.0].
-    clamped = _call("set_sculpt_detail", bpy, object_name=obj.name, detail_size=0.8)
-    assert clamped["success"] is True
-
     legacy = _call("set_sculpt_detail", bpy, object_name=obj.name, use_dyntopo=True)
     assert legacy["success"] is False
     assert legacy["context"]["unsupported"] == ["use_dyntopo"]
+
+
+def test_sculpt_clamp_errors_preserve_actual_and_distinguish_float_rounding():
+    obj, _ = _make_mesh(mode="SCULPT")
+    bpy = _make_bpy(obj)
+
+    class ClampingSculpt:
+        def __init__(self):
+            self.detail_size = 0.5
+            self.detail_percent = 20.0
+            self.constant_detail_resolution = 1.0
+            self.bl_rna = SimpleNamespace(
+                properties={
+                    "detail_size": SimpleNamespace(is_readonly=False, hard_min=0.5, hard_max=40.0),
+                    "detail_percent": SimpleNamespace(is_readonly=False, hard_min=0.5, hard_max=100.0),
+                    "constant_detail_resolution": SimpleNamespace(is_readonly=False, hard_min=1e-4, hard_max=1e6),
+                }
+            )
+
+        def __setattr__(self, name, value):
+            if name == "detail_size":
+                value = max(0.5, min(40.0, float(value)))
+            elif name == "detail_percent":
+                # Simulate 32-bit C float rounding in Blender RNA (35.1 -> 35.099998474121094).
+                import struct
+
+                value = struct.unpack("f", struct.pack("f", max(0.5, min(100.0, float(value)))))[0]
+            elif name == "constant_detail_resolution":
+                value = max(1e-4, min(1e6, float(value)))
+            object.__setattr__(self, name, value)
+
+    bpy.context.scene.tool_settings.sculpt = ClampingSculpt()
+
+    rounded = _call("set_sculpt_detail", bpy, object_name=obj.name, detail_percent=35.1)
+    assert rounded["success"] is True
+
+    tiny_clamped = _call("set_sculpt_detail", bpy, object_name=obj.name, constant_detail_resolution=0.000095)
+    assert tiny_clamped["success"] is False
+    assert tiny_clamped["message"] == "Sculpt value out of range"
+    assert tiny_clamped["context"]["unsupported"] == []
+    assert tiny_clamped["context"]["clamped"]["constant_detail_resolution"]["actual"] == pytest.approx(1e-4)
+
+    clamped_detail = _call("set_sculpt_detail", bpy, object_name=obj.name, detail_size=0.05)
+    assert clamped_detail["success"] is False
+    assert clamped_detail["message"] == "Sculpt value out of range"
+    assert "0.5" in clamped_detail["error"]
+    assert "0.05" in clamped_detail["error"]
+    assert clamped_detail["context"]["unsupported"] == []
+    assert clamped_detail["context"]["clamped"]["detail_size"]["actual"] == pytest.approx(0.5)
+
+    clamped_setting = _call("set_sculpt_settings", bpy, object_name=obj.name, detail_size=0.05)
+    assert clamped_setting["success"] is False
+    assert clamped_setting["message"] == "Sculpt value out of range"
+    assert "0.5" in clamped_setting["error"]
+    assert "0.05" in clamped_setting["error"]
+    assert clamped_setting["context"]["clamped"]["detail_size"]["actual"] == pytest.approx(0.5)
+
+    mixed = _call("set_sculpt_detail", bpy, object_name=obj.name, detail_size=0.05, use_dyntopo=True)
+    assert mixed["success"] is False
+    assert mixed["message"] == "Sculpt settings update failed"
+    assert mixed["context"]["unsupported"] == ["use_dyntopo"]
+    assert mixed["context"]["clamped"]["detail_size"]["actual"] == pytest.approx(0.5)
 
 
 def test_sculpt_mask_face_sets_and_visibility():
@@ -335,6 +393,17 @@ def test_multires_lifecycle():
 
     missing = _call("get_multires", bpy, object_name=obj.name)
     assert missing["success"] is False
+
+    # add_multires must reject sculpt_levels > levels before creating a modifier.
+    impossible_zero = _call("add_multires", bpy, object_name=obj.name, levels=0, sculpt_levels=2)
+    assert impossible_zero["success"] is False
+    assert impossible_zero["message"] == "Multires level out of range"
+    assert obj.modifiers.get("Multires") is None
+
+    impossible_one = _call("add_multires", bpy, object_name=obj.name, levels=1, sculpt_levels=2)
+    assert impossible_one["success"] is False
+    assert impossible_one["message"] == "Multires level out of range"
+    assert obj.modifiers.get("Multires") is None
 
     added = _call("add_multires", bpy, object_name=obj.name, levels=0)
     assert added["success"] is True
@@ -519,6 +588,34 @@ def test_bounded_paint_data_edits():
     assert dedup["postcondition"]["actual"] == 1
     assert dedup["context"]["readback_count"] == 1
     assert "Updated 1 vertex color value(s)" in dedup["message"]
+
+    # Partial blend must compare stored colors against current*(1-f) + target*f.
+    blended = _call("set_vertex_color", bpy, object_name=obj.name, vertex_indices=[0], color=[1, 0, 1, 1], blend=0.5)
+    assert blended["success"] is True
+    assert blended["context"]["readback"][0]["color"] == pytest.approx([0.5, 0.5, 0.5, 1.0])
+    assert blended["context"]["slots_matched"] == blended["context"]["slots_written"]
+
+    # Stored color mismatch (even on a later slot) must fail verification.
+    class MismatchSlot:
+        def __init__(self, color):
+            self._color = list(color)
+
+        @property
+        def color(self):
+            return list(self._color)
+
+        @color.setter
+        def color(self, value):
+            self._color = [0.0, 0.0, 0.0, 1.0]  # simulate ignored/wrong write
+
+    obj.data.color_attributes.active.data[0] = MismatchSlot([0.0, 0.0, 0.0, 1.0])
+    mismatch = _call("set_vertex_color", bpy, object_name=obj.name, vertex_indices=[0], color=[1, 0, 0, 1])
+    assert mismatch["success"] is False
+    assert mismatch["message"] == "Vertex color readback mismatch"
+    assert mismatch["context"]["verified"] is False
+    assert mismatch["context"]["mismatch_count"] >= 1
+    assert mismatch["context"]["mismatches"][0]["expected"] == pytest.approx([1.0, 0.0, 0.0, 1.0])
+    assert mismatch["context"]["mismatches"][0]["actual"] == pytest.approx([0.0, 0.0, 0.0, 1.0])
 
     wrong = _call("set_vertex_weight", bpy, object_name=obj.name, vertex_indices=[0], group_name="Arm", weight=0.5)
     assert wrong["success"] is False

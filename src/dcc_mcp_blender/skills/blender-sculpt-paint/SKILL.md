@@ -10,6 +10,7 @@ allowed-tools: ["Bash", "Read"]
 metadata:
   dcc-mcp:
     dcc: blender
+    domain: lookdev
     layer: domain
     stage: authoring
     version: "1.0.0"
@@ -23,7 +24,7 @@ metadata:
     intent: "Set up and edit Blender sculpt and paint data through typed, version-aware tools with explicit object and mode preconditions."
     recall-context:
       app_type: blender
-      domain: sculpting
+      domain: lookdev
       workflow_stage: authoring
       task_category: mutate
     preconditions:

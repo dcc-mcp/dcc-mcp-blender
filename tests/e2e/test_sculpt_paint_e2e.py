@@ -51,6 +51,9 @@ def test_native_sculpt_capabilities_setup_masks_and_multires(mesh):
 
     clamped = _skill("set_sculpt_detail")(object_name=mesh.name, detail_size=0.05)
     assert clamped["success"] is False
+    assert clamped["message"] == "Sculpt value out of range"
+    assert clamped["context"]["unsupported"] == []
+    assert clamped["context"]["clamped"]["detail_size"]["actual"] == pytest.approx(0.5)
     assert clamped["context"]["errors"][0]["error"]["context"]["actual"] == pytest.approx(0.5)
 
     detail = _skill("set_sculpt_detail")(object_name=mesh.name, detail_percent=35.1)
@@ -119,7 +122,13 @@ def test_native_remesh_and_paint_data(mesh):
     color = _skill("set_vertex_color")(object_name=mesh.name, vertex_indices=[0], color=[1, 0, 0, 1])
     assert color["success"] is True
     assert color["context"]["slots_written"] >= 1
+    assert color["context"]["slots_matched"] == color["context"]["slots_written"]
     assert color["context"]["readback"][0]["color"] == pytest.approx([1.0, 0.0, 0.0, 1.0])
+
+    blended = _skill("set_vertex_color")(object_name=mesh.name, vertex_indices=[0], color=[0, 0, 1, 1], blend=0.5)
+    assert blended["success"] is True, blended
+    assert blended["context"]["slots_matched"] == blended["context"]["slots_written"]
+    assert blended["context"]["readback"][0]["color"] == pytest.approx([0.5, 0.0, 0.5, 1.0], abs=0.005)
 
     state = _skill("get_paint_state")(object_name=mesh.name)
     assert state["success"] is True
