@@ -1395,3 +1395,30 @@ tools:
     destructive: false
     idempotent: true
     annotations: *read_only_annotations
+
+  - name: audit_cloth_motion
+    description: "Screen sampled linear mesh motion against named meshes in an isolated snapshot. Requires embedded bakes for Cloth. Potential is conservative, never confirmed. Incomplete is not clear."
+    source_file: scripts/audit_cloth_motion.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 25
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, colliders, frame_start, frame_end]
+      properties:
+        object_name: {type: string, minLength: 1}
+        colliders:
+          type: array
+          items: {type: string, minLength: 1}
+          minItems: 1
+          maxItems: 32
+          uniqueItems: true
+        frame_start: {type: integer, minimum: -1048574, maximum: 1048574}
+        frame_end: {type: integer, minimum: -1048574, maximum: 1048574}
+        max_tests: {type: integer, minimum: 1, maximum: 1000000, default: 250000}
+    output_schema: *physics_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only_annotations

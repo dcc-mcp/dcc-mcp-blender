@@ -485,3 +485,43 @@ class TestParticleAuthoringE2E:
         assert result["context"]["scene_changes"] == {"frame_start": 1, "frame_end": 2}
         assert bpy.context.scene.frame_end == 2, "the scene range must be narrowed to bound the bake"
         assert obj.modifiers["E2E System"].particle_system.point_cache.frame_end == 2
+
+
+def test_audit_cloth_motion(tmp_path):
+    _new_scene()
+    scene = bpy.context.scene
+    for name in ("Panel", "Barrier"):
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata([(-1, -1, 0), (1, -1, 0), (0, 1, 0)], [], [(0, 1, 2)])
+        obj = bpy.data.objects.new(name, mesh)
+        scene.collection.objects.link(obj)
+    panel = scene.objects["Panel"]
+    for frame, z in [(1, -1), (2, 1)]:
+        panel.location.z = z
+        panel.keyframe_insert(data_path="location", frame=frame)
+    scene.frame_set(2)
+    tool = load_skill("blender-physics", "audit_cloth_motion").audit_cloth_motion
+    args = ("Panel", ["Barrier"], 1, 2)
+    assert not tool("Panel", ["Panel"], 1, 2)["success"]
+    assert not tool("Panel", ["Barrier"], 1, 49)["success"]
+    limited = tool(*args, max_tests=1)["context"]
+    assert limited["status"] == "incomplete" and not limited["passed"]
+    assert limited["reason"] == "pair_budget"
+    contact = tool(*args)["context"]
+    assert contact["status"] == "potential" and contact["complete"] and not contact["passed"]
+    panel.location.x = 5
+    panel.animation_data_clear()
+    separated = tool(*args)["context"]
+    assert separated["status"] == "clear" and separated["passed"]
+    assert scene.frame_current == 2 and panel.location.z == 1
+    panel.modifiers.new("Cloth", "CLOTH")
+    assert tool(*args)["context"]["reason"] == "embedded_bake_required"
+    cloth = panel.modifiers["Cloth"]
+    cloth.point_cache.frame_end = 2
+    scene.frame_set(1)
+    bpy.ops.ptcache.bake_all(bake=True)
+    assert cloth.point_cache.is_baked
+    bpy.ops.wm.save_as_mainfile(filepath=str(tmp_path / "cloth.blend"))
+    saved = tool(*args)["context"]
+    assert saved["status"] == "clear" and len(saved["saved_sha256"]) == 64
+    assert cloth.point_cache.is_baked and not bpy.data.is_dirty

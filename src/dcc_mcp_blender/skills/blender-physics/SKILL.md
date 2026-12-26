@@ -50,6 +50,7 @@ cache limitations are explicit; this is not a claim of complete API coverage.
 | **Collision** | `add_collision_modifier`, `set_collision_settings` |
 | **Force fields** | `add_force_field`, `remove_force_field`, `list_force_fields` |
 | **Particle systems** | `add_particle_system`, `set_particle_system_settings`, `list_particle_systems` |
+| **Motion screening** | `audit_cloth_motion` |
 | **Cache / bake** | `bake_simulation`, `clear_simulation_cache`, `get_simulation_status`, `list_simulation_modifiers` |
 
 ## Maya parity
@@ -152,3 +153,27 @@ The distinction between per-cache and scene-wide operators follows Blender's
 [official point-cache API](https://docs.blender.org/api/5.2/bpy.ops.ptcache.html).
 
 Use `inspect_particle_emission` on a legacy emitter to read its evaluated parent particle count, live count and world bounds at the current frame and subframe. An empty live set has null bounds. The result includes the point cache's baked state. For reproducible comparisons across discontinuous frame jumps, bake the emitter or simulate forward before inspecting it.
+
+## Sampled motion screening
+
+Call `audit_cloth_motion` with a mesh `object_name`, 1–32 distinct `colliders`
+(mesh names), and inclusive `frame_start` and `frame_end` spanning 2–48 samples.
+The tool writes a temporary snapshot and runs background Blender with autoexec
+disabled. Use self-contained scenes with stable indexed triangles, plain mesh
+animation or embedded Cloth bakes. For Cloth, save first. The audit covers
+the saved file identified by `saved_sha256` (up to 512 MiB), excluding
+any unsaved changes. Dirty files are rejected. Only Armature, Subsurf, Solidify, Collision
+and Cloth modifiers are supported. Linked libraries and rigid body worlds are
+unsupported. Assume vertex correspondence across frames.
+
+Check `context.status` even on success. `clear` excludes triangle contact only
+for piecewise linear world-space vertex paths in the snapshot. This says
+nothing about solver substeps, thickness, containment or self-collision.
+`potential` means separation was inconclusive. Examples show one unresolved
+fractional window per triangle pair relative to its starting frame, at 1/4096
+resolution. These can be false positives and do not establish impact times.
+`incomplete` never passes. Reduce scope on budget exhaustion. The whole job
+allows 250000 pair visits including subdivisions by default (`max_tests` up
+to 1000000), 500 million box checks, batches of 8192 pairs, 200000 triangles
+per frame, 200000 vertices per mesh, absolute coordinates up to 1024 and
+20 seconds for the worker. Snapshot creation adds host time.
