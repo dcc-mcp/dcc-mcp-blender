@@ -1,0 +1,721 @@
+tools:
+  - name: get_sculpt_paint_capabilities
+    description: "Report sculpt/paint property and operator support on the current Blender version."
+    source_file: scripts/get_sculpt_paint_capabilities.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties: {}
+    output_schema: &result_schema
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        context:
+          type: object
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: &read_only
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: enter_sculpt_mode
+    description: "Activate a mesh object, enter SCULPT mode, and optionally select a loaded brush."
+    source_file: scripts/enter_sculpt_mode.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        brush:
+          type: string
+          minLength: 1
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: &mutating_idempotent
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: exit_sculpt_mode
+    description: "Return a mesh object to OBJECT mode."
+    source_file: scripts/exit_sculpt_mode.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema: &object_name_schema
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutating_idempotent
+
+  - name: get_sculpt_settings
+    description: "Read active brush, symmetry, automasking, and detail settings on a mesh in SCULPT mode."
+    source_file: scripts/get_sculpt_settings.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema: *object_name_schema
+    output_schema: *result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only
+
+  - name: set_sculpt_settings
+    description: "Configure supported sculpt settings with version-aware RNA checks."
+    source_file: scripts/set_sculpt_settings.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        brush:
+          type: string
+          minLength: 1
+        symmetry_x:
+          type: boolean
+        symmetry_y:
+          type: boolean
+        symmetry_z:
+          type: boolean
+        symmetry_feather:
+          type: boolean
+          description: "Feather symmetry across the axis (RNA BOOLEAN in Blender 5.x)."
+        use_cavity:
+          type: boolean
+        detail_size:
+          type: number
+          exclusiveMinimum: 0
+        detail_percent:
+          type: number
+          minimum: 0
+        constant_detail_resolution:
+          type: number
+          exclusiveMinimum: 0
+        use_automasking_topology:
+          type: boolean
+        use_automasking_face_sets:
+          type: boolean
+        use_automasking_cavity:
+          type: boolean
+        settings:
+          type: object
+          additionalProperties: true
+          description: "Additional whitelisted sculpt property names."
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutating_idempotent
+
+  - name: list_sculpt_brushes
+    description: "List sculpt brushes loaded in the current Blender session."
+    source_file: scripts/list_sculpt_brushes.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties: {}
+    output_schema: *result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only
+
+  - name: set_sculpt_mask
+    description: "Apply a bounded sculpt mask edit or mask operator on a mesh in SCULPT mode."
+    source_file: scripts/set_sculpt_mask.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, action]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        action:
+          type: string
+          enum: [clear, set, add, subtract, invert, flood_fill]
+        vertex_indices:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+          description: "Required for set/add/subtract bounded edits."
+        value:
+          type: number
+          minimum: 0
+          maximum: 1
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: &mutating
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: set_sculpt_face_sets
+    description: "Adjust sculpt face sets with bounded data edits or supported operators."
+    source_file: scripts/set_sculpt_face_sets.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, action]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        action:
+          type: string
+          enum: [clear, init, create, set]
+        face_indices:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+          description: "Required for bounded set."
+        face_set:
+          description: "Positive integer face-set ID for set, or init mode enum string."
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutating
+
+  - name: set_sculpt_visibility
+    description: "Run supported sculpt visibility operators on a mesh in SCULPT mode."
+    source_file: scripts/set_sculpt_visibility.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, action]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        action:
+          type: string
+          enum: [hide, show, show_all, invert]
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutating
+
+  - name: apply_sculpt_stroke
+    description: "Validate and describe a bounded sculpt stroke job separate from setup operations."
+    source_file: scripts/apply_sculpt_stroke.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        stroke_type:
+          type: string
+          enum: [draw, smooth, clay, mask, face_set]
+          default: draw
+        radius:
+          type: number
+          exclusiveMinimum: 0
+          default: 0.1
+        strength:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1
+          default: 0.5
+        location:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+        steps:
+          type: integer
+          minimum: 1
+          maximum: 64
+          default: 1
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutating
+
+  - name: add_multires
+    description: "Add a MULTIRES modifier to a mesh in OBJECT mode."
+    source_file: scripts/add_multires.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        levels:
+          type: integer
+          minimum: 0
+          maximum: 12
+          default: 1
+        sculpt_levels:
+          type: integer
+          minimum: 0
+          maximum: 12
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutating
+
+  - name: configure_multires
+    description: "Update levels and crease options on an existing MULTIRES modifier."
+    source_file: scripts/configure_multires.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        levels:
+          type: integer
+          minimum: 0
+          maximum: 12
+        sculpt_levels:
+          type: integer
+          minimum: 0
+          maximum: 12
+        render_levels:
+          type: integer
+          minimum: 0
+          maximum: 12
+        use_creases:
+          type: boolean
+        use_custom_normals:
+          type: boolean
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutating_idempotent
+
+  - name: get_multires
+    description: "Inspect the MULTIRES modifier on a mesh in OBJECT mode."
+    source_file: scripts/get_multires.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema: *object_name_schema
+    output_schema: *result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only
+
+  - name: subdivide_multires
+    description: "Subdivide an existing MULTIRES modifier once, separate from long bakes."
+    source_file: scripts/subdivide_multires.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema: *object_name_schema
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutating
+
+  - name: remove_multires
+    description: "Remove the MULTIRES modifier from a mesh in OBJECT mode."
+    source_file: scripts/remove_multires.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema: *object_name_schema
+    output_schema: *result_schema
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations: &destructive
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: voxel_remesh
+    description: "Apply voxel remeshing to a mesh in OBJECT mode."
+    source_file: scripts/voxel_remesh.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        voxel_size:
+          type: number
+          exclusiveMinimum: 0
+          default: 0.05
+        adaptivity:
+          type: number
+          minimum: 0
+          maximum: 0.999
+          default: 0
+    output_schema: *result_schema
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations: *destructive
+
+  - name: mesh_remesh
+    description: "Configure and apply the Remesh modifier on a mesh in OBJECT mode."
+    source_file: scripts/mesh_remesh.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        mode:
+          type: string
+          enum: [VOXEL, SHARP, SMOOTH, BLOCKS]
+          default: VOXEL
+        voxel_size:
+          type: number
+          exclusiveMinimum: 0
+          default: 0.05
+        octree_depth:
+          type: integer
+          minimum: 1
+          maximum: 9
+          default: 4
+    output_schema: *result_schema
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations: *destructive
+
+  - name: set_sculpt_detail
+    description: "Configure sculpt detail settings on live tool_settings.sculpt RNA."
+    source_file: scripts/set_sculpt_detail.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        detail_size:
+          type: number
+          exclusiveMinimum: 0
+        detail_percent:
+          type: number
+          minimum: 0
+        constant_detail_resolution:
+          type: number
+          exclusiveMinimum: 0
+        use_dyntopo:
+          type: boolean
+          description: "Accepted for compatibility; reported unsupported on Blender 5.x."
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutating_idempotent
+
+  - name: enter_paint_mode
+    description: "Activate a mesh and enter VERTEX_PAINT, WEIGHT_PAINT, or TEXTURE_PAINT mode."
+    source_file: scripts/enter_paint_mode.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, paint_mode]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        paint_mode:
+          type: string
+          enum: [VERTEX_PAINT, WEIGHT_PAINT, TEXTURE_PAINT]
+        create_color_attribute:
+          type: boolean
+          default: false
+          description: "Create a default CORNER color attribute when entering VERTEX_PAINT."
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutating_idempotent
+
+  - name: set_paint_brush
+    description: "Configure the active paint brush without running stroke operations."
+    source_file: scripts/set_paint_brush.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        color:
+          type: array
+          minItems: 3
+          maxItems: 4
+          items:
+            type: number
+            minimum: 0
+            maximum: 1
+          description: "RGB or RGBA brush color; length must match the active brush color field."
+        size:
+          type: number
+          exclusiveMinimum: 0
+        strength:
+          type: number
+          minimum: 0
+          maximum: 1
+        blend:
+          type: string
+          minLength: 1
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutating_idempotent
+
+  - name: set_vertex_color
+    description: "Boundedly edit per-vertex color data on a mesh in VERTEX_PAINT mode."
+    source_file: scripts/set_vertex_color.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, vertex_indices, color]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        vertex_indices:
+          type: array
+          minItems: 1
+          items:
+            type: integer
+            minimum: 0
+        color:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items:
+            type: number
+            minimum: 0
+            maximum: 1
+        blend:
+          type: number
+          minimum: 0
+          maximum: 1
+          default: 1
+        attribute_name:
+          type: string
+          minLength: 1
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutating
+
+  - name: set_vertex_weight
+    description: "Boundedly edit vertex group weights on a mesh in WEIGHT_PAINT mode."
+    source_file: scripts/set_vertex_weight.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, vertex_indices, group_name, weight]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        vertex_indices:
+          type: array
+          minItems: 1
+          items:
+            type: integer
+            minimum: 0
+        group_name:
+          type: string
+          minLength: 1
+        weight:
+          type: number
+          minimum: 0
+          maximum: 1
+        create_group:
+          type: boolean
+          default: false
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutating_idempotent
+
+  - name: set_texture_paint_color
+    description: "Boundedly edit one pixel of a target image in TEXTURE_PAINT mode."
+    source_file: scripts/set_texture_paint_color.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, image_name, uv_coordinates, color]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        image_name:
+          type: string
+          minLength: 1
+        uv_coordinates:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            type: number
+            minimum: 0
+            maximum: 1
+        color:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items:
+            type: number
+            minimum: 0
+            maximum: 1
+        blend:
+          type: number
+          minimum: 0
+          maximum: 1
+          default: 1
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutating
+
+  - name: get_paint_state
+    description: "Inspect paint mask and color attribute state for a mesh object."
+    source_file: scripts/get_paint_state.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema: *object_name_schema
+    output_schema: *result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only
+
+  - name: set_paint_mask
+    description: "Configure texture-paint mask synchronization where the RNA exists."
+    source_file: scripts/set_paint_mask.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 0
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        mask_sync:
+          type: string
+          enum: [NONE, MASK, NORMAL, SMOOTH, FACE_SET]
+          default: MASK
+    output_schema: *result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutating_idempotent
