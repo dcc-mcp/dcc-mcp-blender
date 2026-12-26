@@ -9,6 +9,7 @@ allowed-tools: ["Bash", "Read"]
 metadata:
   dcc-mcp:
     dcc: blender
+    domain: modeling
     layer: domain
     stage: authoring
     version: "1.0.0"

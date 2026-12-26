@@ -298,11 +298,19 @@ def test_fill_mode_schema_and_validator_follow_effective_dimensions():
     jsonschema.Draft7Validator(create).validate({"name": "C", "fill_mode": "FULL", "splines": poly})
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.Draft7Validator(create).validate({"name": "C", "fill_mode": "BOTH", "splines": poly})
-    # Edit does not change dimensions, so omitting it must defer to the existing curve's dimensions
-    # rather than forcing the create-time 3D default.
-    for fill_mode in ("NONE", "BACK", "FRONT", "BOTH", "FULL", "HALF"):
-        jsonschema.Draft7Validator(edit).validate({"name": "C", "fill_mode": fill_mode, "splines": poly})
-    jsonschema.Draft7Validator(_schema_for("set_curve_properties")).validate({"name": "C", "fill_mode": "NONE"})
+    # Edit and set_curve_properties do not always change dimensions, so omitting it must defer to the
+    # existing curve's dimensions rather than forcing the create-time 3D default.
+    set_props = _schema_for("set_curve_properties")
+    for schema in (edit, set_props):
+        for fill_mode in ("NONE", "BACK", "FRONT", "BOTH", "FULL", "HALF"):
+            extra = {"splines": poly} if schema is edit else {}
+            jsonschema.Draft7Validator(schema).validate({"name": "C", "fill_mode": fill_mode, **extra})
+    jsonschema.Draft7Validator(set_props).validate({"name": "C", "dimensions": "2D", "fill_mode": "BOTH"})
+    jsonschema.Draft7Validator(set_props).validate({"name": "C", "dimensions": "3D", "fill_mode": "FULL"})
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.Draft7Validator(set_props).validate({"name": "C", "dimensions": "2D", "fill_mode": "FULL"})
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.Draft7Validator(set_props).validate({"name": "C", "dimensions": "3D", "fill_mode": "BOTH"})
 
     host = FakeHost()
     for kwargs in (
@@ -478,6 +486,117 @@ def test_convert_typed_data_metaball_guard_checks_remaining_scene_state():
     assert len(calls) == 2
     assert calls[0][1] == ("Blob",) and calls[1][1] == ("Blob",)
     assert other2 in host2.context.selected_objects
+
+
+def test_edit_curve_splines_rollback_restores_full_curve_state():
+    from dcc_mcp_blender import _typed_data_ops as ops
+
+    class FakeSplinePoint:
+        def __init__(self, co=(0.0, 0.0, 0.0), weight=1.0, radius=1.0, tilt=0.0):
+            self.co = tuple(co) + (1.0,) if len(co) == 3 else tuple(co)
+            self.weight = weight
+            self.radius = radius
+            self.tilt = tilt
+
+    class FakeSplinePoints(list):
+        def add(self, count):
+            self.extend(FakeSplinePoint() for _ in range(count))
+
+    class FakeSpline:
+        def __init__(self, kind):
+            self.type = kind
+            self.use_cyclic_u = False
+            self.resolution_u = 12
+            self.order_u = 4
+            self.use_endpoint_u = False
+            self.radius_interpolation = "LINEAR"
+            self.points = FakeSplinePoints([FakeSplinePoint()])
+            self.bezier_points = FakeSplinePoints()
+
+    class FakeSplines(list):
+        def clear(self):
+            list.clear(self)
+
+        def new(self, kind):
+            spline = FakeSpline(kind)
+            self.append(spline)
+            return spline
+
+    class FakeCurveData(FakeData):
+        def __init__(self, name):
+            super().__init__(name)
+            self.dimensions = "3D"
+            self.fill_mode = "FULL"
+            self.resolution_u = 12
+            self.render_resolution_u = 12
+            self.extrude = 0.0
+            self.bevel_depth = 0.0
+            self.bevel_resolution = 0
+            self.bevel_mode = "ROUND"
+            self.twist_mode = "MINIMUM"
+            self.twist_smooth = 0.0
+            self.bevel_object = None
+            self.taper_object = None
+            self.use_map_taper = False
+            self.use_fill_caps = False
+            self.splines = FakeSplines()
+
+    host = FakeHost()
+    bevel_orig = FakeObject("BevelOrig", "CURVE", FakeCurveData("BevelOrig"))
+    taper_orig = FakeObject("TaperOrig", "CURVE", FakeCurveData("TaperOrig"))
+    bevel_new = FakeObject("BevelNew", "CURVE", FakeCurveData("BevelNew"))
+    taper_new = FakeObject("TaperNew", "CURVE", FakeCurveData("TaperNew"))
+    curve_data = FakeCurveData("TargetCurve")
+    curve_data.bevel_object = bevel_orig
+    curve_data.taper_object = taper_orig
+    spline = curve_data.splines.new("NURBS")
+    spline.use_cyclic_u = False
+    spline.resolution_u = 24
+    spline.order_u = 3
+    spline.use_endpoint_u = True
+    spline.radius_interpolation = "CARDINAL"
+    spline.points.add(2)
+    for idx, pt in enumerate(spline.points):
+        pt.co = (float(idx), 0.0, 0.0, 1.0)
+        pt.weight = 1.0 + idx * 0.5
+        pt.radius = 0.5 + idx * 0.25
+        pt.tilt = 0.1 * idx
+    target_obj = FakeObject("TargetCurve", "CURVE", curve_data)
+    host.data.objects.extend([target_obj, bevel_orig, taper_orig, bevel_new, taper_new])
+    before_summary = ops._curve_summary(curve_data)
+
+    original_verify = ops._verify_spline
+    original_bpy = ops._bpy
+    ops._bpy = lambda: host
+
+    def fail_verify(s, spec):
+        raise RuntimeError("injected spline readback failure")
+
+    ops._verify_spline = fail_verify
+    try:
+        result = ops.edit_curve_splines(
+            host,
+            {
+                "name": "TargetCurve",
+                "splines": [{"type": "POLY", "points": [[0, 0, 0], [5, 0, 0]]}],
+                "bevel_object": "BevelNew",
+                "taper_object": "TaperNew",
+                "resolution_u": 8,
+            },
+        )
+    finally:
+        ops._verify_spline = original_verify
+        ops._bpy = original_bpy
+
+    assert result["success"] is False, result
+    assert ops._curve_summary(curve_data) == before_summary
+    assert curve_data.bevel_object is bevel_orig
+    assert curve_data.taper_object is taper_orig
+    restored_spline = curve_data.splines[0]
+    assert restored_spline.resolution_u == 24
+    assert restored_spline.order_u == 3
+    assert restored_spline.use_endpoint_u is True
+    assert restored_spline.radius_interpolation == "CARDINAL"
 
 
 def bpy_names(collection):

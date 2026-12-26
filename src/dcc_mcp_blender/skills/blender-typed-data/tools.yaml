@@ -1161,7 +1161,57 @@
         "required": [
           "name"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "dimensions": {
+                  "const": "2D"
+                }
+              },
+              "required": [
+                "dimensions"
+              ]
+            },
+            "then": {
+              "properties": {
+                "fill_mode": {
+                  "enum": [
+                    "NONE",
+                    "BACK",
+                    "FRONT",
+                    "BOTH"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "dimensions": {
+                  "const": "3D"
+                }
+              },
+              "required": [
+                "dimensions"
+              ]
+            },
+            "then": {
+              "properties": {
+                "fill_mode": {
+                  "enum": [
+                    "FULL",
+                    "BACK",
+                    "FRONT",
+                    "HALF"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       },
       "output_schema": {
         "type": "object",
