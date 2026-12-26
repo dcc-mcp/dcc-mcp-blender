@@ -348,6 +348,70 @@
                       }
                     }
                   }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "type": {
+                        "const": "POLY"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "points": {
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "required": [
+                                "co"
+                              ],
+                              "additionalProperties": false,
+                              "properties": {
+                                "co": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "number",
+                                    "minimum": -1000000,
+                                    "maximum": 1000000
+                                  },
+                                  "minItems": 3,
+                                  "maxItems": 3
+                                },
+                                "radius": {
+                                  "type": "number",
+                                  "minimum": 0.000001,
+                                  "maximum": 1000000
+                                },
+                                "tilt": {
+                                  "type": "number",
+                                  "minimum": -376.99111843077515,
+                                  "maximum": 376.99111843077515
+                                }
+                              }
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": -1000000,
+                                "maximum": 1000000
+                              },
+                              "minItems": 3,
+                              "maxItems": 3
+                            }
+                          ]
+                        },
+                        "minItems": 1,
+                        "maxItems": 4096
+                      }
+                    }
+                  }
                 }
               ]
             },
@@ -887,6 +951,70 @@
                           }
                         },
                         "minItems": 2,
+                        "maxItems": 4096
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "type": {
+                        "const": "POLY"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "points": {
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "required": [
+                                "co"
+                              ],
+                              "additionalProperties": false,
+                              "properties": {
+                                "co": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "number",
+                                    "minimum": -1000000,
+                                    "maximum": 1000000
+                                  },
+                                  "minItems": 3,
+                                  "maxItems": 3
+                                },
+                                "radius": {
+                                  "type": "number",
+                                  "minimum": 0.000001,
+                                  "maximum": 1000000
+                                },
+                                "tilt": {
+                                  "type": "number",
+                                  "minimum": -376.99111843077515,
+                                  "maximum": 376.99111843077515
+                                }
+                              }
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": -1000000,
+                                "maximum": 1000000
+                              },
+                              "minItems": 3,
+                              "maxItems": 3
+                            }
+                          ]
+                        },
+                        "minItems": 1,
                         "maxItems": 4096
                       }
                     }

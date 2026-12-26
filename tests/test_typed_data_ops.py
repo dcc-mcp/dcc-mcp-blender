@@ -269,14 +269,30 @@ def test_curve_control_schema_accepts_co_only_and_poly_arrays(name):
     for points in (
         [{"co": [0, 0, 0]}],
         [[0, 0, 0], [1, 0, 0]],
-        [{"co": [0, 0, 0], "weight": 2.0}],
-        [{"co": [0, 0, 0], "handle_left_type": "VECTOR"}],
+        [{"co": [0, 0, 0], "radius": 2.0, "tilt": 0.25}],
     ):
         jsonschema.Draft7Validator(schema).validate({"name": "C", "splines": [{"type": "POLY", "points": points}]})
-    with pytest.raises(jsonschema.ValidationError):
-        jsonschema.Draft7Validator(schema).validate(
-            {"name": "C", "splines": [{"type": "POLY", "points": [{"co": [0, 0, 0], "tilt": 400}]}]}
-        )
+    for bad_points in (
+        [{"co": [0, 0, 0], "weight": 2.0}],
+        [{"co": [0, 0, 0], "handle_left_type": "VECTOR"}],
+        [{"co": [0, 0, 0], "handle_left": [0, 0, 0]}],
+        [{"co": [0, 0, 0], "tilt": 400}],
+    ):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.Draft7Validator(schema).validate(
+                {"name": "C", "splines": [{"type": "POLY", "points": bad_points}]}
+            )
+    jsonschema.Draft7Validator(schema).validate(
+        {"name": "C", "splines": [{"type": "NURBS", "points": [{"co": [0, 0, 0], "weight": 2.0}, {"co": [1, 0, 0]}]}]}
+    )
+    jsonschema.Draft7Validator(schema).validate(
+        {
+            "name": "C",
+            "splines": [
+                {"type": "BEZIER", "points": [{"co": [0, 0, 0], "handle_left_type": "VECTOR"}, {"co": [1, 0, 0]}]}
+            ],
+        }
+    )
 
 
 def test_fill_mode_schema_and_validator_follow_effective_dimensions():
@@ -479,13 +495,88 @@ def test_convert_typed_data_metaball_guard_checks_remaining_scene_state():
 
     ops._capture_selection = first_capture_only
     try:
-        with pytest.raises(RuntimeError, match="Host selection, active object, frame or mode changed unexpectedly."):
-            ops.convert_typed_data(host2, {"name": "Blob", "target": "MESH"})
+        mismatch = ops.convert_typed_data(host2, {"name": "Blob", "target": "MESH"})
     finally:
         ops._capture_selection = original_capture
+    assert mismatch["success"] is False
+    assert mismatch["error"] == "selection_restore_failed"
+    assert mismatch["context"]["committed"] is True
+    assert mismatch["context"]["converted"] == "MESH"
     assert len(calls) == 2
     assert calls[0][1] == ("Blob",) and calls[1][1] == ("Blob",)
     assert other2 in host2.context.selected_objects
+
+
+def test_convert_typed_data_guards_metaball_family_shared_data_and_post_commit_readback():
+    from dcc_mcp_blender import _typed_data_ops as ops
+
+    # 1. Multi-object metaball family rejected before conversion.
+    host_family = FakeHost()
+    b1 = FakeObject("My.Ball", "META", FakeData("M1"))
+    b2 = FakeObject("My.Ball.001", "META", FakeData("M2"))
+    other_meta = FakeObject("My.Other", "META", FakeData("M3"))
+    host_family.data.objects.extend([b1, b2, other_meta])
+    called = []
+    host_family.ops = SimpleNamespace(object=SimpleNamespace(convert=lambda **kw: called.append(kw) or {"FINISHED"}))
+    res = ops.convert_typed_data(host_family, {"name": "My.Ball", "target": "MESH"})
+    assert res["success"] is False and res["error"] == "metaball_family_conflict"
+    assert res["context"]["family_members"] == ["My.Ball", "My.Ball.001"]
+    assert called == []
+
+    # 2. Shared curve data-block rejected before conversion.
+    host_shared = FakeHost()
+    shared_curve = FakeData("SharedCurveData")
+    shared_curve.users = 2
+    c1 = FakeObject("CurveA", "CURVE", shared_curve)
+    c2 = FakeObject("CurveB", "CURVE", shared_curve)
+    host_shared.data.objects.extend([c1, c2])
+    host_shared.ops = SimpleNamespace(object=SimpleNamespace(convert=lambda **kw: called.append(kw) or {"FINISHED"}))
+    res_shared = ops.convert_typed_data(host_shared, {"name": "CurveA", "target": "MESH"})
+    assert res_shared["success"] is False and res_shared["error"] == "shared_datablock"
+    assert res_shared["context"]["shared_objects"] == ["CurveB"]
+    assert called == []
+
+    # 3. Post-commit metaball readback failure keeps the replacement mesh instead of deleting it.
+    class MeshData(FakeData):
+        def __init__(self, name):
+            super().__init__(name)
+            self.vertices = []
+            self.edges = []
+            self.polygons = []
+
+    host_commit = FakeHost()
+    meta = FakeData("SoloBlob")
+    host_commit.data.metaballs.append(meta)
+    solo = FakeObject("SoloBlob", "META", meta)
+    solo._host = host_commit
+    host_commit.data.objects.append(solo)
+
+    def convert_solo(**kwargs):
+        mesh = MeshData("SoloBlob")
+        replacement = FakeObject("SoloBlob.001", "MESH", mesh)
+        replacement._host = host_commit
+        host_commit.data.metaballs.remove(meta)
+        host_commit.data.objects.remove(solo)
+        host_commit.data.objects.append(replacement)
+        host_commit.context.view_layer.objects.active = replacement
+        return {"FINISHED"}
+
+    host_commit.ops = SimpleNamespace(object=SimpleNamespace(convert=convert_solo))
+    original_summary = ops._object_summary
+
+    def fail_summary(obj, bpy_mod):
+        raise RuntimeError("summary readback boom")
+
+    ops._object_summary = fail_summary
+    try:
+        res_commit = ops.convert_typed_data(host_commit, {"name": "SoloBlob", "target": "MESH"})
+    finally:
+        ops._object_summary = original_summary
+    assert res_commit["success"] is False
+    assert res_commit["context"]["committed"] is True
+    assert res_commit["context"]["converted_name"] == "SoloBlob"
+    assert bpy_names(host_commit.data.objects) == {"SoloBlob"}
+    assert host_commit.data.objects.get("SoloBlob").type == "MESH"
 
 
 def test_edit_curve_splines_rollback_restores_full_curve_state():
@@ -497,6 +588,9 @@ def test_edit_curve_splines_rollback_restores_full_curve_state():
             self.weight = weight
             self.radius = radius
             self.tilt = tilt
+            self.weight_softbody = 1.0
+            self.hide = False
+            self.select = False
 
     class FakeSplinePoints(list):
         def add(self, count):
@@ -510,11 +604,18 @@ def test_edit_curve_splines_rollback_restores_full_curve_state():
             self.order_u = 4
             self.use_endpoint_u = False
             self.radius_interpolation = "LINEAR"
+            self.tilt_interpolation = "LINEAR"
+            self.use_smooth = False
+            self.hide = False
+            self.material_index = 0
             self.points = FakeSplinePoints([FakeSplinePoint()])
             self.bezier_points = FakeSplinePoints()
 
     class FakeSplines(list):
+        cleared = 0
+
         def clear(self):
+            self.cleared += 1
             list.clear(self)
 
         def new(self, kind):
@@ -555,18 +656,52 @@ def test_edit_curve_splines_rollback_restores_full_curve_state():
     spline.order_u = 3
     spline.use_endpoint_u = True
     spline.radius_interpolation = "CARDINAL"
+    spline.tilt_interpolation = "BSPLINE"
+    spline.use_smooth = True
+    spline.hide = True
+    spline.material_index = 2
     spline.points.add(2)
     for idx, pt in enumerate(spline.points):
         pt.co = (float(idx), 0.0, 0.0, 1.0)
         pt.weight = 1.0 + idx * 0.5
         pt.radius = 0.5 + idx * 0.25
         pt.tilt = 0.1 * idx
+        pt.hide = idx == 1
+        pt.select = idx == 2
+        pt.weight_softbody = 0.25 + idx * 0.25
     target_obj = FakeObject("TargetCurve", "CURVE", curve_data)
     host.data.objects.extend([target_obj, bevel_orig, taper_orig, bevel_new, taper_new])
     before_summary = ops._curve_summary(curve_data)
 
     original_verify = ops._verify_spline
+    original_assign = ops._assign_optional
     original_bpy = ops._bpy
+    ops._bpy = lambda: host
+
+    # Failure before data.splines.clear() must not clear or rebuild splines.
+    def fail_assign(data, changes):
+        data.resolution_u = 99
+        raise RuntimeError("injected pre-clear failure")
+
+    ops._assign_optional = fail_assign
+    try:
+        pre_result = ops.edit_curve_splines(
+            host,
+            {
+                "name": "TargetCurve",
+                "splines": [{"type": "POLY", "points": [[0, 0, 0], [5, 0, 0]]}],
+                "resolution_u": 8,
+            },
+        )
+    finally:
+        ops._assign_optional = original_assign
+        ops._bpy = original_bpy
+    assert pre_result["success"] is False
+    assert curve_data.splines.cleared == 0
+    assert curve_data.splines[0] is spline
+    assert curve_data.resolution_u == 12
+
+    # Failure after data.splines.clear() restores full spline & extra writable state.
     ops._bpy = lambda: host
 
     def fail_verify(s, spec):
@@ -597,6 +732,152 @@ def test_edit_curve_splines_rollback_restores_full_curve_state():
     assert restored_spline.order_u == 3
     assert restored_spline.use_endpoint_u is True
     assert restored_spline.radius_interpolation == "CARDINAL"
+    assert restored_spline.tilt_interpolation == "BSPLINE"
+    assert restored_spline.use_smooth is True
+    assert restored_spline.hide is True
+    assert restored_spline.material_index == 2
+    assert restored_spline.points[1].hide is True
+    assert restored_spline.points[2].select is True
+    assert restored_spline.points[1].weight_softbody == pytest.approx(0.5)
+
+
+def test_set_volume_properties_rollback_with_ephemeral_wrappers():
+    from dcc_mcp_blender import _typed_data_ops as ops
+
+    class Wrapper:
+        def __init__(self, backing):
+            object.__setattr__(self, "_backing", backing)
+
+        def __getattr__(self, key):
+            return self._backing[key]
+
+        def __setattr__(self, key, value):
+            self._backing[key] = value
+
+    class EphemeralVolumeData(FakeData):
+        def __init__(self, name):
+            super().__init__(name)
+            self.filepath = "//valid.vdb"
+            self.is_sequence = False
+            self.frame_start = 1
+            self.frame_offset = 0
+            self.frame_duration = 1
+            self.sequence_mode = "CLIP"
+            self._display = {
+                "density": 1.0,
+                "interpolation_method": "LINEAR",
+                "slice_axis": "AUTO",
+                "slice_depth": 0.5,
+                "use_slice": False,
+                "wireframe_type": "BOUNDS",
+                "wireframe_detail": "COARSE",
+            }
+            self._render = {
+                "step_size": 0.0,
+                "precision": "HALF",
+                "space": "OBJECT",
+                "clipping": 0.001,
+            }
+            self.grids = SimpleNamespace(is_loaded=False, error_message="", __len__=lambda: 0)
+
+        @property
+        def display(self):
+            return Wrapper(self._display)
+
+        @property
+        def render(self):
+            return Wrapper(self._render)
+
+    host = FakeHost()
+    vol_data = EphemeralVolumeData("Cloud")
+    vol_obj = FakeObject("Cloud", "VOLUME", vol_data)
+    host.data.objects.append(vol_obj)
+    original_verify = ops._verify_volume_changes
+
+    def fail_verify(data, changes, unsupported):
+        raise RuntimeError("injected volume readback failure")
+
+    ops._verify_volume_changes = fail_verify
+    try:
+        result = ops.set_volume_properties(
+            host,
+            {"name": "Cloud", "display_density": 4.0, "render_step_size": 0.25, "frame_duration": 10},
+        )
+    finally:
+        ops._verify_volume_changes = original_verify
+    assert result["success"] is False
+    assert vol_data._display["density"] == 1.0
+    assert vol_data._render["step_size"] == 0.0
+    assert vol_data.frame_duration == 1
+
+
+def test_relink_volume_loads_grids_and_rolls_back_on_error():
+    from dcc_mcp_blender import _typed_data_ops as ops
+
+    class FakeGrids(list):
+        def __init__(self, known_paths):
+            super().__init__()
+            self._known = known_paths
+            self.is_loaded = True
+            self.error_message = ""
+            self.load_calls = []
+
+        def attach(self, owner):
+            self._owner = owner
+
+        def load(self):
+            path = self._owner.filepath
+            self.load_calls.append(path)
+            if path in self._known:
+                self.is_loaded = True
+                self.error_message = ""
+                return True
+            self.is_loaded = False
+            self.error_message = f"{path} not found"
+            return False
+
+    class VolumeData(FakeData):
+        def __init__(self, name, path, grids):
+            super().__init__(name)
+            self._filepath = path
+            self.is_sequence = False
+            self.frame_start = 1
+            self.frame_offset = 0
+            self.frame_duration = 1
+            self.sequence_mode = "CLIP"
+            self.display = SimpleNamespace(
+                density=1.0,
+                interpolation_method="LINEAR",
+                slice_axis="AUTO",
+                slice_depth=0.5,
+                use_slice=False,
+                wireframe_type="BOUNDS",
+                wireframe_detail="COARSE",
+            )
+            self.render = SimpleNamespace(step_size=0.0, precision="HALF", space="OBJECT", clipping=0.001)
+            self.grids = grids
+            grids.attach(self)
+
+        @property
+        def filepath(self):
+            return self._filepath
+
+        @filepath.setter
+        def filepath(self, value):
+            self._filepath = value
+            self.grids.is_loaded = False
+            self.grids.error_message = ""
+
+    host = FakeHost()
+    grids = FakeGrids({"//good.vdb"})
+    vol_data = VolumeData("Cloud", "//good.vdb", grids)
+    host.data.objects.append(FakeObject("Cloud", "VOLUME", vol_data))
+
+    bad = ops.relink_volume(host, {"name": "Cloud", "filepath": "//missing.vdb"})
+    assert bad["success"] is False
+    assert vol_data.filepath == "//good.vdb"
+    assert vol_data.grids.is_loaded is True
+    assert grids.load_calls == ["//missing.vdb", "//good.vdb"]
 
 
 def bpy_names(collection):

@@ -325,20 +325,20 @@ def test_volume_openvdb_controls_grid_readback_and_safe_relink(tmp_path):
     assert updated_volume["display_density"] == pytest.approx(3.0)
     assert updated_volume["render_precision"] == "FULL"
 
-    relinked = _call("relink_volume", name="Cloud", filepath="//relinked.vdb")
+    relink_failed = _reject("relink_volume", name="Cloud", filepath="//missing_relinked.vdb")
     assert _state() == selected
-    assert relinked["previous_filepath"] == "//missing.vdb"
-    assert relinked["volume"]["filepath"] == "//relinked.vdb"
+    assert "error" in relink_failed
+    assert bpy.data.objects["Cloud"].data.filepath == "//missing.vdb"
 
     inspected = _call("inspect_typed_data", name="Cloud", max_grids=5)
-    assert inspected["volume"]["filepath"] == "//relinked.vdb"
+    assert inspected["volume"]["filepath"] == "//missing.vdb"
     assert inspected["volume"]["grids_truncated"] is False
 
     _reject("create_volume", name="BadVolume", display_density=-1)
     _reject("create_volume", name="BadVolume", render_space="INVALID")
     _reject("relink_volume", name="Cloud", filepath="")
     assert "BadVolume" not in bpy.data.objects and "BadVolume" not in bpy.data.volumes
-    assert bpy.data.objects["Cloud"].data.filepath == "//relinked.vdb"
+    assert bpy.data.objects["Cloud"].data.filepath == "//missing.vdb"
 
 
 def test_float32_large_coordinate_readback_and_creation_failure_cleanup():

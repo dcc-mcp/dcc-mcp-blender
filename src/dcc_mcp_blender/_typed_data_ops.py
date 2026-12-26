@@ -43,6 +43,31 @@ _RENDER_SPACE = ("OBJECT", "WORLD")
 _CONVERT_TARGETS = ("MESH",)
 _CONVERT_SOURCES = {"MESH": ("CURVE", "FONT", "META")}
 _OPTIONAL_BOOL_PROPS = ("use_fill_caps", "use_map_taper")
+_SPLINE_EXTRA_ATTRS = (
+    "tilt_interpolation",
+    "radius_interpolation",
+    "resolution_u",
+    "resolution_v",
+    "order_u",
+    "order_v",
+    "use_cyclic_u",
+    "use_cyclic_v",
+    "use_endpoint_u",
+    "use_endpoint_v",
+    "use_bezier_u",
+    "use_bezier_v",
+    "use_smooth",
+    "hide",
+    "material_index",
+)
+_BEZIER_POINT_EXTRA_ATTRS = (
+    "weight_softbody",
+    "hide",
+    "select_left_handle",
+    "select_right_handle",
+    "select_control_point",
+)
+_POLY_POINT_EXTRA_ATTRS = ("weight_softbody", "hide", "select")
 
 
 def _error(message: str, code: str, **context: Any) -> dict:
@@ -625,6 +650,31 @@ def create_curve(bpy: Any, kwargs: dict) -> dict:
         return skill_exception(exc, message=f"Failed to create curve {name}.")
 
 
+def _capture_splines_extra(data: Any) -> list[dict]:
+    """Capture writable spline and point attributes omitted from _spline_summary."""
+    captured = []
+    for spline in data.splines:
+        attrs = {attr: getattr(spline, attr) for attr in _SPLINE_EXTRA_ATTRS if hasattr(spline, attr)}
+        if spline.type == "BEZIER":
+            points = [
+                {attr: getattr(point, attr) for attr in _BEZIER_POINT_EXTRA_ATTRS if hasattr(point, attr)}
+                for point in spline.bezier_points
+            ]
+        else:
+            points = [
+                {attr: getattr(point, attr) for attr in _POLY_POINT_EXTRA_ATTRS if hasattr(point, attr)}
+                for point in spline.points
+            ]
+        captured.append({"type": spline.type, "attrs": attrs, "points": points})
+    return captured
+
+
+def _metaball_family_base(name: str) -> str:
+    """Return Blender's metaball family base name by stripping a trailing numeric suffix."""
+    base, sep, suffix = name.rpartition(".")
+    return base if sep and suffix.isdigit() else name
+
+
 def edit_curve_splines(bpy: Any, kwargs: dict) -> dict:
     name = _check_name(kwargs.get("name"))
     obj = _object(bpy, name, ("CURVE",), "Curve")
@@ -633,41 +683,51 @@ def edit_curve_splines(bpy: Any, kwargs: dict) -> dict:
     specs = _spline_specs(kwargs["splines"], dimensions or data.dimensions)
     changes = _curve_changes(kwargs, data.dimensions)
     snapshot = _curve_summary(data)
+    extra_snapshot = _capture_splines_extra(data)
     bevel_object = getattr(data, "bevel_object", None)
     taper_object = getattr(data, "taper_object", None)
     before = _capture_selection(bpy)
+    splines_mutated = False
 
-    def restore():
-        data.splines.clear()
-        for raw in snapshot["splines"]:
-            if raw["type"] == "BEZIER":
-                spline = data.splines.new("BEZIER")
-                spline.use_cyclic_u = raw["cyclic"]
-                spline.bezier_points.add(len(raw["controls"]) - 1)
-                for point, control in zip(spline.bezier_points, raw["controls"]):
-                    point.handle_left_type = control["handle_left_type"]
-                    point.handle_right_type = control["handle_right_type"]
-                    point.co = control["co"]
-                    point.handle_left = control["handle_left"]
-                    point.handle_right = control["handle_right"]
-                    point.radius = control["radius"]
-                    point.tilt = control["tilt"]
-            else:
-                spline = data.splines.new(raw["type"])
-                spline.use_cyclic_u = raw["cyclic"]
-                spline.points.add(len(raw["controls"]) - 1)
-                for point, control in zip(spline.points, raw["controls"]):
-                    point.co = tuple(control["co"]) + (1.0,)
-                    point.weight = control.get("weight", 1.0)
-                    point.radius = control["radius"]
-                    point.tilt = control["tilt"]
-            if hasattr(spline, "resolution_u"):
-                spline.resolution_u = raw["resolution_u"]
-            if raw["type"] == "NURBS":
-                spline.order_u = raw["order_u"]
-                spline.use_endpoint_u = raw["endpoint_u"]
-                if raw["radius_interpolation"] is not None and hasattr(spline, "radius_interpolation"):
-                    spline.radius_interpolation = raw["radius_interpolation"]
+    def restore(restore_splines: bool) -> None:
+        if restore_splines:
+            data.splines.clear()
+            for raw, extra in zip(snapshot["splines"], extra_snapshot):
+                if raw["type"] == "BEZIER":
+                    spline = data.splines.new("BEZIER")
+                    spline.use_cyclic_u = raw["cyclic"]
+                    spline.bezier_points.add(len(raw["controls"]) - 1)
+                    for point, control, pt_extra in zip(spline.bezier_points, raw["controls"], extra["points"]):
+                        point.handle_left_type = control["handle_left_type"]
+                        point.handle_right_type = control["handle_right_type"]
+                        point.co = control["co"]
+                        point.handle_left = control["handle_left"]
+                        point.handle_right = control["handle_right"]
+                        point.radius = control["radius"]
+                        point.tilt = control["tilt"]
+                        for attr, value in pt_extra.items():
+                            setattr(point, attr, value)
+                else:
+                    spline = data.splines.new(raw["type"])
+                    spline.use_cyclic_u = raw["cyclic"]
+                    spline.points.add(len(raw["controls"]) - 1)
+                    for point, control, pt_extra in zip(spline.points, raw["controls"], extra["points"]):
+                        point.co = tuple(control["co"]) + (1.0,)
+                        point.weight = control.get("weight", 1.0)
+                        point.radius = control["radius"]
+                        point.tilt = control["tilt"]
+                        for attr, value in pt_extra.items():
+                            setattr(point, attr, value)
+                if hasattr(spline, "resolution_u"):
+                    spline.resolution_u = raw["resolution_u"]
+                if raw["type"] == "NURBS":
+                    spline.order_u = raw["order_u"]
+                    spline.use_endpoint_u = raw["endpoint_u"]
+                    if raw["radius_interpolation"] is not None and hasattr(spline, "radius_interpolation"):
+                        spline.radius_interpolation = raw["radius_interpolation"]
+                for attr, value in extra["attrs"].items():
+                    if hasattr(spline, attr):
+                        setattr(spline, attr, value)
         for key, value in snapshot.items():
             if key in ("splines", "spline_count", "bevel_object", "taper_object"):
                 continue
@@ -677,11 +737,12 @@ def edit_curve_splines(bpy: Any, kwargs: dict) -> dict:
             data.bevel_object = bevel_object
         if hasattr(data, "taper_object"):
             data.taper_object = taper_object
-        if _curve_summary(data) != snapshot:
+        if _curve_summary(data) != snapshot or (restore_splines and _capture_splines_extra(data) != extra_snapshot):
             raise RuntimeError("Failed to restore the original curve state.")
 
     try:
         unsupported = _assign_optional(data, changes)
+        splines_mutated = True
         data.splines.clear()
         for spec in specs:
             _apply_spline_spec(data, spec)
@@ -697,7 +758,7 @@ def edit_curve_splines(bpy: Any, kwargs: dict) -> dict:
             unsupported_properties=unsupported,
         )
     except Exception as exc:
-        restore()
+        restore(splines_mutated)
         _check_selection_unchanged(bpy, before)
         return skill_exception(exc, message=f"Failed to edit splines on curve {name}.")
 
@@ -1169,10 +1230,9 @@ def set_volume_properties(bpy: Any, kwargs: dict) -> dict:
         return _error("No volume properties were provided.", "empty_update", name=name)
     before = _capture_selection(bpy)
     data_changes, display_changes, render_changes = _split_volume_changes(changes)
-    previous = {}
-    for target, group in ((data, data_changes), (data.display, display_changes), (data.render, render_changes)):
-        for key in group:
-            previous[(id(target), key)] = getattr(target, key)
+    previous_data = {key: getattr(data, key) for key in data_changes}
+    previous_display = {key: getattr(data.display, key) for key in display_changes}
+    previous_render = {key: getattr(data.render, key) for key in render_changes}
     try:
         unsupported = _apply_volume_changes(data, changes)
         _verify_volume_changes(data, changes, unsupported)
@@ -1186,9 +1246,11 @@ def set_volume_properties(bpy: Any, kwargs: dict) -> dict:
             unsupported_properties=unsupported,
         )
     except Exception as exc:
-        for (target_id, key), value in previous.items():
-            for target in (data, data.display, data.render):
-                if id(target) == target_id and hasattr(target, key):
+        # Resolve data.display and data.render fresh on rollback; Blender returns
+        # ephemeral RNA wrappers whose id() is not stable across accesses.
+        for target, group in ((data, previous_data), (data.display, previous_display), (data.render, previous_render)):
+            for key, value in group.items():
+                if hasattr(target, key):
                     setattr(target, key, value)
         _check_selection_unchanged(bpy, before)
         return skill_exception(exc, message=f"Failed to update volume object {name}.")
@@ -1200,12 +1262,19 @@ def relink_volume(bpy: Any, kwargs: dict) -> dict:
     obj = _object(bpy, name, ("VOLUME",), "Volume")
     data = obj.data
     previous = data.filepath
+    was_loaded = bool(data.grids.is_loaded)
     before = _capture_selection(bpy)
     try:
         data.filepath = filepath
         if data.filepath != filepath:
             raise RuntimeError("Volume filepath readback mismatch.")
-        if bool(data.grids.is_loaded) and getattr(data.grids, "error_message", ""):
+        load_fn = getattr(data.grids, "load", None)
+        if callable(load_fn):
+            loaded = load_fn()
+            error_message = getattr(data.grids, "error_message", "")
+            if loaded is False or error_message:
+                raise RuntimeError(f"OpenVDB grid load error: {error_message or 'load returned False'}")
+        elif bool(data.grids.is_loaded) and getattr(data.grids, "error_message", ""):
             raise RuntimeError(f"OpenVDB grid load error: {data.grids.error_message}")
         _check_selection_unchanged(bpy, before)
         return skill_success(
@@ -1218,6 +1287,10 @@ def relink_volume(bpy: Any, kwargs: dict) -> dict:
         )
     except Exception as exc:
         data.filepath = previous
+        if was_loaded:
+            load_fn = getattr(data.grids, "load", None)
+            if callable(load_fn):
+                load_fn()
         _check_selection_unchanged(bpy, before)
         return skill_exception(exc, message=f"Failed to relink volume {name}.")
 
@@ -1262,6 +1335,35 @@ def convert_typed_data(bpy: Any, kwargs: dict) -> dict:
         )
     source_type = obj.type
     source_data_name = obj.data.name
+    if source_type == "META" and target == "MESH":
+        family = _metaball_family_base(name)
+        siblings = sorted(
+            item.name
+            for item in bpy.data.objects
+            if item is not obj and item.type == "META" and _metaball_family_base(item.name) == family
+        )
+        if siblings:
+            return _error(
+                f"Cannot convert metaball {name}: multi-object family shares basis {family!r} ({', '.join(siblings)}).",
+                "metaball_family_conflict",
+                name=name,
+                family=family,
+                family_members=sorted([name] + siblings),
+            )
+    if source_type in ("CURVE", "FONT"):
+        shared_objects = sorted(
+            item.name for item in bpy.data.objects if item is not obj and getattr(item, "data", None) is obj.data
+        )
+        data_users = int(getattr(obj.data, "users", 1))
+        if shared_objects or data_users > 1:
+            return _error(
+                f"Cannot convert {name}: data-block {source_data_name!r} is shared (users={data_users}).",
+                "shared_datablock",
+                name=name,
+                data_name=source_data_name,
+                shared_objects=shared_objects,
+                data_users=data_users,
+            )
     selected_names = {item.name for item in bpy.context.selected_objects}
     active_before = bpy.context.view_layer.objects.active
     active_name_before = active_before.name if active_before is not None else None
@@ -1270,6 +1372,11 @@ def convert_typed_data(bpy: Any, kwargs: dict) -> dict:
     excluded = (name,) if source_type == "META" and target == "MESH" else ()
     before_selection = _capture_selection(bpy, excluded)
     created = None
+    committed = False
+    converted = None
+    converted_summary = None
+    mesh_summary = None
+    error_result = None
     try:
         for item in bpy.context.selected_objects:
             item.select_set(False)
@@ -1289,6 +1396,11 @@ def convert_typed_data(bpy: Any, kwargs: dict) -> dict:
             ):
                 converted = active
                 created = converted
+                committed = True
+        elif converted.type == target and converted.data is not None:
+            committed = True
+        if source_type == "META" and target == "MESH" and bpy.data.objects.get(name) is None:
+            committed = True
         if converted is None or converted.type != target or converted.data is None:
             raise RuntimeError(f"Conversion did not produce a {target} object for {name}.")
         if created is not None:
@@ -1299,22 +1411,24 @@ def convert_typed_data(bpy: Any, kwargs: dict) -> dict:
             "edge_count": len(converted.data.edges),
             "polygon_count": len(converted.data.polygons),
         }
-        return skill_success(
-            f"Converted {name} from {source_type} to {target}.",
-            verified=True,
-            postcondition={"method": "native_type_readback"},
-            name=name,
-            previous_type=source_type,
-            previous_data_name=source_data_name,
-            object=_object_summary(converted, bpy),
-            converted=converted.type,
-            target_type=target,
-            geometry=mesh_summary,
-        )
+        converted_summary = _object_summary(converted, bpy)
     except Exception as exc:
-        if created is not None and created.name in bpy.data.objects:
+        if not committed and created is not None and created.name in bpy.data.objects:
             bpy.data.objects.remove(created, do_unlink=True)
-        return skill_exception(exc, message=f"Failed to convert {name} to {target}.")
+        if committed:
+            converted_name = converted.name if converted is not None and converted.name in bpy.data.objects else None
+            error_result = skill_exception(
+                exc,
+                message=f"Converted {name} to {target}, but readback failed.",
+                committed=True,
+                name=name,
+                previous_type=source_type,
+                previous_data_name=source_data_name,
+                converted_name=converted_name,
+                target_type=target,
+            )
+        else:
+            error_result = skill_exception(exc, message=f"Failed to convert {name} to {target}.")
     finally:
         for item in list(bpy.context.selected_objects):
             if item.name not in selected_names and item.name in bpy.data.objects:
@@ -1326,4 +1440,33 @@ def convert_typed_data(bpy: Any, kwargs: dict) -> dict:
             bpy.context.view_layer.objects.active = bpy.data.objects[active_name_before]
         else:
             bpy.context.view_layer.objects.active = None
+    if error_result is not None:
+        return error_result
+    try:
         _check_selection_unchanged(bpy, before_selection, excluded)
+    except Exception as exc:
+        return _error(
+            f"Converted {name} to {target}, but host scene state changed unexpectedly: {exc}",
+            "selection_restore_failed",
+            committed=True,
+            name=name,
+            previous_type=source_type,
+            previous_data_name=source_data_name,
+            object=converted_summary,
+            converted=converted.type,
+            target_type=target,
+            geometry=mesh_summary,
+            restore_error=str(exc),
+        )
+    return skill_success(
+        f"Converted {name} from {source_type} to {target}.",
+        verified=True,
+        postcondition={"method": "native_type_readback"},
+        name=name,
+        previous_type=source_type,
+        previous_data_name=source_data_name,
+        object=converted_summary,
+        converted=converted.type,
+        target_type=target,
+        geometry=mesh_summary,
+    )
