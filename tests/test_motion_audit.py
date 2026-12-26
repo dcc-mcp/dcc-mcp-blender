@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from dcc_mcp_blender._motion_worker import screen
+from dcc_mcp_blender._motion_worker import GRID, screen
 
 
 def triangle(z=0):
@@ -55,3 +55,12 @@ def test_seeded_midpoint_contacts_are_never_clear():
         center, delta, other = rng.integers(-(1 << 35), 1 << 35, (3, 1, 3, 3))
         result = check([center - delta, center - other], [center + delta, center + other], 10000)
         assert result["potential_pairs"] == 1
+
+
+def test_small_panel_against_sloped_barrier():
+    # At x=-1/2 the height x/4 is reached at (13-1)/(13+10).
+    barrier = triangle() * (GRID // (1 << 26)) // 128
+    panel = np.array([[[-1, -1, 0], [1, -1, 0], [0, 1, 0]]], dtype=np.int64) * (GRID // 256)
+    hit = check([panel - [0, 0, 13 * (GRID // 1024)], barrier], [panel + [0, 0, 10 * (GRID // 1024)], barrier])
+    lo, hi = hit["examples"][0]["window"]
+    assert lo <= 12 / 23 <= hi

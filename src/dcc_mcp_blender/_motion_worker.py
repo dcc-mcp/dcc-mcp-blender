@@ -6,12 +6,16 @@ from pathlib import Path
 
 import numpy as np
 
+GRID = 1 << 33
+
 
 def _separated(a, b, axis, depth):
     # Any direction works as a separation witness. Quantize even approximate
-    # normals before projection. With |x| <= 2^36, dots fit signed int64.
+    # normals before projection. With |x| <= 2^43, each component of
+    # a difference is at most 2^44. Three products of size <= 2^60
+    # plus the subdivision margin fit signed int64.
     scale = np.maximum(abs(axis).max(1), 1)
-    n = np.rint(axis * ((1 << 18) / scale)[:, None]).astype(np.int64)
+    n = np.rint(axis * ((1 << 16) / scale)[:, None]).astype(np.int64)
     # Relative translations are linear too. Each vertex is within one grid
     # unit initially and loses at most one more per rounded bisection.
     pad = 2 * (depth + 1) * abs(n).sum(1)
@@ -121,7 +125,7 @@ def sample(objects, graph, topology):
         world = points.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
         if not np.isfinite(world).all() or abs(world).max() > 1024:
             raise ValueError("coordinate_range")
-        result.append(np.rint(world * (1 << 26)).astype(np.int64)[faces.reshape(-1, 3)])
+        result.append(np.rint(world * GRID).astype(np.int64)[faces.reshape(-1, 3)])
     return result
 
 
