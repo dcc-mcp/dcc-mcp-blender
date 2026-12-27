@@ -298,15 +298,15 @@ def _matches(bone: Any, values: dict) -> bool:
 
 
 def _pose_curve_at_frame(armature: Any, path: str, index: int, frame: int) -> tuple[Any | None, float | None]:
-    curves = [curve for _, curve in action_fcurves(armature) if curve.data_path == path]
+    curves = [(owner, curve) for owner, curve in action_fcurves(armature) if curve.data_path == path]
     if not curves:
         return None, None
-    by_index = [curve for curve in curves if curve.array_index == index]
+    if any(owner is not curves[0][0] for owner, _ in curves):
+        raise ValueError("The assigned action splits this pose channel across curve collections.")
+    by_index = [curve for _, curve in curves if curve.array_index == index]
     if len(by_index) > 1:
         raise ValueError("The assigned action has multiple curves for this pose component.")
     curve = by_index[0] if by_index else None
-    if len(curves) != 1:
-        raise ValueError("The assigned action splits this pose channel across multiple component curves.")
     if curve is None:
         return None, None
     keys = []
@@ -341,6 +341,20 @@ def _nla_write_blocker(armature: Any) -> str | None:
             if getattr(strip, "blend_type", "REPLACE") != "REPLACE" or float(strip.influence) != 1.0:
                 return f"NLA strip uses {strip.blend_type} blend with influence {float(strip.influence)}; mute it or use full-influence REPLACE."
     return None
+
+
+def _matches_key_value(before: float | None, value: float, stored: float | None) -> bool:
+    if stored == value:
+        return True
+    if before is None or stored is None or stored == before or value == 0:
+        return False
+
+    # Blender may move an existing BezTriple by a single-precision delta.
+    # Require that exact result and bound cancellation relative to the target.
+    def single(x: float) -> float:
+        return struct.unpack("f", struct.pack("f", x))[0]
+
+    return stored == single(before + single(value - before)) and math.isclose(stored, value, rel_tol=4e-7)
 
 
 def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, index: int, frame: int) -> dict:
@@ -428,7 +442,7 @@ def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, ind
             or (action is not None and actual_action != action)
             or (actual_action.is_action_layered and actual_handle is None)
             or (slot_handle is not None and actual_handle != slot_handle)
-            or stored != value
+            or not _matches_key_value(before, value, stored)
             or (scene.frame_current, scene.frame_subframe) != playhead
         ):
             raise RuntimeError("Action, slot, key value, or playhead readback differed.")

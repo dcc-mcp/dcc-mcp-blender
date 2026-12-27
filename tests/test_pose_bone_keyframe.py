@@ -91,6 +91,26 @@ def _simulate_insert(armature, frame, value, *, data_path='pose.bones["Bone"].lo
                 return
 
 
+def test_key_sibling_component_in_same_bag(host):
+    armature = host.data.objects["Rig"]
+    _with_action(armature, frames=(24.0,))
+    _install_fake_insert(host)
+    result = _call(host, index=1)
+    assert result["success"], result
+    assert result["context"]["array_index"] == 1
+    assert _call(host, index=1)["context"]["mutation_applied"] is False
+
+
+def test_split_pose_channel_stays_blocked(host):
+    armature = host.data.objects["Rig"]
+    _with_action(armature, frames=(24.0,))
+    strip = armature.animation_data.action.layers[0].strips[0]
+    sibling = SimpleNamespace(array_index=1, data_path=strip.channelbags[0].fcurves[0].data_path)
+    strip.channelbags.append(SimpleNamespace(slot_handle=1, fcurves=[sibling]))
+    assert not _call(host)["success"]
+    armature.keyframe_insert.assert_not_called()
+
+
 def _install_fake_insert(host):
     armature = host.data.objects["Rig"]
 
@@ -205,3 +225,18 @@ def test_native_success_with_incorrect_key_value_is_an_error(host):
         data_path='pose.bones["Bone"].location', index=0, frame=24, group="Bone"
     )
     assert (host.context.scene.frame_current, host.context.scene.frame_subframe) == (7, 0.25)
+
+
+@pytest.mark.parametrize(
+    "original, target, stored, valid",
+    [
+        (-0.02500000037252903, 0.012016478925943375, 0.012016480788588524, True),
+        (None, 0.012016478925943375, 0.012016480788588524, False),
+        (-0.02500000037252903, 0.012016478925943375, 0.01201647985726595, False),
+        (1.0, 1e-12, 0.0, False),
+    ],
+)
+def test_verify_float_replacement_delta(original, target, stored, valid):
+    from dcc_mcp_blender._armature_pose_ops import _matches_key_value
+
+    assert _matches_key_value(original, target, stored) is valid

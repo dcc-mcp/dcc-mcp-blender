@@ -45,8 +45,9 @@ def action_fcurves(obj: Any):
             for strip in layer.strips:
                 for bag in getattr(strip, "channelbags", ()):
                     if bag.slot_handle == slot.handle:
-                        for curve in bag.fcurves:
-                            yield bag.fcurves, curve
+                        collection = bag.fcurves
+                        for curve in collection:
+                            yield collection, curve
     else:
         collection = getattr(action, "fcurves", ())
         for curve in collection:
