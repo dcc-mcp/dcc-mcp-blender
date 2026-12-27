@@ -225,3 +225,18 @@ def test_native_success_with_incorrect_key_value_is_an_error(host):
         data_path='pose.bones["Bone"].location', index=0, frame=24, group="Bone"
     )
     assert (host.context.scene.frame_current, host.context.scene.frame_subframe) == (7, 0.25)
+
+
+@pytest.mark.parametrize(
+    "original, target, stored, valid",
+    [
+        (-0.02500000037252903, 0.012016478925943375, 0.012016480788588524, True),
+        (None, 0.012016478925943375, 0.012016480788588524, False),
+        (-0.02500000037252903, 0.012016478925943375, 0.01201647985726595, False),
+        (1.0, 1e-12, 0.0, False),
+    ],
+)
+def test_verify_float_replacement_delta(original, target, stored, valid):
+    from dcc_mcp_blender._armature_pose_ops import _matches_key_value
+
+    assert _matches_key_value(original, target, stored) is valid

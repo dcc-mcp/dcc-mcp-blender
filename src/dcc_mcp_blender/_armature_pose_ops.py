@@ -343,6 +343,20 @@ def _nla_write_blocker(armature: Any) -> str | None:
     return None
 
 
+def _matches_key_value(before: float | None, value: float, stored: float | None) -> bool:
+    if stored == value:
+        return True
+    if before is None or stored is None or stored == before or value == 0:
+        return False
+
+    # Blender may move an existing BezTriple by a single-precision delta.
+    # Require that exact result and bound cancellation relative to the target.
+    def single(x: float) -> float:
+        return struct.unpack("f", struct.pack("f", x))[0]
+
+    return stored == single(before + single(value - before)) and math.isclose(stored, value, rel_tol=4e-7)
+
+
 def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, index: int, frame: int) -> dict:
     """Store one currently held pose component in the armature object's action."""
     try:
@@ -428,7 +442,7 @@ def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, ind
             or (action is not None and actual_action != action)
             or (actual_action.is_action_layered and actual_handle is None)
             or (slot_handle is not None and actual_handle != slot_handle)
-            or stored != value
+            or not _matches_key_value(before, value, stored)
             or (scene.frame_current, scene.frame_subframe) != playhead
         ):
             raise RuntimeError("Action, slot, key value, or playhead readback differed.")
