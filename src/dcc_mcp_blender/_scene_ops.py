@@ -339,7 +339,7 @@ def _keep_world_transform(child: Any, parent: Any | None, world_before: Any) -> 
         child.matrix_world = world_before
 
 
-def parent_object(child_name: str, parent_name: str | None = None) -> dict:
+def parent_object(child_name: str, parent_name: str | None = None, bone_name: str | None = None) -> dict:
     """Parent or unparent an object while preserving its world transform."""
     try:
         import bpy
@@ -354,10 +354,48 @@ def parent_object(child_name: str, parent_name: str | None = None) -> dict:
                 return error
             if parent is child:
                 return skill_error("Invalid parent", "An object cannot be parented to itself.")
+        if bone_name is not None:
+            if getattr(parent, "type", None) != "ARMATURE" or not bone_name or not parent.pose.bones.get(bone_name):
+                return skill_error("Invalid bone parent", "Specify an armature and an existing pose bone.")
+            ancestor = parent
+            while ancestor is not None:
+                if ancestor is child:
+                    return skill_error("Invalid parent", "Bone parenting would create a cycle.")
+                ancestor = ancestor.parent
 
         _flush_depsgraph(bpy)
         world_before = _copy_matrix(getattr(child, "matrix_world", None))
 
+        if bone_name is not None:
+            old = child.parent, child.parent_type, child.parent_bone, child.matrix_parent_inverse.copy()
+            try:
+                child.parent = parent
+                child.parent_type = "BONE"
+                child.parent_bone = bone_name
+                # Evaluate Blender's own bone anchor (including relative parenting).
+                child.matrix_parent_inverse.identity()
+                _flush_depsgraph(bpy)
+                basis_inverse = child.matrix_basis.inverted()
+                anchor = child.matrix_world @ basis_inverse
+                child.matrix_parent_inverse = anchor.inverted() @ world_before @ basis_inverse
+                _flush_depsgraph(bpy)
+                delta = _matrix_delta(child.matrix_world, world_before)
+                if delta is None or delta > _WORLD_TRANSFORM_TOLERANCE or child.parent_bone != bone_name:
+                    raise ValueError("Unable to preserve world transform at bone attachment")
+            except Exception:
+                child.parent, child.parent_type, child.parent_bone, child.matrix_parent_inverse = old
+                _flush_depsgraph(bpy)
+                raise
+            return skill_success(
+                f"Attached {child.name} to {parent.name}/{bone_name}",
+                child_name=child.name,
+                parent_name=parent.name,
+                bone_name=bone_name,
+                world_transform_preserved=True,
+            )
+        if getattr(child, "parent_type", None) == "BONE":
+            child.parent_type = "OBJECT"
+            child.parent_bone = ""
         child.parent = parent
         delta = None
         if world_before is not None:

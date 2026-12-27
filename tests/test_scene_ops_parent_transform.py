@@ -177,6 +177,41 @@ def _call_parent(bpy, child_name: str, parent_name=None) -> dict:
     return load_and_call("blender-objects/scripts/parent_object.py", bpy, **kwargs)
 
 
+def test_bone_attachment_preserves_world_then_follows_pose():
+    from types import SimpleNamespace
+
+    class BoneChild(FakeTransformObject):
+        parent_type = "OBJECT"
+        parent_bone = ""
+
+        def _compute_world(self):
+            world = super()._compute_world()
+            if self.parent_type == "BONE":
+                return self.parent.pose.bones[self.parent_bone] @ world
+            return world
+
+    rig = FakeTransformObject("Rig", "ARMATURE", basis=FakeMatrix.translation(2, 3, 4))
+    rig.pose = SimpleNamespace(bones={"Joint": FakeMatrix.translation(0, 1, 0)})
+    child = BoneChild("Pin", basis=FakeMatrix.translation(1, 2, 3))
+    bpy = _bpy_for_transform_objects([rig, child])
+
+    def attach(name):
+        return load_and_call(
+            "blender-objects/scripts/parent_object.py", bpy, child_name="Pin", parent_name="Rig", bone_name=name
+        )
+
+    assert not attach("Missing")["success"]
+    assert child.parent is None
+    assert attach("Joint")["success"]
+    assert _world_translation(child) == [1, 2, 3]
+    rig.pose.bones["Joint"] = FakeMatrix.translation(0, 2, 0)
+    child.flush()
+    assert _world_translation(child) == [1, 3, 3]
+    assert _call_parent(bpy, "Pin")["success"]
+    assert child.parent_type == "OBJECT"
+    assert _world_translation(child) == [1, 3, 3]
+
+
 def _call_move(bpy, object_name: str, location) -> dict:
     return load_and_call("blender-objects/scripts/move_object.py", bpy, name=object_name, location=location)
 
