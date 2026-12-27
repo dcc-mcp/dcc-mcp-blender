@@ -179,12 +179,15 @@ worlds are unsupported. Assume vertex correspondence across frames.
 
 Check `context.status` even on success. `clear` excludes triangle contact only
 for piecewise linear world-space vertex paths in the snapshot. This says
-nothing about solver substeps, thickness, or containment. Pass
-`include_self_contact: true` to opt in to nonadjacent triangle self-contact
-screening on `object_name`; results are separated into `initial_mask`
-(first-frame overlaps), `strict_sampled_intersections` (new overlaps at sampled
-frames), and `conservative_swept_candidates` (unresolved sub-frame windows),
-each with component, face, and interval IDs plus bounded examples.
+nothing about solver substeps, thickness, or containment. Self-contact screening is disabled by default. Pass `include_self_contact: true`
+to opt in to nonadjacent triangle self-contact screening on `object_name`; results
+are separated into `initial_mask` (first-frame overlaps),
+`strict_sampled_intersections` (new overlaps at sampled frames), and
+`conservative_swept_candidates` (unresolved sub-frame windows), each with
+component, face, and interval IDs plus bounded examples. When enabled, pairs in
+`initial_mask` do not make the status non-`clear` and are excluded from
+subsequent intervals, so `clear` (`passed=true`) can coexist with initial
+overlaps or a later reintersection of an initially masked pair.
 `potential` means separation was inconclusive. Examples show one unresolved
 fractional window per triangle pair relative to its starting frame, at 1/4096
 resolution. These can be false positives and do not establish impact times.

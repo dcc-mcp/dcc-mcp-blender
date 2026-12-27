@@ -62,6 +62,120 @@ def _visit(a, b, ids, stats, limit, depth=0, cell=0):
     return left
 
 
+def _sub(u, v):
+    return (u[0] - v[0], u[1] - v[1], u[2] - v[2])
+
+
+def _cross(u, v):
+    return (
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    )
+
+
+def _dot(u, v):
+    return u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+
+
+def _orient2d(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def _on_segment_2d(p, q, r):
+    return min(p[0], r[0]) <= q[0] <= max(p[0], r[0]) and min(p[1], r[1]) <= q[1] <= max(p[1], r[1])
+
+
+def _seg_intersect_2d(p1, q1, p2, q2):
+    o1 = _orient2d(p1, q1, p2)
+    o2 = _orient2d(p1, q1, q2)
+    o3 = _orient2d(p2, q2, p1)
+    o4 = _orient2d(p2, q2, q1)
+    if (o1 > 0 and o2 < 0 or o1 < 0 and o2 > 0) and (o3 > 0 and o4 < 0 or o3 < 0 and o4 > 0):
+        return True
+    if o1 == 0 and _on_segment_2d(p1, p2, q1):
+        return True
+    if o2 == 0 and _on_segment_2d(p1, q2, q1):
+        return True
+    if o3 == 0 and _on_segment_2d(p2, p1, q2):
+        return True
+    if o4 == 0 and _on_segment_2d(p2, q1, q2):
+        return True
+    return False
+
+
+def _point_in_tri_2d(p, a, b, c):
+    o1 = _orient2d(a, b, p)
+    o2 = _orient2d(b, c, p)
+    o3 = _orient2d(c, a, p)
+    has_neg = o1 < 0 or o2 < 0 or o3 < 0
+    has_pos = o1 > 0 or o2 > 0 or o3 > 0
+    return not (has_neg and has_pos)
+
+
+def _tri_tri_intersect_2d(a, b):
+    for i in range(3):
+        a1, a2 = a[i], a[(i + 1) % 3]
+        for j in range(3):
+            if _seg_intersect_2d(a1, a2, b[j], b[(j + 1) % 3]):
+                return True
+    return _point_in_tri_2d(a[0], b[0], b[1], b[2]) or _point_in_tri_2d(b[0], a[0], a[1], a[2])
+
+
+def _plane_line_interval(tri, dists, axis_idx):
+    pts = []
+    for i in range(3):
+        j = (i + 1) % 3
+        du, dv = dists[i], dists[j]
+        if du == 0:
+            pts.append((tri[i][axis_idx], 1))
+        if dv == 0:
+            pts.append((tri[j][axis_idx], 1))
+        elif (du > 0) != (dv > 0):
+            num = tri[i][axis_idx] * dv - tri[j][axis_idx] * du
+            den = dv - du
+            if den < 0:
+                num, den = -num, -den
+            pts.append((num, den))
+    lo = hi = pts[0]
+    for p in pts[1:]:
+        if p[0] * lo[1] < lo[0] * p[1]:
+            lo = p
+        if p[0] * hi[1] > hi[0] * p[1]:
+            hi = p
+    return lo, hi
+
+
+def _exact_tri_tri_overlap(tri_a, tri_b):
+    """Exact integer predicate for closed 3D triangle-triangle intersection."""
+    p = [tuple(int(c) for c in v) for v in tri_a]
+    q = [tuple(int(c) for c in v) for v in tri_b]
+    n1 = _cross(_sub(p[1], p[0]), _sub(p[2], p[0]))
+    dq = [_dot(_sub(v, p[0]), n1) for v in q]
+    if n1 != (0, 0, 0) and (all(d > 0 for d in dq) or all(d < 0 for d in dq)):
+        return False
+    n2 = _cross(_sub(q[1], q[0]), _sub(q[2], q[0]))
+    dp = [_dot(_sub(v, q[0]), n2) for v in p]
+    if n2 != (0, 0, 0) and (all(d > 0 for d in dp) or all(d < 0 for d in dp)):
+        return False
+    # Coplanar or degenerate: project perpendicular to the dominant normal component.
+    if all(d == 0 for d in dq) or all(d == 0 for d in dp) or n1 == (0, 0, 0) or n2 == (0, 0, 0):
+        ref = n1 if n1 != (0, 0, 0) else n2
+        if ref == (0, 0, 0):
+            return any(_tri_tri_intersect_2d([v[:2] for v in p], [v[:2] for v in q]) for _ in (0,))
+        drop = max(range(3), key=lambda k: abs(ref[k]))
+        axes = [k for k in range(3) if k != drop]
+        return _tri_tri_intersect_2d(
+            [(v[axes[0]], v[axes[1]]) for v in p],
+            [(v[axes[0]], v[axes[1]]) for v in q],
+        )
+    d = _cross(n1, n2)
+    axis_idx = max(range(3), key=lambda k: abs(d[k]))
+    lo_a, hi_a = _plane_line_interval(p, dp, axis_idx)
+    lo_b, hi_b = _plane_line_interval(q, dq, axis_idx)
+    return hi_a[0] * lo_b[1] >= lo_b[0] * hi_a[1] and hi_b[0] * lo_a[1] >= lo_a[0] * hi_b[1]
+
+
 def _static_overlap(a, b, stats, limit):
     if stats["pair_tests"] + len(a) > limit:
         raise ValueError("pair_budget")
@@ -79,6 +193,10 @@ def _static_overlap(a, b, stats, limit):
             axis = np.cross(u[keep, i], v[keep, j])
         keep_idx = np.flatnonzero(keep)
         keep[keep_idx] = ~_separated(a[keep_idx], b[keep_idx], axis, 0)
+    # Confirm broad-phase survivors with exact coplanar-aware integer arithmetic.
+    for idx in np.flatnonzero(keep):
+        if not _exact_tri_tri_overlap(a[idx, 0], b[idx, 0]):
+            keep[idx] = False
     return keep
 
 
@@ -312,6 +430,8 @@ def audit(request):
     import bpy
 
     stats = dict(pair_tests=0, box_tests=0, intervals_checked=0, potential_pairs=0, examples=[])
+    include_self = bool(request.get("include_self_contact", False))
+    self_contact = init_self_contact() if include_self else None
     try:
         scene = bpy.data.scenes[request["scene"]]
         layer = scene.view_layers[request["layer"]]
@@ -349,8 +469,6 @@ def audit(request):
             raise ValueError("snapshot_cache_mismatch")
         topology = {}
         previous = None
-        include_self = bool(request.get("include_self_contact", False))
-        self_contact = init_self_contact() if include_self else None
         initial_mask = set()
         component_ids = None
         faces = None
