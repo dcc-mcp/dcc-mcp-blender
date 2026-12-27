@@ -36,6 +36,7 @@ MUTATING_TOOLS = {
 DESTRUCTIVE_TOOLS = {
     "manage_grease_pencil_frame",
     "delete_grease_pencil_stroke",
+    "convert_grease_pencil",
 }
 
 EXPECTED_TOOLS = READ_ONLY_TOOLS | MUTATING_TOOLS

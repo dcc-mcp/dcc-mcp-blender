@@ -251,12 +251,8 @@ tools:
     output_schema: *grease_pencil_result_schema
     read_only: false
     destructive: false
-    idempotent: true
-    annotations: &mutate_idempotent_annotations
-      read_only_hint: false
-      destructive_hint: false
-      idempotent_hint: true
-      open_world_hint: false
+    idempotent: false
+    annotations: *mutate_annotations
 
   - name: manage_grease_pencil_frame
     description: "Create, select, duplicate, or delete a Grease Pencil frame. Delete fails closed unless confirm_delete=true."
@@ -375,7 +371,11 @@ tools:
     read_only: false
     destructive: false
     idempotent: true
-    annotations: *mutate_idempotent_annotations
+    annotations: &mutate_idempotent_annotations
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
 
   - name: duplicate_grease_pencil_stroke
     description: "Duplicate an existing stroke on a Grease Pencil layer/frame and return updated readback counts."
@@ -552,6 +552,6 @@ tools:
           default: false
     output_schema: *grease_pencil_result_schema
     read_only: false
-    destructive: false
+    destructive: true
     idempotent: false
-    annotations: *mutate_annotations
+    annotations: *destructive_annotations

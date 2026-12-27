@@ -92,12 +92,28 @@ class _FakeV3Frame:
 
 class _FakeV3Frames(list):
     def new(self, frame_number: int) -> _FakeV3Frame:
-        frame = _FakeV3Frame(frame_number)
+        frame = _FakeV3Frame(int(frame_number))
         self.append(frame)
         return frame
 
-    def remove(self, frame: _FakeV3Frame) -> None:
-        super().remove(frame)
+    def copy(self, from_frame_number: int, to_frame_number: int) -> _FakeV3Frame:
+        if not isinstance(from_frame_number, int) or not isinstance(to_frame_number, int):
+            raise TypeError("GreasePencilFrames.copy requires integer frame numbers")
+        src = next((f for f in self if f.frame_number == from_frame_number), None)
+        if src is None:
+            raise ValueError("Source frame not found")
+        dst = self.new(to_frame_number)
+        for s_stroke in src.drawing.strokes:
+            dst.drawing.add_strokes([len(s_stroke.points)])
+        return dst
+
+    def remove(self, frame_number: int) -> None:
+        if not isinstance(frame_number, int):
+            raise TypeError("GreasePencilFrames.remove requires an integer frame_number")
+        target = next((f for f in self if f.frame_number == frame_number), None)
+        if target is None:
+            raise ValueError("Frame not found")
+        super().remove(target)
 
 
 class _FakeV3Layer:
@@ -138,9 +154,19 @@ class _FakeV3Layers(list):
             self[idx], self[idx - 1] = self[idx - 1], self[idx]
 
 
+class _FakeLayerGroup:
+    def __init__(self, name: str, parent_group: Any = None) -> None:
+        self.name = name
+        self._parent_group = parent_group
+
+    @property
+    def parent_group(self) -> Any:
+        return self._parent_group
+
+
 class _FakeLayerGroups(list):
-    def new(self, name: str) -> Any:
-        grp = SimpleNamespace(name=name, parent_group=None)
+    def new(self, name: str, parent_group: Any = None) -> Any:
+        grp = _FakeLayerGroup(name, parent_group=parent_group)
         self.append(grp)
         return grp
 
@@ -512,3 +538,120 @@ def test_none_host_fails_explicitly(monkeypatch: pytest.MonkeyPatch):
     res = gp_edit.create_grease_pencil_object("Nope")
     assert res["success"] is False
     assert res["context"]["data_model"] == gp_ops.DATA_MODEL_NONE
+
+
+def test_v3_nested_group_frame_duplicate_atomic_validation_and_existing_material(monkeypatch: pytest.MonkeyPatch):
+    bpy = _make_fake_bpy("v3", object_ops=_EmptyObjectOps(), gpencil_ops=_AnnotationOnlyProxy())
+    monkeypatch.setitem(sys.modules, "bpy", bpy)
+
+    assert gp_edit.create_grease_pencil_object("NestGP")["success"] is True
+    assert gp_edit.create_grease_pencil_layer_group("NestGP", "Parent")["success"] is True
+    nested = gp_edit.create_grease_pencil_layer_group("NestGP", "Child", parent_group="Parent")
+    assert nested["success"] is True
+    assert nested["context"]["layer_group_count"] == 2
+    assert nested["context"]["parent_group"] == "Parent"
+
+    # Atomic validation: invalid point value leaves stroke_count unchanged
+    bad_add = gp_edit.add_grease_pencil_stroke("NestGP", "Lines", [{"position": [0, 0, 0], "radius": "bad"}])
+    assert bad_add["success"] is False
+    assert gp_ops.inspect_grease_pencil_object("NestGP")["context"]["layers"][0]["stroke_count"] == 0
+
+    good_add = gp_edit.add_grease_pencil_stroke(
+        "NestGP",
+        "Lines",
+        [{"position": [0, 0, 0], "radius": 0.02}, {"position": [1, 0, 0], "radius": 0.02}],
+        frame_number=1,
+    )
+    assert good_add["success"] is True
+
+    # Atomic edit validation: bad second update does not mutate stroke cyclic or point 0
+    bad_edit = gp_edit.edit_grease_pencil_stroke(
+        "NestGP",
+        "Lines",
+        0,
+        frame_number=1,
+        cyclic=True,
+        point_updates=[
+            {"index": 0, "position": [9, 9, 9]},
+            {"index": 99, "position": [0, 0, 0]},
+        ],
+    )
+    assert bad_edit["success"] is False
+    stroke = bpy.data.objects.get("NestGP").data.layers[0].frames[0].drawing.strokes[0]
+    assert stroke.cyclic is False
+    assert stroke.points[0].position == (0.0, 0.0, 0.0)
+
+    # v3 integer-based frame duplicate & delete
+    dup_f = gp_edit.manage_grease_pencil_frame("NestGP", "Lines", "duplicate", 1, target_frame_number=5)
+    assert dup_f["success"] is True
+    assert dup_f["context"]["frame_count"] == 2
+    assert dup_f["context"]["stroke_count"] == 2
+
+    del_f = gp_edit.manage_grease_pencil_frame("NestGP", "Lines", "delete", 5, confirm_delete=True)
+    assert del_f["success"] is True
+    assert del_f["context"]["frame_count"] == 1
+
+    # Reusing an existing non-GP material initializes grease_pencil data
+    bpy.data.materials.new(name="PlainMat")
+    reused = gp_edit.assign_grease_pencil_material(
+        "NestGP",
+        "PlainMat",
+        show_stroke=True,
+        show_fill=True,
+        stroke_color=[0.1, 0.2, 0.3, 1.0],
+        fill_color=[0.4, 0.5, 0.6, 1.0],
+    )
+    assert reused["success"] is True
+    assert reused["context"]["material_created"] is False
+    mat = bpy.data.materials.get("PlainMat")
+    assert mat.grease_pencil is not None
+    assert mat.grease_pencil.show_fill is True
+
+
+def test_convert_isolates_selection_and_checks_finished(monkeypatch: pytest.MonkeyPatch):
+    class _TrackingConvertOps:
+        def __init__(self, result: set) -> None:
+            self._result = result
+            self.seen_selected: List[str] = []
+
+        def __dir__(self) -> List[str]:
+            return ["convert"]
+
+        def convert(self, **_kwargs: Any) -> Any:
+            self.seen_selected = [o.name for o in bpy.context.selected_objects]
+            return self._result
+
+    conv_ops = _TrackingConvertOps({"FINISHED"})
+    bpy = _make_fake_bpy("v3", object_ops=conv_ops)
+    selected_set: List[Any] = []
+
+    def _attach_select(o: Any) -> None:
+        o.select_set = lambda val, _o=o: (
+            selected_set.append(_o)
+            if val and _o not in selected_set
+            else (selected_set.remove(_o) if not val and _o in selected_set else None)
+        )
+
+    other = SimpleNamespace(name="OtherCurve", type="CURVE", data=None)
+    _attach_select(other)
+    selected_set.append(other)
+    bpy.data.objects.append(other)
+    bpy.context.selected_objects = selected_set
+    bpy.context.view_layer.objects.active = other
+    monkeypatch.setitem(sys.modules, "bpy", bpy)
+
+    assert gp_edit.create_grease_pencil_object("ConvGP")["success"] is True
+    target = bpy.data.objects.get("ConvGP")
+    _attach_select(target)
+
+    ok = gp_edit.convert_grease_pencil("ConvGP", "MESH")
+    assert ok["success"] is True
+    assert conv_ops.seen_selected == ["ConvGP"]
+    assert ok["context"]["converted_object_type"] == "GREASEPENCIL"
+    assert bpy.context.selected_objects == [other]
+    assert bpy.context.view_layer.objects.active is other
+
+    conv_ops._result = {"CANCELLED"}
+    cancelled = gp_edit.convert_grease_pencil("ConvGP", "MESH")
+    assert cancelled["success"] is False
+    assert cancelled["context"]["operator_result"] == ["CANCELLED"]

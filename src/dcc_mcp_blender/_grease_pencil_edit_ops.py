@@ -512,9 +512,15 @@ def create_grease_pencil_layer_group(
                     data_model=data_model,
                 )
 
-        group = groups.new(group_name)
-        if parent is not None and hasattr(group, "parent_group"):
-            group.parent_group = parent
+        if parent is not None:
+            try:
+                group = groups.new(group_name, parent_group=parent)
+            except TypeError:
+                group = groups.new(group_name)
+                if hasattr(group, "parent_group"):
+                    group.parent_group = parent
+        else:
+            group = groups.new(group_name)
 
         counts = _readback_counts(bpy, gp_data, data_model)
         return skill_success(
@@ -784,9 +790,12 @@ def manage_grease_pencil_frame(
             frames = getattr(layer, "frames", None)
             copy_fn = getattr(frames, "copy", None)
             if callable(copy_fn):
-                new_frame = copy_fn(frame)
-                if hasattr(new_frame, "frame_number"):
-                    new_frame.frame_number = dst_fn
+                if data_model == DATA_MODEL_V3:
+                    copy_fn(fn, dst_fn)
+                else:
+                    new_frame = copy_fn(frame)
+                    if hasattr(new_frame, "frame_number"):
+                        new_frame.frame_number = dst_fn
             else:
                 new_frame = _new_frame(layer, dst_fn)
                 src_strokes, _ = _frame_strokes_and_storage(frame, data_model)
@@ -826,7 +835,10 @@ def manage_grease_pencil_frame(
                     layer_name=layer_name,
                     data_model=data_model,
                 )
-            frames.remove(frame)
+            if data_model == DATA_MODEL_V3:
+                frames.remove(fn)
+            else:
+                frames.remove(frame)
 
         counts = _readback_counts(bpy, gp_data, data_model)
         return skill_success(
@@ -900,7 +912,62 @@ def add_grease_pencil_stroke(
                 data_model=data_model,
             )
 
-        stroke = _add_stroke_to_frame(frame, len(points), data_model)
+        # Validate and normalize all point specs before creating the stroke so
+        # invalid fields fail atomically without leaving an empty stroke behind.
+        parsed_points: List[Dict[str, Any]] = []
+        for idx_pt, spec in enumerate(points):
+            if not isinstance(spec, dict):
+                return skill_error(
+                    "Invalid point entry",
+                    "Point {} must be a dictionary.".format(idx_pt),
+                    object_name=object_name,
+                    layer_name=layer_name,
+                    point_index=idx_pt,
+                    data_model=data_model,
+                )
+            norm: Dict[str, Any] = {}
+            for key in ("position", "co", "vertex_color"):
+                if spec.get(key) is not None:
+                    try:
+                        norm[key] = [float(v) for v in spec[key]]
+                    except Exception:
+                        return skill_error(
+                            "Invalid point vector",
+                            "Point {} field '{}' must be a sequence of numbers.".format(idx_pt, key),
+                            object_name=object_name,
+                            layer_name=layer_name,
+                            point_index=idx_pt,
+                            field=key,
+                            data_model=data_model,
+                        )
+            for key in (
+                "radius",
+                "opacity",
+                "strength",
+                "pressure",
+                "rotation",
+                "delta_time",
+                "uv_factor",
+                "uv_rotation",
+            ):
+                if spec.get(key) is not None:
+                    try:
+                        norm[key] = float(spec[key])
+                    except Exception:
+                        return skill_error(
+                            "Invalid point value",
+                            "Point {} field '{}' must be numeric.".format(idx_pt, key),
+                            object_name=object_name,
+                            layer_name=layer_name,
+                            point_index=idx_pt,
+                            field=key,
+                            data_model=data_model,
+                        )
+            if spec.get("select") is not None:
+                norm["select"] = bool(spec["select"])
+            parsed_points.append(norm)
+
+        stroke = _add_stroke_to_frame(frame, len(parsed_points), data_model)
         if hasattr(stroke, "material_index"):
             stroke.material_index = int(material_index)
         if data_model == DATA_MODEL_V3:
@@ -913,7 +980,7 @@ def add_grease_pencil_stroke(
                 stroke.line_width = int(round(float(line_width)))
 
         dst_points = _reiterable_collection(getattr(stroke, "points", None))
-        for dst_pt, spec in zip(dst_points, points):
+        for dst_pt, spec in zip(dst_points, parsed_points):
             _set_point_attrs(dst_pt, spec, data_model)
 
         strokes, _ = _frame_strokes_and_storage(frame, data_model)
@@ -995,6 +1062,77 @@ def edit_grease_pencil_stroke(
             )
 
         stroke = strokes[idx]
+        # Pre-validate all point indices and field values before mutating stroke
+        # attributes or any earlier point.
+        pts = _reiterable_collection(getattr(stroke, "points", None))
+        pt_len = _safe_len(pts)
+        validated_updates: List[Tuple[int, Dict[str, Any]]] = []
+        if point_updates:
+            for upd in point_updates:
+                if not isinstance(upd, dict):
+                    return skill_error(
+                        "Invalid point update",
+                        "Each point_updates entry must be a dictionary.",
+                        object_name=object_name,
+                        layer_name=layer_name,
+                        stroke_index=idx,
+                        data_model=data_model,
+                    )
+                p_idx = int(upd.get("index", -1))
+                if p_idx < 0 or p_idx >= pt_len:
+                    return skill_error(
+                        "Point index out of range",
+                        "Point index {} out of range (count={}).".format(p_idx, pt_len),
+                        object_name=object_name,
+                        layer_name=layer_name,
+                        stroke_index=idx,
+                        point_index=p_idx,
+                        data_model=data_model,
+                    )
+                norm: Dict[str, Any] = {}
+                for key in ("position", "co", "vertex_color"):
+                    if upd.get(key) is not None:
+                        try:
+                            norm[key] = [float(v) for v in upd[key]]
+                        except Exception:
+                            return skill_error(
+                                "Invalid point vector",
+                                "Point {} field '{}' must be a sequence of numbers.".format(p_idx, key),
+                                object_name=object_name,
+                                layer_name=layer_name,
+                                stroke_index=idx,
+                                point_index=p_idx,
+                                field=key,
+                                data_model=data_model,
+                            )
+                for key in (
+                    "radius",
+                    "opacity",
+                    "strength",
+                    "pressure",
+                    "rotation",
+                    "delta_time",
+                    "uv_factor",
+                    "uv_rotation",
+                ):
+                    if upd.get(key) is not None:
+                        try:
+                            norm[key] = float(upd[key])
+                        except Exception:
+                            return skill_error(
+                                "Invalid point value",
+                                "Point {} field '{}' must be numeric.".format(p_idx, key),
+                                object_name=object_name,
+                                layer_name=layer_name,
+                                stroke_index=idx,
+                                point_index=p_idx,
+                                field=key,
+                                data_model=data_model,
+                            )
+                if upd.get("select") is not None:
+                    norm["select"] = bool(upd["select"])
+                validated_updates.append((p_idx, norm))
+
         updated_fields: List[str] = []
         if material_index is not None and hasattr(stroke, "material_index"):
             stroke.material_index = int(material_index)
@@ -1011,23 +1149,9 @@ def edit_grease_pencil_stroke(
             updated_fields.append("line_width")
 
         edited_points = 0
-        if point_updates:
-            pts = _reiterable_collection(getattr(stroke, "points", None))
-            pt_len = _safe_len(pts)
-            for upd in point_updates:
-                p_idx = int(upd.get("index", -1))
-                if p_idx < 0 or p_idx >= pt_len:
-                    return skill_error(
-                        "Point index out of range",
-                        "Point index {} out of range (count={}).".format(p_idx, pt_len),
-                        object_name=object_name,
-                        layer_name=layer_name,
-                        stroke_index=idx,
-                        point_index=p_idx,
-                        data_model=data_model,
-                    )
-                _set_point_attrs(pts[p_idx], upd, data_model)
-                edited_points += 1
+        for p_idx, norm in validated_updates:
+            _set_point_attrs(pts[p_idx], norm, data_model)
+            edited_points += 1
 
         counts = _readback_counts(bpy, gp_data, data_model)
         return skill_success(
@@ -1233,9 +1357,18 @@ def assign_grease_pencil_material(
         if mat is None:
             mat = materials_db.new(name=material_name)
             created = True
+        if getattr(mat, "grease_pencil", None) is None:
             create_gp_style = getattr(materials_db, "create_gpencil_data", None)
-            if callable(create_gp_style) and not getattr(mat, "is_grease_pencil", False):
+            if callable(create_gp_style):
                 create_gp_style(mat)
+            else:
+                return skill_error(
+                    "Grease Pencil material data unavailable",
+                    "Material '{}' lacks grease_pencil data and host cannot create it.".format(material_name),
+                    object_name=object_name,
+                    material_name=material_name,
+                    data_model=data_model,
+                )
 
         gp_style = getattr(mat, "grease_pencil", None)
         if gp_style is not None:
@@ -1420,32 +1553,74 @@ def convert_grease_pencil(
                 exposed_operators=exposed_ops,
             )
 
-        view_layer = getattr(getattr(bpy, "context", None), "view_layer", None)
-        if view_layer is not None and hasattr(view_layer, "objects"):
-            try:
-                view_layer.objects.active = obj
-            except Exception:
-                pass
-        if hasattr(obj, "select_set"):
-            try:
-                obj.select_set(True)
-            except Exception:
-                pass
+        context = getattr(bpy, "context", None)
+        view_layer = getattr(context, "view_layer", None)
+        prev_selected = list(getattr(context, "selected_objects", None) or ())
+        prev_active = getattr(getattr(view_layer, "objects", None), "active", None)
+        try:
+            for sel_obj in prev_selected:
+                if hasattr(sel_obj, "select_set"):
+                    try:
+                        sel_obj.select_set(False)
+                    except Exception:
+                        pass
+            if view_layer is not None and hasattr(view_layer, "objects"):
+                try:
+                    view_layer.objects.active = obj
+                except Exception:
+                    pass
+            if hasattr(obj, "select_set"):
+                try:
+                    obj.select_set(True)
+                except Exception:
+                    pass
 
-        if used_operator == "bpy.ops.object.convert":
-            result = object_ops.convert(target=norm_target, keep_original=bool(keep_original))
-        else:
-            conv_type = "PATH" if norm_target == "CURVE" else "POLY"
-            result = gpencil_ops.convert(type=conv_type, use_timing_data=False)
+            if used_operator == "bpy.ops.object.convert":
+                result = object_ops.convert(target=norm_target, keep_original=bool(keep_original))
+            else:
+                conv_type = "PATH" if norm_target == "CURVE" else "POLY"
+                result = gpencil_ops.convert(type=conv_type, use_timing_data=False)
+        finally:
+            if hasattr(obj, "select_set"):
+                try:
+                    obj.select_set(False)
+                except Exception:
+                    pass
+            for sel_obj in prev_selected:
+                if hasattr(sel_obj, "select_set"):
+                    try:
+                        sel_obj.select_set(True)
+                    except Exception:
+                        pass
+            if view_layer is not None and hasattr(view_layer, "objects"):
+                try:
+                    view_layer.objects.active = prev_active
+                except Exception:
+                    pass
 
+        op_result_list = list(result) if isinstance(result, (set, list, tuple)) else [str(result)]
+        if "FINISHED" not in op_result_list:
+            return skill_error(
+                "Conversion did not finish",
+                "Operator {} returned {} instead of FINISHED.".format(used_operator, op_result_list),
+                object_name=object_name,
+                target=norm_target,
+                used_operator=used_operator,
+                operator_result=op_result_list,
+                data_model=data_model,
+                exposed_operators=exposed_ops,
+            )
+
+        converted_object_type = str(getattr(obj, "type", ""))
         counts = _readback_counts(bpy, obj.data, data_model)
         return skill_success(
             "Converted '{}' to {} via {}".format(object_name, norm_target, used_operator),
             data_model=data_model,
             object_name=object_name,
             target=norm_target,
+            converted_object_type=converted_object_type,
             used_operator=used_operator,
-            operator_result=list(result) if isinstance(result, (set, list, tuple)) else str(result),
+            operator_result=op_result_list,
             exposed_operators=exposed_ops,
             **counts,
         )
