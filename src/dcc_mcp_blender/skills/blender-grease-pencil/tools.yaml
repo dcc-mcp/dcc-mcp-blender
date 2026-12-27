@@ -1,0 +1,116 @@
+tools:
+  - name: get_grease_pencil_capabilities
+    description: "Report Blender version, available Grease Pencil data_model (legacy_gpencil, grease_pencil_v3, or none), supported read fields, and exposed conversion operators."
+    source_file: scripts/get_grease_pencil_capabilities.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties: {}
+    output_schema: &grease_pencil_result_schema
+      type: object
+      additionalProperties: true
+      required: [success]
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+        context:
+          type: object
+          properties:
+            data_model:
+              type: string
+              enum: [legacy_gpencil, grease_pencil_v3, none]
+              description: Explicit Grease Pencil data model reported by the host or object.
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: &read_only_annotations
+      read_only_hint: true
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: list_grease_pencil_objects
+    description: "List Grease Pencil objects with explicit data_model tag, layer count, material slot count, and active layer/frame summary."
+    source_file: scripts/list_grease_pencil_objects.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties: {}
+    output_schema: *grease_pencil_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only_annotations
+
+  - name: inspect_grease_pencil_object
+    description: "Inspect layers, layer groups (when v3), onion-skin settings, masks, visibility/ordering flags, frame numbers, stroke counts, and point counts for a named Grease Pencil object, tagged with data_model."
+    source_file: scripts/inspect_grease_pencil_object.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+          description: Name of the Blender Grease Pencil object (GPENCIL or GREASEPENCIL) to inspect.
+    output_schema: *grease_pencil_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only_annotations
+
+  - name: inspect_grease_pencil_layer
+    description: "Inspect frames, strokes, and bounded point/attribute summaries for a named Grease Pencil object and layer, preserving legacy vs v3 field names and data_model tag."
+    source_file: scripts/inspect_grease_pencil_layer.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, layer_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+          description: Name of the Blender Grease Pencil object to inspect.
+        layer_name:
+          type: string
+          minLength: 1
+          description: Layer name (legacy layer.info or v3 layer.name).
+        frame_number:
+          type: integer
+          description: Optional frame number filter; returns all frames when omitted.
+        max_strokes:
+          type: integer
+          minimum: 0
+          maximum: 2000
+          default: 100
+          description: Maximum number of stroke summaries returned per frame.
+        max_points_per_stroke:
+          type: integer
+          minimum: 0
+          maximum: 1024
+          default: 64
+          description: Maximum number of point samples returned per stroke.
+        include_points:
+          type: boolean
+          default: true
+          description: Include bounded point sample arrays on each stroke summary.
+    output_schema: *grease_pencil_result_schema
+    read_only: true
+    destructive: false
+    idempotent: true
+    annotations: *read_only_annotations
