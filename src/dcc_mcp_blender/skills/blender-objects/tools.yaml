@@ -360,6 +360,10 @@ tools:
           type: string
           minLength: 1
           description: Optional parent object name; omit to unparent.
+        bone_name:
+          type: string
+          minLength: 1
+          description: Attach to this pose bone of the named armature at the current frame, preserving world space.
     output_schema: *object_result_schema
     read_only: false
     destructive: false
