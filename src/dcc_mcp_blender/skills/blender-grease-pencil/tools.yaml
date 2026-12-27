@@ -114,3 +114,444 @@ tools:
     destructive: false
     idempotent: true
     annotations: *read_only_annotations
+
+  - name: create_grease_pencil_object
+    description: "Create a Grease Pencil object and datablock using the host's native data model (GREASEPENCIL on v3 or GPENCIL on legacy), with optional initial layer and frame."
+    source_file: scripts/create_grease_pencil_object.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+        location:
+          type: array
+          items: { type: number }
+          minItems: 3
+          maxItems: 3
+        collection_name:
+          type: string
+        initial_layer_name:
+          type: string
+          default: "Lines"
+        initial_frame_number:
+          type: integer
+          default: 1
+    output_schema: *grease_pencil_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: &mutate_annotations
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: create_grease_pencil_layer
+    description: "Create a layer on a Grease Pencil object; rejects layer_group explicitly on legacy_gpencil."
+    source_file: scripts/create_grease_pencil_layer.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, layer_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        layer_name:
+          type: string
+          minLength: 1
+        layer_group:
+          type: string
+          description: Optional parent layer group name (grease_pencil_v3 only).
+        set_active:
+          type: boolean
+          default: true
+    output_schema: *grease_pencil_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutate_annotations
+
+  - name: create_grease_pencil_layer_group
+    description: "Create a Grease Pencil v3 layer group; fails explicitly with data_model=legacy_gpencil when unsupported."
+    source_file: scripts/create_grease_pencil_layer_group.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, group_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        group_name:
+          type: string
+          minLength: 1
+        parent_group:
+          type: string
+    output_schema: *grease_pencil_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutate_annotations
+
+  - name: update_grease_pencil_layer
+    description: "Update Grease Pencil layer visibility, lock, opacity, blend mode, selection, ordering (UP/DOWN), onion-skin toggle, and mask add/remove/invert."
+    source_file: scripts/update_grease_pencil_layer.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, layer_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        layer_name:
+          type: string
+          minLength: 1
+        hide:
+          type: boolean
+        lock:
+          type: boolean
+        opacity:
+          type: number
+          minimum: 0.0
+          maximum: 1.0
+        blend_mode:
+          type: string
+        select:
+          type: boolean
+        use_onion_skinning:
+          type: boolean
+        move:
+          type: string
+          enum: [UP, DOWN]
+        add_mask_layer:
+          type: string
+        remove_mask_layer:
+          type: string
+        invert_mask_layer:
+          type: string
+        mask_invert:
+          type: boolean
+    output_schema: *grease_pencil_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutate_annotations
+
+  - name: manage_grease_pencil_frame
+    description: "Create, select, duplicate, or delete a Grease Pencil frame. Delete fails closed unless confirm_delete=true."
+    source_file: scripts/manage_grease_pencil_frame.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, layer_name, action, frame_number]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        layer_name:
+          type: string
+          minLength: 1
+        action:
+          type: string
+          enum: [create, select, duplicate, delete]
+        frame_number:
+          type: integer
+        target_frame_number:
+          type: integer
+        confirm_delete:
+          type: boolean
+          default: false
+    output_schema: *grease_pencil_result_schema
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations: &destructive_annotations
+      read_only_hint: false
+      destructive_hint: true
+      idempotent_hint: false
+      open_world_hint: false
+
+  - name: add_grease_pencil_stroke
+    description: "Add a stroke with bounded points (1..1024) to a Grease Pencil layer/frame preserving legacy vs v3 field semantics."
+    source_file: scripts/add_grease_pencil_stroke.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, layer_name, points]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        layer_name:
+          type: string
+          minLength: 1
+        frame_number:
+          type: integer
+        cyclic:
+          type: boolean
+          default: false
+        material_index:
+          type: integer
+          minimum: 0
+          default: 0
+        line_width:
+          type: number
+          minimum: 1
+        points:
+          type: array
+          minItems: 1
+          maxItems: 1024
+          items:
+            type: object
+    output_schema: *grease_pencil_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutate_annotations
+
+  - name: edit_grease_pencil_stroke
+    description: "Update Grease Pencil stroke attributes and bounded point entries preserving legacy vs v3 field semantics."
+    source_file: scripts/edit_grease_pencil_stroke.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, layer_name, stroke_index]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        layer_name:
+          type: string
+          minLength: 1
+        stroke_index:
+          type: integer
+          minimum: 0
+        frame_number:
+          type: integer
+        cyclic:
+          type: boolean
+        material_index:
+          type: integer
+          minimum: 0
+        line_width:
+          type: number
+          minimum: 1
+        point_updates:
+          type: array
+          maxItems: 1024
+          items:
+            type: object
+    output_schema: *grease_pencil_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: &mutate_idempotent_annotations
+      read_only_hint: false
+      destructive_hint: false
+      idempotent_hint: true
+      open_world_hint: false
+
+  - name: duplicate_grease_pencil_stroke
+    description: "Duplicate an existing stroke on a Grease Pencil layer/frame and return updated readback counts."
+    source_file: scripts/duplicate_grease_pencil_stroke.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, layer_name, stroke_index]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        layer_name:
+          type: string
+          minLength: 1
+        stroke_index:
+          type: integer
+          minimum: 0
+        frame_number:
+          type: integer
+    output_schema: *grease_pencil_result_schema
+    read_only: false
+    destructive: false
+    idempotent: false
+    annotations: *mutate_annotations
+
+  - name: delete_grease_pencil_stroke
+    description: "Delete a Grease Pencil stroke from a layer/frame. Fails closed unless confirm_delete=true."
+    source_file: scripts/delete_grease_pencil_stroke.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, layer_name, stroke_index]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        layer_name:
+          type: string
+          minLength: 1
+        stroke_index:
+          type: integer
+          minimum: 0
+        frame_number:
+          type: integer
+        confirm_delete:
+          type: boolean
+          default: false
+    output_schema: *grease_pencil_result_schema
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations: *destructive_annotations
+
+  - name: assign_grease_pencil_material
+    description: "Create or reuse a Grease Pencil material slot with stroke/fill color and visibility flags, and optionally assign it to a stroke."
+    source_file: scripts/assign_grease_pencil_material.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, material_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        material_name:
+          type: string
+          minLength: 1
+        show_stroke:
+          type: boolean
+          default: true
+        show_fill:
+          type: boolean
+          default: false
+        stroke_color:
+          type: array
+          items: { type: number }
+          minItems: 3
+          maxItems: 4
+        fill_color:
+          type: array
+          items: { type: number }
+          minItems: 3
+          maxItems: 4
+        layer_name:
+          type: string
+        frame_number:
+          type: integer
+        stroke_index:
+          type: integer
+          minimum: 0
+    output_schema: *grease_pencil_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutate_idempotent_annotations
+
+  - name: configure_grease_pencil_onion_skin
+    description: "Configure onion-skin factor, mode, ranges, fade, loop, and custom colors on a Grease Pencil datablock."
+    source_file: scripts/configure_grease_pencil_onion_skin.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 30
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        onion_factor:
+          type: number
+          minimum: 0.0
+          maximum: 1.0
+        onion_mode:
+          type: string
+        ghost_before_range:
+          type: integer
+          minimum: 0
+        ghost_after_range:
+          type: integer
+          minimum: 0
+        use_onion_fade:
+          type: boolean
+        use_onion_loop:
+          type: boolean
+        use_ghost_custom_colors:
+          type: boolean
+        before_color:
+          type: array
+          items: { type: number }
+          minItems: 3
+          maxItems: 4
+        after_color:
+          type: array
+          items: { type: number }
+          minItems: 3
+          maxItems: 4
+    output_schema: *grease_pencil_result_schema
+    read_only: false
+    destructive: false
+    idempotent: true
+    annotations: *mutate_idempotent_annotations
+
+  - name: convert_grease_pencil
+    description: "Convert a Grease Pencil object to MESH or CURVE only when the host exposes a real conversion operator verified via dir(). Fails closed otherwise."
+    source_file: scripts/convert_grease_pencil.py
+    execution: sync
+    affinity: main
+    timeout_hint_secs: 60
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, target]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        target:
+          type: string
+          enum: [MESH, CURVE]
+        keep_original:
+          type: boolean
+          default: false
+    output_schema: *grease_pencil_result_schema
+    read_only: false
+    destructive: true
+    idempotent: false
+    annotations: *destructive_annotations
