@@ -3,63 +3,74 @@
 This page answers one question: **which Blender MCP server should I connect my
 agent to?**
 
-There are two common answers, and they optimize for different things. Read the
-[at-a-glance table](#at-a-glance), then jump to
-[when to choose which](#when-to-choose-which).
+There are three distinct implementations people commonly encounter, and they
+optimize for different things. Read the [at-a-glance table](#at-a-glance), then
+jump to [when to choose which](#when-to-choose-which).
 
-> **Facts on this page were verified against upstream sources on 2026-09-23.**
-> Third-party projects move fast; re-check the linked sources before making a
-> long-term decision.
+> **Third-party and Blender Lab facts were verified against upstream sources on
+> 2026-09-23 (community project) and 2026-12-27 (Blender Lab entry).**
+> Projects move fast; re-check the linked sources before making a long-term
+> decision.
 
 ---
 
 ## Is there an "official" Blender MCP?
 
-**No. As of 2026-09-23 there is no MCP server published by the Blender project.**
+**Yes — Blender Lab maintains an official experimental MCP server, but it is
+not built into Blender itself.**
 
-This matters because the phrase "official Blender MCP" circulates widely. The
-evidence:
+Three separate projects often get conflated under the phrase "official Blender
+MCP":
 
-- The `blender` GitHub organization publishes 21 public repositories
-  ([list](https://github.com/orgs/blender/repositories)); none of them is an
-  MCP server.
-- The Blender source tree (`blender/blender`) and the bundled add-on tree
-  (`blender/blender-addons`) contain no MCP-related paths.
-- The most widely used Blender MCP — [`ahujasid/mcp-for-blender`][mcp-for-blender],
-  formerly `blender-mcp` — states in its own README:
+- **Blender Lab MCP server ([`lab/blender_mcp`][blender-lab-mcp])** — an
+  official experimental project published on the
+  [Blender Lab page](https://www.blender.org/lab/mcp-server/). It uses a
+  Blender add-on paired with a separate MCP server process communicating with
+  clients over stdio. It is **not** built into the Blender application.
+- **Community [`ahujasid/mcp-for-blender`][mcp-for-blender]** (formerly
+  `blender-mcp`) — the most widely used third-party integration. It is
+  **distinct** from the Blender Lab project and states in its own README:
 
   > **Disclaimer:** This is a third-party integration and not made by Blender
 
-So "official Blender MCP" is a misnomer for a community project. This page
-compares dcc-mcp-blender against **that** project, because it is what people
-actually mean when they say "Blender MCP".
+- **`dcc-mcp-blender`** — this repository, a third-party adapter maintained by
+  the `dcc-mcp` organization that embeds a Streamable HTTP MCP server directly
+  inside Blender.
 
+[blender-lab-mcp]: https://projects.blender.org/lab/blender_mcp
 [mcp-for-blender]: https://github.com/ahujasid/mcp-for-blender
 
 ---
 
 ## At a glance
 
-| Dimension | `mcp-for-blender` (formerly `blender-mcp`) | `dcc-mcp-blender` |
-|---|---|---|
-| Maintainer | Third-party, single maintainer (`ahujasid`) | `dcc-mcp` organization |
-| Made by Blender? | **No** — README disclaims it explicitly | No (third-party, same as any adapter) |
-| License | MIT | MIT |
-| Minimum Blender | 3.0 or newer | 4.5+ for both the startup-hook path and the extension ZIP; CI targets 4.5.13 LTS (Python 3.11) and 5.2.1 (Python 3.13) |
-| Architecture | Blender add-on opens a **socket server**; a **separate** MCP process speaks stdio to the client and relays over TCP (default port `9876`) | MCP server runs **embedded** inside Blender's Python interpreter — no external process |
-| Transport | stdio (client to server), TCP socket (server to Blender) | Streamable HTTP, `POST /mcp` (endpoint returned by `BlenderMcpServer.mcp_url`) |
-| MCP protocol | Implements MCP; version matrix not published in the README | `2025-03-26`, `2025-06-18` and `2025-11-25` (see [protocol compatibility](protocol-compatibility.md)) |
-| Tool surface | Focused set: objects, materials, scene inspection, code execution, plus built-in generative-3D and asset integrations | 200+ typed tools across 25+ skill packages, loaded progressively |
-| Skill loading | Not applicable | Staged (`search_skills` to `load_skill` to call); see `src/dcc_mcp_blender/skills/SKILLS_INDEX.md` |
-| Arbitrary Python | **On by default** — the AI can run any Python in Blender | Typed tools are the intended path; `execute_python` and `execute_script_file` are escape hatches |
-| Execution guardrails | Opt-in `BLENDER_MCP_SAFE_MODE=1` — pre-checks scripts and blocks file, subprocess, network and persistence calls | Opt-out `DCC_MCP_BLENDER_DISABLE_ARBITRARY_SCRIPT` / `DCC_MCP_BLENDER_DISABLE_EXECUTE_PYTHON` — both escape hatches refuse to run while either is set |
-| Network exposure | Add-on socket has **no authentication or encryption**; anyone who can reach the port can run Python inside Blender | Loopback HTTP endpoint; see the Configuration section of the README for the execution opt-outs |
-| Cross-DCC scope | Blender only | Shares the `dcc-mcp` gateway and `dccmcp` CLI surface with Maya, Houdini, USD, 3ds Max and others |
-| Generative 3D / assets | Bundled: Poly Haven, Sketchfab, Poly Pizza, Hyper3D Rodin, Hunyuan3D | Installed on demand from the marketplace — see [extending with marketplace skills](#extending-with-marketplace-skills) |
+| Dimension | Blender Lab (`lab/blender_mcp`) | `mcp-for-blender` (formerly `blender-mcp`) | `dcc-mcp-blender` |
+|---|---|---|---|
+| Maintainer | Blender Lab | Third-party, single maintainer (`ahujasid`) | `dcc-mcp` organization |
+| Made by Blender? | **Yes** — official experimental project (not built into Blender) | **No** — README disclaims it explicitly | No (third-party, same as any adapter) |
+| License | See upstream repository | MIT | MIT |
+| Minimum Blender | See [Blender Lab page](https://www.blender.org/lab/mcp-server/) | 3.0 or newer | 4.5+ for both the startup-hook path and the extension ZIP; CI targets 4.5.13 LTS (Python 3.11) and 5.2.1 (Python 3.13) |
+| Architecture | Blender add-on + **separate** MCP server process | Blender add-on opens a **socket server**; a **separate** MCP process speaks stdio to the client and relays over TCP (default port `9876`) | MCP server runs **embedded** inside Blender's Python interpreter — no external process |
+| Transport | stdio (client to server), TCP socket (server to add-on; host and port configurable in add-on preferences) | stdio (client to server), TCP socket (server to Blender) | Streamable HTTP, `POST /mcp` (endpoint returned by `BlenderMcpServer.mcp_url`) |
+| MCP protocol | See upstream repository | Implements MCP; version matrix not published in the README | `2025-03-26`, `2025-06-18` and `2025-11-25` (see [protocol compatibility](protocol-compatibility.md)) |
+| Tool surface | Experimental upstream tool set | Focused set: objects, materials, scene inspection, code execution, plus built-in generative-3D and asset integrations | 200+ typed tools across 25+ skill packages, loaded progressively |
+| Skill loading | Not applicable | Not applicable | Staged (`search_skills` to `load_skill` to call); see `src/dcc_mcp_blender/skills/SKILLS_INDEX.md` |
+| Arbitrary Python | See upstream repository | **On by default** — the AI can run any Python in Blender | Typed tools are the intended path; `execute_python` and `execute_script_file` are escape hatches |
+| Execution guardrails | See upstream repository | Opt-in `BLENDER_MCP_SAFE_MODE=1` — pre-checks scripts and blocks file, subprocess, network and persistence calls | Opt-out `DCC_MCP_BLENDER_DISABLE_ARBITRARY_SCRIPT` / `DCC_MCP_BLENDER_DISABLE_EXECUTE_PYTHON` — both escape hatches refuse to run while either is set |
+| Network exposure | Client uses local stdio; separate server connects to the add-on over a **TCP socket** (host and port configurable in add-on preferences — verify default bind address and auth/encryption behavior in the upstream repository) | Add-on socket has **no authentication or encryption**; anyone who can reach the port can run Python inside Blender | Loopback HTTP endpoint; see the Configuration section of the README for the execution opt-outs |
+| Cross-DCC scope | Blender only | Blender only | Shares the `dcc-mcp` gateway and `dccmcp` CLI surface with Maya, Houdini, USD, 3ds Max and others |
+| Generative 3D / assets | Not bundled | Bundled: Poly Haven, Sketchfab, Poly Pizza, Hyper3D Rodin, Hunyuan3D | Installed on demand from the marketplace — see [extending with marketplace skills](#extending-with-marketplace-skills) |
 
 ---
 
 ## When to choose which
+
+### Choose Blender Lab (`lab/blender_mcp`) when
+
+- You want to evaluate the **official experimental** MCP server maintained
+  under Blender Lab.
+- A **stdio-based** external MCP server paired with a Blender add-on fits your
+  client setup.
 
 ### Choose `mcp-for-blender` when
 
@@ -129,14 +140,15 @@ Blender session and a Maya session through the same gateway.
 
 ## Sources
 
-Verified on 2026-09-23:
+Verified on 2026-09-23 (community project) and 2026-12-27 (Blender Lab entry):
 
+- [Blender Lab MCP Server](https://www.blender.org/lab/mcp-server/) and
+  [`lab/blender_mcp`][blender-lab-mcp] — official experimental MCP server
+  maintained under Blender Lab (Blender add-on + separate stdio MCP server, not
+  built into Blender).
 - [`ahujasid/mcp-for-blender`][mcp-for-blender] — features, prerequisites
   (Blender 3.0+, Python 3.10+, `uv`), two-component architecture,
   `BLENDER_MCP_SAFE_MODE`, and the socket security note.
-- [Blender GitHub organization](https://github.com/orgs/blender/repositories) —
-  21 public repositories, none an MCP server.
-- `blender/blender` and `blender/blender-addons` source trees — no MCP paths.
 - This repository's `README.md`, `llms.txt`, and
   [protocol compatibility](protocol-compatibility.md) — dcc-mcp-blender facts.
 - `dccmcp marketplace search` — marketplace catalog contents.
