@@ -179,7 +179,12 @@ worlds are unsupported. Assume vertex correspondence across frames.
 
 Check `context.status` even on success. `clear` excludes triangle contact only
 for piecewise linear world-space vertex paths in the snapshot. This says
-nothing about solver substeps, thickness, containment or self-collision.
+nothing about solver substeps, thickness, or containment. Pass
+`include_self_contact: true` to opt in to nonadjacent triangle self-contact
+screening on `object_name`; results are separated into `initial_mask`
+(first-frame overlaps), `strict_sampled_intersections` (new overlaps at sampled
+frames), and `conservative_swept_candidates` (unresolved sub-frame windows),
+each with component, face, and interval IDs plus bounded examples.
 `potential` means separation was inconclusive. Examples show one unresolved
 fractional window per triangle pair relative to its starting frame, at 1/4096
 resolution. These can be false positives and do not establish impact times.

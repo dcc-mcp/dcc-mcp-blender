@@ -62,6 +62,180 @@ def _visit(a, b, ids, stats, limit, depth=0, cell=0):
     return left
 
 
+def _static_overlap(a, b, stats, limit):
+    if stats["pair_tests"] + len(a) > limit:
+        raise ValueError("pair_budget")
+    stats["pair_tests"] += len(a)
+    keep = np.ones(len(a), dtype=bool)
+    u, v = (np.diff(t[:, 0, [0, 1, 2, 0]].astype(float), axis=1) for t in (a, b))
+    for i, j in [(-1, -1), (-2, -2), *((i, j) for i in range(3) for j in range(3))]:
+        if not keep.any():
+            break
+        if i == -1:
+            axis = np.cross(v[keep, 0], v[keep, 1])
+        elif i == -2:
+            axis = np.cross(u[keep, 0], u[keep, 1])
+        else:
+            axis = np.cross(u[keep, i], v[keep, j])
+        keep_idx = np.flatnonzero(keep)
+        keep[keep_idx] = ~_separated(a[keep_idx], b[keep_idx], axis, 0)
+    return keep
+
+
+def compute_components(faces):
+    """Assign compact connected-component IDs to triangles from vertex indices."""
+    if not len(faces):
+        return np.empty(0, dtype=np.int32)
+    max_v = int(faces.max()) + 1
+    parent = np.arange(max_v, dtype=np.int32)
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for tri in faces:
+        r0, r1, r2 = find(int(tri[0])), find(int(tri[1])), find(int(tri[2]))
+        if r1 != r0:
+            parent[r1] = r0
+        if r2 != r0:
+            parent[r2] = r0
+
+    roots = {}
+    comp = np.empty(len(faces), dtype=np.int32)
+    for idx, tri in enumerate(faces):
+        r = find(int(tri[0]))
+        cid = roots.get(r)
+        if cid is None:
+            cid = len(roots)
+            roots[r] = cid
+        comp[idx] = cid
+    return comp
+
+
+def _nonadjacent_candidates(i, lo, hi, faces):
+    candidates = np.flatnonzero(
+        (lo[0, i + 1 :] <= hi[0, i])
+        & (hi[0, i + 1 :] >= lo[0, i])
+        & (lo[1, i + 1 :] <= hi[1, i])
+        & (hi[1, i + 1 :] >= lo[1, i])
+        & (lo[2, i + 1 :] <= hi[2, i])
+        & (hi[2, i + 1 :] >= lo[2, i])
+    ) + (i + 1)
+    if not len(candidates):
+        return candidates
+    v0, v1, v2 = faces[i]
+    other = faces[candidates]
+    shared = (other == v0).any(1) | (other == v1).any(1) | (other == v2).any(1)
+    return candidates[~shared]
+
+
+def _append_self_example(bucket, example, max_examples=16):
+    bucket["count"] += 1
+    if len(bucket["examples"]) < max_examples:
+        bucket["examples"].append(example)
+
+
+def init_self_contact():
+    return {
+        "initial_mask": {"count": 0, "examples": []},
+        "strict_sampled_intersections": {"count": 0, "examples": []},
+        "conservative_swept_candidates": {"count": 0, "examples": []},
+    }
+
+
+def screen_initial_mask(tris, faces, component_ids, frame, stats, limit, self_contact):
+    """Identify nonadjacent triangle pairs already overlapping at the initial frame."""
+    lo, hi = _bounds(tris, tris)
+    lo -= 2
+    hi += 2
+    mask = set()
+    n = len(tris)
+    for i in range(n - 1):
+        ids = _nonadjacent_candidates(i, lo, hi, faces)
+        stats["box_tests"] += n - 1 - i
+        if stats["box_tests"] > 500_000_000:
+            raise ValueError("box_budget")
+        if not len(ids):
+            continue
+        if len(ids) > 8192:
+            raise ValueError("batch_budget")
+        a = np.broadcast_to(np.stack((tris[i], tris[i])), (len(ids), 2, 3, 3))
+        b = np.stack((tris[ids], tris[ids]), 1)
+        hits = _static_overlap(a, b, stats, limit)
+        for j in ids[hits].tolist():
+            mask.add((i, j))
+            _append_self_example(
+                self_contact["initial_mask"],
+                dict(
+                    component_a=int(component_ids[i]),
+                    component_b=int(component_ids[j]),
+                    face_a=i,
+                    face_b=j,
+                    frame=frame,
+                    interval=frame,
+                ),
+            )
+    return mask
+
+
+def screen_self_contact(first_tris, last_tris, faces, component_ids, frame, stats, limit, self_contact, initial_mask):
+    """Screen nonadjacent triangle pairs for new strict sampled and conservative swept contacts."""
+    lo, hi = _bounds(first_tris, last_tris)
+    lo -= 2
+    hi += 2
+    n = len(first_tris)
+    for i in range(n - 1):
+        ids = _nonadjacent_candidates(i, lo, hi, faces)
+        stats["box_tests"] += n - 1 - i
+        if stats["box_tests"] > 500_000_000:
+            raise ValueError("box_budget")
+        if not len(ids):
+            continue
+        if initial_mask:
+            ids = np.array([j for j in ids.tolist() if (i, j) not in initial_mask], dtype=np.int32)
+            if not len(ids):
+                continue
+        if len(ids) > 8192:
+            raise ValueError("batch_budget")
+        # Check strict sampled intersection at the end frame of this interval.
+        sa = np.broadcast_to(np.stack((last_tris[i], last_tris[i])), (len(ids), 2, 3, 3))
+        sb = np.stack((last_tris[ids], last_tris[ids]), 1)
+        strict_mask = _static_overlap(sa, sb, stats, limit)
+        for j in ids[strict_mask].tolist():
+            _append_self_example(
+                self_contact["strict_sampled_intersections"],
+                dict(
+                    component_a=int(component_ids[i]),
+                    component_b=int(component_ids[j]),
+                    face_a=i,
+                    face_b=j,
+                    frame=frame + 1,
+                    interval=frame,
+                ),
+            )
+        rem = ids[~strict_mask]
+        if not len(rem):
+            continue
+        a = np.broadcast_to(np.stack((first_tris[i], last_tris[i])), (len(rem), 2, 3, 3))
+        b = np.stack((first_tris[rem], last_tris[rem]), 1)
+        hits = _visit(a, b, rem, stats, limit)
+        for j, cell in hits.items():
+            _append_self_example(
+                self_contact["conservative_swept_candidates"],
+                dict(
+                    component_a=int(component_ids[i]),
+                    component_b=int(component_ids[j]),
+                    face_a=i,
+                    face_b=int(j),
+                    frame=frame,
+                    interval=frame,
+                    window=[cell / 4096, (cell + 1) / 4096],
+                ),
+            )
+
+
 def _bounds(first, last):
     return np.minimum(first.min(1), last.min(1)).T.copy(), np.maximum(first.max(1), last.max(1)).T.copy()
 
@@ -175,19 +349,60 @@ def audit(request):
             raise ValueError("snapshot_cache_mismatch")
         topology = {}
         previous = None
+        include_self = bool(request.get("include_self_contact", False))
+        self_contact = init_self_contact() if include_self else None
+        initial_mask = set()
+        component_ids = None
+        faces = None
         with bpy.context.temp_override(scene=scene, view_layer=layer):
             for frame in range(request["frame_start"], request["frame_end"] + 1):
                 scene.frame_set(frame)
                 current = sample(objects, bpy.context.evaluated_depsgraph_get(), topology, layer)
                 if bpy.app.autoexec_fail:
                     raise ValueError("blocked_driver")
+                if include_self and previous is None:
+                    faces = topology[request["object_name"]].reshape(-1, 3)
+                    component_ids = compute_components(faces)
+                    initial_mask = screen_initial_mask(
+                        current[0],
+                        faces,
+                        component_ids,
+                        frame,
+                        stats,
+                        request["max_tests"],
+                        self_contact,
+                    )
                 if previous is not None:
                     screen(previous, current, frame - 1, request["colliders"], stats, request["max_tests"])
+                    if include_self:
+                        screen_self_contact(
+                            previous[0],
+                            current[0],
+                            faces,
+                            component_ids,
+                            frame - 1,
+                            stats,
+                            request["max_tests"],
+                            self_contact,
+                            initial_mask,
+                        )
                     stats["intervals_checked"] += 1
                 previous = current
     except ValueError as exc:
-        return dict(stats, status="incomplete", reason=str(exc))
-    return dict(stats, status="potential" if stats["potential_pairs"] else "clear")
+        result = dict(stats, status="incomplete", reason=str(exc))
+        if request.get("include_self_contact", False):
+            result["self_contact"] = self_contact or init_self_contact()
+        return result
+    has_potential = bool(stats["potential_pairs"])
+    if self_contact is not None:
+        has_potential = has_potential or bool(
+            self_contact["strict_sampled_intersections"]["count"]
+            or self_contact["conservative_swept_candidates"]["count"]
+        )
+    result = dict(stats, status="potential" if has_potential else "clear")
+    if self_contact is not None:
+        result["self_contact"] = self_contact
+    return result
 
 
 if __name__ == "__main__":

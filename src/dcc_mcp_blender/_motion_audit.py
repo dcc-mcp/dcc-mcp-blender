@@ -14,7 +14,15 @@ from ._physics_ops import _cache_context
 ALLOWED_MODIFIERS = frozenset({"SUBSURF", "SOLIDIFY", "ARMATURE", "COLLISION", "CLOTH"})
 
 
-def audit_cloth_motion(object_name, colliders, frame_start, frame_end, max_tests=250000, expected_saved_sha256=None):
+def audit_cloth_motion(
+    object_name,
+    colliders,
+    frame_start,
+    frame_end,
+    max_tests=250000,
+    expected_saved_sha256=None,
+    include_self_contact=False,
+):
     """Inspect linear motion between integer samples without seeking the live scene."""
     import bpy
 
@@ -25,6 +33,7 @@ def audit_cloth_motion(object_name, colliders, frame_start, frame_end, max_tests
         or not all(isinstance(x, str) and x for x in [object_name, *colliders])
         or len(set([object_name, *colliders])) != len(colliders) + 1
         or not all(type(x) is int for x in (frame_start, frame_end, max_tests))
+        or type(include_self_contact) is not bool
         or not 1 <= max_tests <= 1000000
         or not 1 <= frame_end - frame_start <= 47
         or not -1048574 <= frame_start < frame_end <= 1048574
@@ -46,6 +55,7 @@ def audit_cloth_motion(object_name, colliders, frame_start, frame_end, max_tests
         frame_start=frame_start,
         frame_end=frame_end,
         max_tests=max_tests,
+        include_self_contact=include_self_contact,
     )
 
     def receipt(status, **details):
