@@ -151,7 +151,12 @@ def audit(request):
             if not obj.visible_get(view_layer=layer):
                 raise ValueError("hidden_object")
             for modifier in obj.modifiers:
-                if modifier.type not in ALLOWED_MODIFIERS:
+                fixed = (
+                    modifier.type == "TRIANGULATE"
+                    and modifier.quad_method == "FIXED"
+                    and modifier.ngon_method == "CLIP"
+                )
+                if modifier.type not in ALLOWED_MODIFIERS and not fixed:
                     raise ValueError("unsupported_modifier")
                 if modifier.type == "CLOTH":
                     cache = modifier.point_cache

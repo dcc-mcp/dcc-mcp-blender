@@ -70,7 +70,8 @@ def audit_cloth_motion(object_name, colliders, frame_start, frame_end, max_tests
         if not obj.visible_get(view_layer=layer):
             return receipt("incomplete", reason="hidden_object")
         for mod in obj.modifiers:
-            if mod.type not in ALLOWED_MODIFIERS:
+            fixed = mod.type == "TRIANGULATE" and mod.quad_method == "FIXED" and mod.ngon_method == "CLIP"
+            if mod.type not in ALLOWED_MODIFIERS and not fixed:
                 return receipt("incomplete", reason="unsupported_modifier")
             if mod.type == "CLOTH":
                 bakes.append([name, mod.name])

@@ -178,6 +178,16 @@ def test_audit_cloth_motion_rejects_invalid_inputs(monkeypatch, args):
     assert res["success"] is False
 
 
+def test_only_fixed_triangulation_can_reach_bake_check(monkeypatch):
+    mod = SimpleNamespace(name="Tri", type="TRIANGULATE", quad_method="FIXED", ngon_method="CLIP")
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel", modifiers=[mod]), _make_fake_obj("Barrier")])
+    run = _motion_audit.audit_cloth_motion
+    result = run("Panel", ["Barrier"], 1, 2, expected_saved_sha256="0" * 64)
+    assert result["context"]["reason"] == "embedded_bake_required"
+    mod.quad_method = "BEAUTY"
+    assert run("Panel", ["Barrier"], 1, 2)["context"]["reason"] == "unsupported_modifier"
+
+
 def test_audit_cloth_motion_preflight_guards(monkeypatch):
     _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel")])
     assert _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2)["success"] is False
