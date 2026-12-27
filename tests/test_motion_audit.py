@@ -308,3 +308,124 @@ def test_worker_audit_rechecks_object_type_visibility_and_modifier_allowlist(mon
     displace = SimpleNamespace(name="Disp", type="DISPLACE")
     _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel", modifiers=[displace]), _make_fake_obj("Barrier")])
     assert _motion_worker.audit(base_request)["reason"] == "unsupported_modifier"
+
+
+def test_self_contact_rejects_non_bool_flag(monkeypatch):
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel"), _make_fake_obj("Barrier")])
+    res = _motion_audit.audit_cloth_motion("Panel", ["Barrier"], 1, 2, include_self_contact="yes")
+    assert res["success"] is False
+
+
+def test_self_contact_fixed_overlapping_strip_pair_uses_initial_mask():
+    # Two disconnected triangles overlapping at frame_start and staying fixed.
+    faces = np.array([[0, 1, 2], [3, 4, 5]], dtype=np.int32)
+    comps = _motion_worker.compute_components(faces)
+    assert comps.tolist() == [0, 1]
+    tris = np.concatenate([triangle(0), triangle(0)], axis=0)
+    stats = dict(pair_tests=0, box_tests=0, potential_pairs=0, examples=[])
+    sc = _motion_worker.init_self_contact()
+    mask = _motion_worker.screen_initial_mask(tris, faces, comps, 1, stats, 1000, sc)
+    assert mask == {(0, 1)}
+    assert sc["initial_mask"]["count"] == 1
+    assert sc["initial_mask"]["examples"][0] == {
+        "component_a": 0,
+        "component_b": 1,
+        "face_a": 0,
+        "face_b": 1,
+        "frame": 1,
+        "interval": 1,
+    }
+    _motion_worker.screen_self_contact(tris, tris, faces, comps, 1, stats, 1000, sc, mask)
+    assert sc["strict_sampled_intersections"]["count"] == 0
+    assert sc["conservative_swept_candidates"]["count"] == 0
+
+
+def test_self_contact_new_crossing_between_clear_endpoints():
+    faces = np.array([[0, 1, 2], [3, 4, 5]], dtype=np.int32)
+    comps = _motion_worker.compute_components(faces)
+    first = np.concatenate([triangle(0), triangle(-2)], axis=0)
+    last = np.concatenate([triangle(0), triangle(6)], axis=0)
+    stats = dict(pair_tests=0, box_tests=0, potential_pairs=0, examples=[])
+    sc = _motion_worker.init_self_contact()
+    mask = _motion_worker.screen_initial_mask(first, faces, comps, 5, stats, 1000, sc)
+    assert not mask
+    _motion_worker.screen_self_contact(first, last, faces, comps, 5, stats, 1000, sc, mask)
+    assert sc["initial_mask"]["count"] == 0
+    assert sc["strict_sampled_intersections"]["count"] == 0
+    assert sc["conservative_swept_candidates"]["count"] == 1
+    ex = sc["conservative_swept_candidates"]["examples"][0]
+    assert ex["component_a"] == 0 and ex["component_b"] == 1
+    assert ex["face_a"] == 0 and ex["face_b"] == 1
+    assert ex["interval"] == 5 and ex["frame"] == 5
+    lo, hi = ex["window"]
+    assert lo <= 0.25 <= hi and hi - lo == 1 / 4096
+
+
+def test_self_contact_excludes_shared_vertex_triangles():
+    # Two triangles sharing vertex 0 must be excluded from self-contact screening.
+    faces = np.array([[0, 1, 2], [0, 3, 4]], dtype=np.int32)
+    comps = _motion_worker.compute_components(faces)
+    assert comps.tolist() == [0, 0]
+    tris = np.concatenate([triangle(0), triangle(0)], axis=0)
+    stats = dict(pair_tests=0, box_tests=0, potential_pairs=0, examples=[])
+    sc = _motion_worker.init_self_contact()
+    mask = _motion_worker.screen_initial_mask(tris, faces, comps, 1, stats, 1000, sc)
+    assert not mask
+    _motion_worker.screen_self_contact(tris, tris, faces, comps, 1, stats, 1000, sc, mask)
+    assert sc["initial_mask"]["count"] == 0
+    assert sc["strict_sampled_intersections"]["count"] == 0
+    assert sc["conservative_swept_candidates"]["count"] == 0
+    assert stats["pair_tests"] == 0
+
+
+def test_self_contact_budget_exhaustion_is_incomplete():
+    faces = np.array([[0, 1, 2], [3, 4, 5]], dtype=np.int32)
+    comps = _motion_worker.compute_components(faces)
+    first = np.concatenate([triangle(0), triangle(-2)], axis=0)
+    last = np.concatenate([triangle(0), triangle(6)], axis=0)
+    stats = dict(pair_tests=0, box_tests=0, potential_pairs=0, examples=[])
+    sc = _motion_worker.init_self_contact()
+    with pytest.raises(ValueError, match="pair_budget"):
+        _motion_worker.screen_self_contact(first, last, faces, comps, 5, stats, 1, sc, set())
+
+
+def test_self_contact_coplanar_disjoint_not_masked_and_later_overlap_reported():
+    # Coplanar triangles with overlapping bounding boxes separated by x + y = 2.5.
+    tri_a = np.array([[[0, 0, 0], [2, 0, 0], [0, 2, 0]]], dtype=np.int64) * _motion_worker.GRID
+    tri_b_disjoint = np.rint(
+        np.array([[[1.5, 1.5, 0], [3.0, 1.5, 0], [1.5, 3.0, 0]]], dtype=float) * _motion_worker.GRID
+    ).astype(np.int64)
+    tri_b_overlap = np.rint(
+        np.array([[[0.5, 0.5, 0], [2.0, 0.5, 0], [0.5, 2.0, 0]]], dtype=float) * _motion_worker.GRID
+    ).astype(np.int64)
+    faces = np.array([[0, 1, 2], [3, 4, 5]], dtype=np.int32)
+    comps = _motion_worker.compute_components(faces)
+    first = np.concatenate([tri_a, tri_b_disjoint], axis=0)
+    last = np.concatenate([tri_a, tri_b_overlap], axis=0)
+    stats = dict(pair_tests=0, box_tests=0, potential_pairs=0, examples=[])
+    sc = _motion_worker.init_self_contact()
+    mask = _motion_worker.screen_initial_mask(first, faces, comps, 1, stats, 1000, sc)
+    assert not mask
+    assert sc["initial_mask"]["count"] == 0
+    _motion_worker.screen_self_contact(first, last, faces, comps, 1, stats, 1000, sc, mask)
+    assert sc["strict_sampled_intersections"]["count"] == 1
+    assert sc["strict_sampled_intersections"]["examples"][0]["frame"] == 2
+
+
+def test_worker_audit_early_error_preserves_self_contact(monkeypatch):
+    request = {
+        "scene": "Scene",
+        "layer": "ViewLayer",
+        "object_name": "Panel",
+        "colliders": ["Barrier"],
+        "frame_start": 1,
+        "frame_end": 2,
+        "max_tests": 100,
+        "bakes": [],
+        "include_self_contact": True,
+    }
+    _install_fake_bpy(monkeypatch, [_make_fake_obj("Panel", visible=False), _make_fake_obj("Barrier")])
+    res = _motion_worker.audit(request)
+    assert res["status"] == "incomplete"
+    assert res["reason"] == "hidden_object"
+    assert res["self_contact"] == _motion_worker.init_self_contact()
