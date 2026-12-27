@@ -44,6 +44,7 @@ metadata:
     requires: []
     tools: tools.yaml
     groups: groups.yaml
+    recipes: references/RECIPES.yaml
 ---
 
 # blender-mesh-ops
@@ -130,3 +131,22 @@ On smoothly shaded adjacent faces, compare the corner normals on both sides
 of a sharp edge. OBJ reads back the resulting shading and UV coordinates.
 Use the `.blend` to recover the editable sharp and seam flags, creases and
 bevel weights.
+
+## Modeling recipes
+
+The sibling `references/RECIPES.yaml` publishes structured Blender modeling
+plans through Core's `recipes__list`, `recipes__get`, `recipes__search`,
+`recipes__validate`, and `recipes__apply` tools. Every step routes strictly to
+a concrete tool published in `tools.yaml` with inputs aligned to that tool's
+schema. Core returns the plan verbatim without substituting `${param}`
+placeholders or applying defaults, so callers materialize each placeholder
+from the validated inputs (falling back to the schema `default`) before
+dispatching the step and checking the tool receipt (`result["context"]`)
+against `output_contract`.
+
+For UV recipes (`auto_uv` and `uv_project`), Blender's native readback uses
+`active_uv_map`, `uv_map_count`, `uv_coordinate_count`, and `uv_digest`
+(mapping `active_uv_map` to canonical `uv_set` and `uv_coordinate_count` to
+canonical `uv_count`). Optional arguments without a static default in
+`tools.yaml` (such as `expected_revision` for guarded topology edits) remain
+direct tool calls rather than recipe placeholders.

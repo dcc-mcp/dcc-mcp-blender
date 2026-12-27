@@ -1,0 +1,1364 @@
+# Blender modeling recipe pack for blender-mesh-ops.
+#
+# Every recipe routes strictly to a concrete tool published in the sibling
+# tools.yaml and keeps inputs_schema aligned with those tool contracts.
+# Placeholders are quoted ("${param}") so YAML preserves them verbatim for
+# callers to materialize from validated inputs (falling back to schema defaults).
+#
+# Output contracts validate the tool receipt (`result["context"]`), not the
+# outer `skill_success` envelope.
+#
+# Cross-DCC UV evidence key mapping (Blender native -> canonical mesh-ops):
+#   readback.active_uv_map       -> uv_set
+#   readback.uv_coordinate_count -> uv_count
+#   readback.uv_map_count        -> (Blender-specific layer count, >= 1)
+#   readback.uv_digest           -> uv_digest (64-char lowercase SHA-256 hex)
+#
+# Optional arguments without a static default in tools.yaml (for example
+# `expected_revision` on guarded topology edits, `output_name` on
+# `lathe_profile`, and `new_name` on `combine_meshes`) are omitted from step
+# templates because Core does not strip unset placeholders.
+
+pack:
+  name: blender-mesh-ops
+  version: "1.0.0"
+  dcc: blender
+  output_contract_format: draft-2020-12
+
+recipes:
+  - name: create_primitive
+    dcc: blender
+    description: Create a named mesh primitive with bounded transform parameters and exact readback.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - primitive_type
+        - name
+      properties:
+        primitive_type:
+          type: string
+          enum: [cube, sphere, ico_sphere, cylinder, cone, torus, plane, circle]
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        location:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+            minimum: -1000000
+            maximum: 1000000
+          default: [0, 0, 0]
+        rotation:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+            minimum: -360000
+            maximum: 360000
+          default: [0, 0, 0]
+        scale:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+            exclusiveMinimum: 0
+            maximum: 1000000
+          default: [1, 1, 1]
+        size:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1000000
+          default: 1.0
+    steps:
+      - tool: blender_mesh_ops__create_primitive
+        arguments:
+          primitive_type: "${primitive_type}"
+          name: "${name}"
+          location: "${location}"
+          rotation: "${rotation}"
+          scale: "${scale}"
+          size: "${size}"
+    output_contract:
+      type: object
+      required: [parameters, readback]
+      properties:
+        parameters:
+          type: object
+          required: [primitive_type, name, location, rotation, scale, size]
+        readback:
+          type: object
+          required: [verified, name, type, location, rotation, scale, vertex_count, edge_count, face_count]
+          properties:
+            verified:
+              type: boolean
+              const: true
+            name:
+              type: string
+              minLength: 1
+            type:
+              type: string
+              const: MESH
+            location:
+              type: array
+              minItems: 3
+              maxItems: 3
+              items:
+                type: number
+            rotation:
+              type: array
+              minItems: 3
+              maxItems: 3
+              items:
+                type: number
+            scale:
+              type: array
+              minItems: 3
+              maxItems: 3
+              items:
+                type: number
+            vertex_count:
+              type: integer
+              minimum: 1
+            edge_count:
+              type: integer
+              minimum: 0
+            face_count:
+              type: integer
+              minimum: 0
+
+  - name: loft_sections
+    dcc: blender
+    description: Loft two to sixty-four ordered mesh edge-loop sections and verify output topology.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - sections
+      properties:
+        sections:
+          type: array
+          minItems: 2
+          maxItems: 64
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+        output_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          default: Loft
+    steps:
+      - tool: blender_mesh_ops__loft_sections
+        arguments:
+          sections: "${sections}"
+          output_name: "${output_name}"
+    output_contract:
+      type: object
+      required: [parameters, readback]
+      properties:
+        parameters:
+          type: object
+          required: [output_name, sections]
+        readback:
+          type: object
+          required: [verified, object_name, source_objects, vertex_count, edge_count, face_count]
+          properties:
+            verified:
+              type: boolean
+              const: true
+            object_name:
+              type: string
+              minLength: 1
+            source_objects:
+              type: array
+              minItems: 2
+              maxItems: 64
+              items:
+                type: string
+                minLength: 1
+            vertex_count:
+              type: integer
+              minimum: 1
+            edge_count:
+              type: integer
+              minimum: 1
+            face_count:
+              type: integer
+              minimum: 1
+
+  - name: lathe_profile
+    dcc: blender
+    description: Revolve a mesh profile with a native Screw modifier and verify applied topology.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - profile
+      properties:
+        profile:
+          type: string
+          minLength: 1
+        axis:
+          type: string
+          enum: [x, y, z]
+          default: y
+        origin:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+            minimum: -1000000
+            maximum: 1000000
+          default: [0, 0, 0]
+        segments:
+          type: integer
+          minimum: 3
+          maximum: 256
+          default: 32
+    steps:
+      - tool: blender_mesh_ops__lathe_profile
+        arguments:
+          profile: "${profile}"
+          axis: "${axis}"
+          origin: "${origin}"
+          segments: "${segments}"
+    output_contract:
+      type: object
+      required: [parameters, readback]
+      properties:
+        parameters:
+          type: object
+          required: [axis, origin, output_name, profile, segments]
+        readback:
+          type: object
+          required: [verified, object_name, vertex_count, edge_count, face_count]
+          properties:
+            verified:
+              type: boolean
+              const: true
+            object_name:
+              type: string
+              minLength: 1
+            vertex_count:
+              type: integer
+              minimum: 1
+            edge_count:
+              type: integer
+              minimum: 1
+            face_count:
+              type: integer
+              minimum: 1
+
+  - name: bevel_edges
+    dcc: blender
+    description: Bevel bounded edge indices and verify the resulting topology delta.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_name
+        - edge_indices
+        - width
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        edge_indices:
+          type: array
+          minItems: 1
+          maxItems: 4096
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 0
+        width:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 1000000
+        segments:
+          type: integer
+          minimum: 1
+          maximum: 64
+          default: 1
+    steps:
+      - tool: blender_mesh_ops__bevel_edges
+        arguments:
+          object_name: "${object_name}"
+          edge_indices: "${edge_indices}"
+          width: "${width}"
+          segments: "${segments}"
+    output_contract:
+      type: object
+      required: [object_name, parameters, readback]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        parameters:
+          type: object
+          required: [edge_indices, segments, width]
+        readback:
+          type: object
+          required: [verified, before, after]
+          properties:
+            verified:
+              type: boolean
+              const: true
+            before:
+              type: object
+              required: [vertex_count, edge_count, face_count, mesh_digest]
+              properties:
+                vertex_count:
+                  type: integer
+                  minimum: 0
+                edge_count:
+                  type: integer
+                  minimum: 0
+                face_count:
+                  type: integer
+                  minimum: 0
+                mesh_digest:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+            after:
+              type: object
+              required: [vertex_count, edge_count, face_count, mesh_digest]
+              properties:
+                vertex_count:
+                  type: integer
+                  minimum: 1
+                edge_count:
+                  type: integer
+                  minimum: 1
+                face_count:
+                  type: integer
+                  minimum: 0
+                mesh_digest:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+
+  - name: extrude_faces
+    dcc: blender
+    description: Extrude bounded face indices along a direction and verify the resulting topology delta.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_name
+        - face_indices
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        face_indices:
+          type: array
+          minItems: 1
+          maxItems: 4096
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 0
+        distance:
+          type: number
+          minimum: -1000000
+          maximum: 1000000
+          default: 0.0
+        direction:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+            minimum: -1000000
+            maximum: 1000000
+          default: [0.0, 0.0, 1.0]
+    steps:
+      - tool: blender_mesh_ops__extrude_faces
+        arguments:
+          object_name: "${object_name}"
+          face_indices: "${face_indices}"
+          distance: "${distance}"
+          direction: "${direction}"
+    output_contract:
+      type: object
+      required: [object_name, parameters, readback]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        parameters:
+          type: object
+          required: [direction, distance, face_indices]
+        readback:
+          type: object
+          required: [verified, before, after]
+          properties:
+            verified:
+              type: boolean
+              const: true
+            before:
+              type: object
+              required: [vertex_count, edge_count, face_count, mesh_digest]
+              properties:
+                vertex_count:
+                  type: integer
+                  minimum: 0
+                edge_count:
+                  type: integer
+                  minimum: 0
+                face_count:
+                  type: integer
+                  minimum: 0
+                mesh_digest:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+            after:
+              type: object
+              required: [vertex_count, edge_count, face_count, mesh_digest]
+              properties:
+                vertex_count:
+                  type: integer
+                  minimum: 1
+                edge_count:
+                  type: integer
+                  minimum: 1
+                face_count:
+                  type: integer
+                  minimum: 1
+                mesh_digest:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+
+  - name: inset
+    dcc: blender
+    description: Inset bounded face indices and verify the resulting topology delta.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_name
+        - face_indices
+        - thickness
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        face_indices:
+          type: array
+          minItems: 1
+          maxItems: 4096
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 0
+        thickness:
+          type: number
+          minimum: 0
+          maximum: 1000000
+        depth:
+          type: number
+          minimum: -1000000
+          maximum: 1000000
+          default: 0
+    steps:
+      - tool: blender_mesh_ops__inset
+        arguments:
+          object_name: "${object_name}"
+          face_indices: "${face_indices}"
+          thickness: "${thickness}"
+          depth: "${depth}"
+    output_contract:
+      type: object
+      required: [object_name, parameters, readback]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        parameters:
+          type: object
+          required: [depth, face_indices, thickness]
+        readback:
+          type: object
+          required: [verified, before, after]
+          properties:
+            verified:
+              type: boolean
+              const: true
+            before:
+              type: object
+              required: [vertex_count, edge_count, face_count, mesh_digest]
+              properties:
+                vertex_count:
+                  type: integer
+                  minimum: 0
+                edge_count:
+                  type: integer
+                  minimum: 0
+                face_count:
+                  type: integer
+                  minimum: 0
+                mesh_digest:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+            after:
+              type: object
+              required: [vertex_count, edge_count, face_count, mesh_digest]
+              properties:
+                vertex_count:
+                  type: integer
+                  minimum: 1
+                edge_count:
+                  type: integer
+                  minimum: 1
+                face_count:
+                  type: integer
+                  minimum: 1
+                mesh_digest:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+
+  - name: add_edge_loop
+    dcc: blender
+    description: Subdivide bounded edge indices to add an edge loop and verify the resulting topology delta.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_name
+        - edge_indices
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        edge_indices:
+          type: array
+          minItems: 1
+          maxItems: 4096
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 0
+        cuts:
+          type: integer
+          minimum: 1
+          maximum: 64
+          default: 1
+    steps:
+      - tool: blender_mesh_ops__add_edge_loop
+        arguments:
+          object_name: "${object_name}"
+          edge_indices: "${edge_indices}"
+          cuts: "${cuts}"
+    output_contract:
+      type: object
+      required: [object_name, parameters, readback]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        parameters:
+          type: object
+          required: [cuts, edge_indices]
+        readback:
+          type: object
+          required: [verified, before, after]
+          properties:
+            verified:
+              type: boolean
+              const: true
+            before:
+              type: object
+              required: [vertex_count, edge_count, face_count, mesh_digest]
+              properties:
+                vertex_count:
+                  type: integer
+                  minimum: 0
+                edge_count:
+                  type: integer
+                  minimum: 0
+                face_count:
+                  type: integer
+                  minimum: 0
+                mesh_digest:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+            after:
+              type: object
+              required: [vertex_count, edge_count, face_count, mesh_digest]
+              properties:
+                vertex_count:
+                  type: integer
+                  minimum: 1
+                edge_count:
+                  type: integer
+                  minimum: 1
+                face_count:
+                  type: integer
+                  minimum: 0
+                mesh_digest:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+
+  - name: boolean_op
+    dcc: blender
+    description: Apply a typed Boolean operation between two distinct meshes and verify readback.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - input_a
+        - input_b
+        - operation
+      properties:
+        input_a:
+          type: string
+          minLength: 1
+        input_b:
+          type: string
+          minLength: 1
+        operation:
+          type: string
+          enum: [union, intersect, subtract]
+        apply:
+          type: boolean
+          default: true
+    steps:
+      - tool: blender_mesh_ops__boolean_op
+        arguments:
+          input_a: "${input_a}"
+          input_b: "${input_b}"
+          operation: "${operation}"
+          apply: "${apply}"
+    output_contract:
+      type: object
+      required: [inputs, parameters, readback]
+      properties:
+        inputs:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            type: string
+            minLength: 1
+        parameters:
+          type: object
+          required: [apply, operation]
+        readback:
+          type: object
+          required: [verified, applied, modifier_present, object_name, operand, operation, mesh_before, mesh_after]
+          properties:
+            verified:
+              type: boolean
+              const: true
+            applied:
+              type: boolean
+            modifier_present:
+              type: boolean
+            object_name:
+              type: string
+              minLength: 1
+            operand:
+              type: string
+              minLength: 1
+            operation:
+              type: string
+              enum: [union, intersect, subtract]
+            mesh_before:
+              type: object
+              required: [vertex_count, edge_count, face_count, mesh_digest]
+            mesh_after:
+              type: object
+              required: [vertex_count, edge_count, face_count, mesh_digest]
+
+  - name: array_instances
+    dcc: blender
+    description: Add a bounded Array modifier using an explicit constant offset and verify readback.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_name
+        - count
+        - offset
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        count:
+          type: integer
+          minimum: 2
+          maximum: 128
+        offset:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+            minimum: -1000000
+            maximum: 1000000
+        apply:
+          type: boolean
+          default: false
+    steps:
+      - tool: blender_mesh_ops__array_instances
+        arguments:
+          object_name: "${object_name}"
+          count: "${count}"
+          offset: "${offset}"
+          apply: "${apply}"
+    output_contract:
+      type: object
+      required: [object_name, parameters, readback]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        parameters:
+          type: object
+          required: [apply, count, offset]
+        readback:
+          type: object
+          required:
+            - verified
+            - applied
+            - constant_offset
+            - count
+            - modifier_name
+            - modifier_type
+            - mesh_before
+            - mesh_after
+          properties:
+            verified:
+              type: boolean
+              const: true
+            applied:
+              type: boolean
+            constant_offset:
+              type: array
+              minItems: 3
+              maxItems: 3
+              items:
+                type: number
+            count:
+              type: integer
+              minimum: 2
+              maximum: 128
+            modifier_name:
+              type: string
+              minLength: 1
+            modifier_type:
+              type: string
+              const: ARRAY
+            mesh_before:
+              type: object
+              required: [vertex_count, edge_count, face_count, mesh_digest]
+            mesh_after:
+              type: object
+              required: [vertex_count, edge_count, face_count, mesh_digest]
+
+  - name: mirror
+    dcc: blender
+    description: Add a typed Mirror modifier on one axis and verify exact modifier readback.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_name
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        axis:
+          type: string
+          enum: [x, y, z]
+          default: x
+        merge:
+          type: boolean
+          default: true
+        bisect:
+          type: boolean
+          default: false
+        apply:
+          type: boolean
+          default: false
+    steps:
+      - tool: blender_mesh_ops__mirror
+        arguments:
+          object_name: "${object_name}"
+          axis: "${axis}"
+          merge: "${merge}"
+          bisect: "${bisect}"
+          apply: "${apply}"
+    output_contract:
+      type: object
+      required: [object_name, parameters, readback]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        parameters:
+          type: object
+          required: [apply, axis, bisect, merge]
+        readback:
+          type: object
+          required:
+            - verified
+            - applied
+            - axis
+            - bisect
+            - merge
+            - modifier_name
+            - modifier_type
+            - use_axis
+            - mesh_before
+            - mesh_after
+          properties:
+            verified:
+              type: boolean
+              const: true
+            applied:
+              type: boolean
+            axis:
+              type: string
+              enum: [x, y, z]
+            bisect:
+              type: boolean
+            merge:
+              type: boolean
+            modifier_name:
+              type: string
+              minLength: 1
+            modifier_type:
+              type: string
+              const: MIRROR
+            use_axis:
+              type: array
+              minItems: 3
+              maxItems: 3
+              items:
+                type: boolean
+            mesh_before:
+              type: object
+              required: [vertex_count, edge_count, face_count, mesh_digest]
+            mesh_after:
+              type: object
+              required: [vertex_count, edge_count, face_count, mesh_digest]
+
+  - name: set_pivot
+    dcc: blender
+    description: Move an object origin to an explicit world-space position and verify exact readback.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_name
+        - position
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        position:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+            minimum: -1000000
+            maximum: 1000000
+    steps:
+      - tool: blender_mesh_ops__set_pivot
+        arguments:
+          object_name: "${object_name}"
+          position: "${position}"
+    output_contract:
+      type: object
+      required: [object_name, parameters, readback]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        parameters:
+          type: object
+          required: [position]
+        readback:
+          type: object
+          required: [verified, position]
+          properties:
+            verified:
+              type: boolean
+              const: true
+            position:
+              type: array
+              minItems: 3
+              maxItems: 3
+              items:
+                type: number
+
+  - name: auto_uv
+    dcc: blender
+    description: >-
+      Generate a smart-project UV map and verify Blender UV readback
+      (`active_uv_map` maps to canonical `uv_set`; `uv_coordinate_count` maps to `uv_count`).
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_name
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        margin:
+          type: number
+          minimum: 0
+          maximum: 0.49
+          default: 0.001
+    steps:
+      - tool: blender_mesh_ops__auto_uv
+        arguments:
+          object_name: "${object_name}"
+          margin: "${margin}"
+    output_contract:
+      type: object
+      required: [object_name, parameters, readback]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        parameters:
+          type: object
+          required: [margin, projection]
+          properties:
+            margin:
+              type: number
+              minimum: 0
+              maximum: 0.49
+            projection:
+              type: string
+              const: smart
+        readback:
+          type: object
+          required: [verified, active_uv_map, uv_map_count, uv_coordinate_count, uv_digest]
+          properties:
+            verified:
+              type: boolean
+              const: true
+            active_uv_map:
+              type: string
+              minLength: 1
+            uv_map_count:
+              type: integer
+              minimum: 1
+            uv_coordinate_count:
+              type: integer
+              minimum: 1
+            uv_digest:
+              type: string
+              pattern: "^[0-9a-f]{64}$"
+
+  - name: uv_project
+    dcc: blender
+    description: >-
+      Project UVs with a typed projection mode and verify Blender UV readback
+      (`active_uv_map` maps to canonical `uv_set`; `uv_coordinate_count` maps to `uv_count`).
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_name
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        projection:
+          type: string
+          enum: [planar, cylindrical, spherical, cube]
+          default: planar
+        axis:
+          type: string
+          enum: [x, y, z]
+          default: z
+          description: "Planar projection axis. Other projection modes require the z sentinel and do not report an applied axis."
+        margin:
+          type: number
+          minimum: 0
+          maximum: 0.49
+          default: 0
+      allOf:
+        - if:
+            properties:
+              projection:
+                enum: [cylindrical, spherical, cube]
+            required: [projection]
+          then:
+            properties:
+              axis:
+                const: z
+    steps:
+      - tool: blender_mesh_ops__uv_project
+        arguments:
+          object_name: "${object_name}"
+          projection: "${projection}"
+          axis: "${axis}"
+          margin: "${margin}"
+    output_contract:
+      type: object
+      required: [object_name, parameters, readback]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        parameters:
+          type: object
+          required: [axis, margin, projection]
+          properties:
+            axis:
+              type: ["string", "null"]
+            margin:
+              type: number
+              minimum: 0
+              maximum: 0.49
+            projection:
+              type: string
+              enum: [planar, cylindrical, spherical, cube]
+        readback:
+          type: object
+          required: [verified, active_uv_map, uv_map_count, uv_coordinate_count, uv_digest]
+          properties:
+            verified:
+              type: boolean
+              const: true
+            active_uv_map:
+              type: string
+              minLength: 1
+            uv_map_count:
+              type: integer
+              minimum: 1
+            uv_coordinate_count:
+              type: integer
+              minimum: 1
+            uv_digest:
+              type: string
+              pattern: "^[0-9a-f]{64}$"
+
+  - name: assign_material
+    dcc: blender
+    description: Assign a named material slot and verify the slot connection before success.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_name
+        - material_name
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        material_name:
+          type: string
+          minLength: 1
+        slot_index:
+          type: integer
+          minimum: 0
+          maximum: 63
+          default: 0
+    steps:
+      - tool: blender_mesh_ops__assign_material
+        arguments:
+          object_name: "${object_name}"
+          material_name: "${material_name}"
+          slot_index: "${slot_index}"
+    output_contract:
+      type: object
+      required: [parameters, readback]
+      properties:
+        parameters:
+          type: object
+          required: [material_name, object_name, slot_index]
+        readback:
+          type: object
+          required: [verified, material_name, object_name, slot_index]
+          properties:
+            verified:
+              type: boolean
+              const: true
+            material_name:
+              type: string
+              minLength: 1
+            object_name:
+              type: string
+              minLength: 1
+            slot_index:
+              type: integer
+              minimum: 0
+              maximum: 63
+
+  - name: merge_vertices
+    dcc: blender
+    description: Merge vertices within a distance threshold on a mesh object.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_name
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        threshold:
+          type: number
+          minimum: 0
+          default: 0.0001
+    steps:
+      - tool: blender_mesh_ops__merge_vertices
+        arguments:
+          object_name: "${object_name}"
+          threshold: "${threshold}"
+    output_contract:
+      type: object
+      required: [object_name, threshold, before, after]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        threshold:
+          type: number
+          minimum: 0
+        before:
+          type: object
+          required: [object_name, mesh_name, vertex_count, edge_count, face_count, loop_count, material_count, uv_map_count]
+        after:
+          type: object
+          required: [object_name, mesh_name, vertex_count, edge_count, face_count, loop_count, material_count, uv_map_count]
+
+  - name: triangulate_mesh
+    dcc: blender
+    description: Convert selected or all mesh faces to triangles.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_name
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+    steps:
+      - tool: blender_mesh_ops__triangulate_mesh
+        arguments:
+          object_name: "${object_name}"
+    output_contract:
+      type: object
+      required: [object_name, before, after]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        before:
+          type: object
+          required: [object_name, mesh_name, vertex_count, edge_count, face_count, loop_count, material_count, uv_map_count]
+        after:
+          type: object
+          required: [object_name, mesh_name, vertex_count, edge_count, face_count, loop_count, material_count, uv_map_count]
+
+  - name: cleanup_mesh
+    dcc: blender
+    description: Run common Blender mesh cleanup operators (merge doubles, fix normals, delete loose geometry).
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_name
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        remove_doubles:
+          type: boolean
+          default: true
+        fix_normals:
+          type: boolean
+          default: true
+        delete_loose:
+          type: boolean
+          default: true
+        merge_threshold:
+          type: number
+          minimum: 0
+          default: 0.0001
+    steps:
+      - tool: blender_mesh_ops__cleanup_mesh
+        arguments:
+          object_name: "${object_name}"
+          remove_doubles: "${remove_doubles}"
+          fix_normals: "${fix_normals}"
+          delete_loose: "${delete_loose}"
+          merge_threshold: "${merge_threshold}"
+    output_contract:
+      type: object
+      required: [object_name, operations, before, after]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        operations:
+          type: array
+          items:
+            type: string
+        before:
+          type: object
+          required: [object_name, mesh_name, vertex_count, edge_count, face_count, loop_count, material_count, uv_map_count]
+        after:
+          type: object
+          required: [object_name, mesh_name, vertex_count, edge_count, face_count, loop_count, material_count, uv_map_count]
+
+  - name: combine_meshes
+    dcc: blender
+    description: Join two or more mesh objects into a single mesh object.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_names
+      properties:
+        object_names:
+          type: array
+          minItems: 2
+          items:
+            type: string
+            minLength: 1
+    steps:
+      - tool: blender_mesh_ops__combine_meshes
+        arguments:
+          object_names: "${object_names}"
+    output_contract:
+      type: object
+      required:
+        - source_objects
+        - combined_count
+        - object_name
+        - mesh_name
+        - vertex_count
+        - edge_count
+        - face_count
+        - loop_count
+        - material_count
+        - uv_map_count
+      properties:
+        source_objects:
+          type: array
+          minItems: 2
+          items:
+            type: string
+            minLength: 1
+        combined_count:
+          type: integer
+          minimum: 2
+        object_name:
+          type: string
+          minLength: 1
+        mesh_name:
+          type: string
+          minLength: 1
+        vertex_count:
+          type: integer
+          minimum: 0
+        edge_count:
+          type: integer
+          minimum: 0
+        face_count:
+          type: integer
+          minimum: 0
+        loop_count:
+          type: integer
+          minimum: 0
+        material_count:
+          type: integer
+          minimum: 0
+        uv_map_count:
+          type: integer
+          minimum: 0
+
+  - name: get_poly_count
+    dcc: blender
+    description: Return mesh vertex, edge, face, loop, material, UV-map, and derived triangle counts.
+    toolset_profiles: [mesh-ops]
+    inputs_schema:
+      type: object
+      additionalProperties: false
+      required:
+        - object_name
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+    steps:
+      - tool: blender_mesh_ops__get_poly_count
+        arguments:
+          object_name: "${object_name}"
+    output_contract:
+      type: object
+      required:
+        - object_name
+        - mesh_name
+        - vertex_count
+        - edge_count
+        - face_count
+        - loop_count
+        - material_count
+        - uv_map_count
+        - triangle_count
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+        mesh_name:
+          type: string
+          minLength: 1
+        vertex_count:
+          type: integer
+          minimum: 0
+        edge_count:
+          type: integer
+          minimum: 0
+        face_count:
+          type: integer
+          minimum: 0
+        loop_count:
+          type: integer
+          minimum: 0
+        material_count:
+          type: integer
+          minimum: 0
+        uv_map_count:
+          type: integer
+          minimum: 0
+        triangle_count:
+          type: integer
+          minimum: 0
