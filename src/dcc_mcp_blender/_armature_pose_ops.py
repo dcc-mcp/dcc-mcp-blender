@@ -298,15 +298,15 @@ def _matches(bone: Any, values: dict) -> bool:
 
 
 def _pose_curve_at_frame(armature: Any, path: str, index: int, frame: int) -> tuple[Any | None, float | None]:
-    curves = [curve for _, curve in action_fcurves(armature) if curve.data_path == path]
+    curves = [(owner, curve) for owner, curve in action_fcurves(armature) if curve.data_path == path]
     if not curves:
         return None, None
-    by_index = [curve for curve in curves if curve.array_index == index]
+    if any(owner is not curves[0][0] for owner, _ in curves):
+        raise ValueError("The assigned action splits this pose channel across curve collections.")
+    by_index = [curve for _, curve in curves if curve.array_index == index]
     if len(by_index) > 1:
         raise ValueError("The assigned action has multiple curves for this pose component.")
     curve = by_index[0] if by_index else None
-    if len(curves) != 1:
-        raise ValueError("The assigned action splits this pose channel across multiple component curves.")
     if curve is None:
         return None, None
     keys = []

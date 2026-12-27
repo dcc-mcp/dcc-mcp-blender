@@ -91,6 +91,26 @@ def _simulate_insert(armature, frame, value, *, data_path='pose.bones["Bone"].lo
                 return
 
 
+def test_key_sibling_component_in_same_bag(host):
+    armature = host.data.objects["Rig"]
+    _with_action(armature, frames=(24.0,))
+    _install_fake_insert(host)
+    result = _call(host, index=1)
+    assert result["success"], result
+    assert result["context"]["array_index"] == 1
+    assert _call(host, index=1)["context"]["mutation_applied"] is False
+
+
+def test_split_pose_channel_stays_blocked(host):
+    armature = host.data.objects["Rig"]
+    _with_action(armature, frames=(24.0,))
+    strip = armature.animation_data.action.layers[0].strips[0]
+    sibling = SimpleNamespace(array_index=1, data_path=strip.channelbags[0].fcurves[0].data_path)
+    strip.channelbags.append(SimpleNamespace(slot_handle=1, fcurves=[sibling]))
+    assert not _call(host)["success"]
+    armature.keyframe_insert.assert_not_called()
+
+
 def _install_fake_insert(host):
     armature = host.data.objects["Rig"]
 
