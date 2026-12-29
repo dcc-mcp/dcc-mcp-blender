@@ -424,11 +424,14 @@ def test_report_schema_version_ignores_cores_artifact_revision(monkeypatch):
     """
     from dcc_mcp_blender import install
 
+    published_schema = install._published_schema_or_none()
     artifact_revision = _published_artifact_revision()
     assert artifact_revision == 2
 
+    schema_with_id = _schema_document(1)
+    schema_with_id["$id"] = published_schema["$id"]
     monkeypatch.setattr(install, "install_sop_report_schema_version", None)
-    monkeypatch.setattr(install, "_published_schema", lambda: _schema_document(1))
+    monkeypatch.setattr(install, "_published_schema", lambda: schema_with_id)
 
     assert install.report_schema_version() == 1
     assert install.report_schema_version() != artifact_revision
