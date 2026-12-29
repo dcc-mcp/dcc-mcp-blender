@@ -4,6 +4,34 @@ tools:
     source_file: scripts/create_material.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Name for the new material.
+        color:
+          type: array
+          minItems: 3
+          maxItems: 4
+          items:
+            type: number
+          description: Optional [R, G, B] or [R, G, B, A] base color (0.0 to 1.0). Defaults to white.
+        metallic:
+          type: number
+          default: 0.0
+          description: Metallic value (0.0 to 1.0). Defaults to 0.0.
+        roughness:
+          type: number
+          default: 0.5
+          description: Roughness value (0.0 to 1.0). Defaults to 0.5.
+        use_nodes:
+          type: boolean
+          default: true
+          description: Whether to use the node-based shader system. Defaults to true.
     read_only: false
     destructive: false
     idempotent: false
@@ -12,6 +40,25 @@ tools:
     source_file: scripts/assign_material.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, material_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+          description: Name of the target mesh object.
+        material_name:
+          type: string
+          minLength: 1
+          description: Name of the material to assign.
+        slot_index:
+          type: integer
+          minimum: 0
+          maximum: 63
+          default: 0
+          description: Target material slot index (0 to 63). Defaults to 0.
     read_only: false
     destructive: false
     idempotent: true
@@ -20,6 +67,22 @@ tools:
     source_file: scripts/set_material_color.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [material_name, color]
+      properties:
+        material_name:
+          type: string
+          minLength: 1
+          description: Name of the material to modify.
+        color:
+          type: array
+          minItems: 3
+          maxItems: 4
+          items:
+            type: number
+          description: Base color as [R, G, B] or [R, G, B, A] values (0.0 to 1.0).
     read_only: false
     destructive: false
     idempotent: true
@@ -45,6 +108,15 @@ tools:
     source_file: scripts/delete_material.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Name of the material to delete.
     read_only: false
     destructive: true
     idempotent: false
