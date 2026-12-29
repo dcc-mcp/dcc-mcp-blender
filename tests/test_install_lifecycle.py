@@ -424,13 +424,14 @@ def test_report_schema_version_ignores_cores_artifact_revision(monkeypatch):
     """
     from dcc_mcp_blender import install
 
-    monkeypatch.setattr(install, "_published_schema", lambda: _schema_document(1))
-    monkeypatch.setattr(install, "install_sop_report_schema_version", None)
-
     artifact_revision = _published_artifact_revision()
+    assert artifact_revision == 2
+
+    monkeypatch.setattr(install, "install_sop_report_schema_version", None)
+    monkeypatch.setattr(install, "_published_schema", lambda: _schema_document(1))
+
     assert install.report_schema_version() == 1
-    if artifact_revision is not None and artifact_revision != 1:
-        assert install.report_schema_version() != artifact_revision
+    assert install.report_schema_version() != artifact_revision
 
 
 def test_report_schema_version_falls_back_when_document_is_unreadable(monkeypatch):
