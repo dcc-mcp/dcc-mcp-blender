@@ -4,6 +4,25 @@ tools:
     source_file: scripts/create_sphere.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        radius:
+          type: number
+          default: 1.0
+          description: Radius of the UV sphere. Defaults to 1.0.
+        name:
+          type: string
+          minLength: 1
+          description: Optional name for the created sphere object and mesh data.
+        location:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+          description: Optional [X, Y, Z] world location. Defaults to [0.0, 0.0, 0.0].
     read_only: false
     destructive: false
     idempotent: false
@@ -12,6 +31,15 @@ tools:
     source_file: scripts/save_blend.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [path]
+      properties:
+        path:
+          type: string
+          minLength: 1
+          description: Output file path for the .blend file.
     read_only: false
     destructive: false
     idempotent: false
@@ -20,6 +48,15 @@ tools:
     source_file: scripts/file_exists.py
     execution: sync
     affinity: any
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [path]
+      properties:
+        path:
+          type: string
+          minLength: 1
+          description: File path to check.
     read_only: true
     destructive: false
     idempotent: true

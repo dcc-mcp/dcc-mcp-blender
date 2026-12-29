@@ -138,3 +138,109 @@ def test_export_obj_reports_missing_native_output(tmp_path):
 
     assert result["success"] is False
     assert not out_path.exists()
+
+
+class TestGeometryToolSchemas:
+    """Ensure all blender-geometry tools declare input_schema matching script signatures."""
+
+    ALL_TOOLS = (
+        "create_sphere",
+        "save_blend",
+        "file_exists",
+        "export_fbx",
+        "export_obj",
+    )
+
+    CORE_TOOLS = (
+        "create_sphere",
+        "save_blend",
+        "file_exists",
+    )
+
+    @staticmethod
+    def _load_tools_by_name():
+        import yaml
+
+        tools_path = (
+            Path(__file__).resolve().parents[1]
+            / "src"
+            / "dcc_mcp_blender"
+            / "skills"
+            / "blender-geometry"
+            / "tools.yaml"
+        )
+        data = yaml.safe_load(tools_path.read_text(encoding="utf-8"))
+        return {entry["name"]: entry for entry in data["tools"]}
+
+    @staticmethod
+    def _script_signature(tool_name: str):
+        import ast
+
+        script_path = (
+            Path(__file__).resolve().parents[1]
+            / "src"
+            / "dcc_mcp_blender"
+            / "skills"
+            / "blender-geometry"
+            / "scripts"
+            / f"{tool_name}.py"
+        )
+        tree = ast.parse(script_path.read_text(encoding="utf-8"), filename=str(script_path))
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name == tool_name:
+                args = [arg.arg for arg in node.args.args]
+                num_defaults = len(node.args.defaults)
+                required = args[: len(args) - num_defaults] if num_defaults else list(args)
+                return set(args), set(required)
+        raise AssertionError(f"Function {tool_name} not found in {script_path}")
+
+    def test_all_tools_declare_non_empty_input_schema(self):
+        tools = self._load_tools_by_name()
+
+        assert set(self.ALL_TOOLS) == set(tools.keys())
+        for tool_name in self.ALL_TOOLS:
+            schema = tools[tool_name].get("input_schema")
+            assert isinstance(schema, dict) and schema, f"{tool_name} missing non-empty input_schema"
+            assert schema["type"] == "object"
+            assert schema["additionalProperties"] is False
+            assert isinstance(schema.get("properties"), dict)
+
+    def test_core_tools_match_script_signatures(self):
+        tools = self._load_tools_by_name()
+
+        for tool_name in self.CORE_TOOLS:
+            schema = tools[tool_name]["input_schema"]
+            expected_params, expected_required = self._script_signature(tool_name)
+            schema_props = set(schema.get("properties", {}).keys())
+            assert schema_props == expected_params, (
+                f"{tool_name} input_schema.properties {schema_props} != script params {expected_params}"
+            )
+
+            schema_required = set(schema.get("required", []))
+            assert schema_required == expected_required, (
+                f"{tool_name} input_schema.required {schema_required} != script required {expected_required}"
+            )
+
+    def test_core_tool_schema_types_and_defaults(self):
+        tools = self._load_tools_by_name()
+
+        sphere_props = tools["create_sphere"]["input_schema"]["properties"]
+        assert sphere_props["radius"]["type"] == "number"
+        assert sphere_props["radius"]["default"] == 1.0
+        assert sphere_props["name"]["type"] == "string"
+        assert sphere_props["name"]["minLength"] == 1
+        assert sphere_props["location"] == {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {"type": "number"},
+            "description": "Optional [X, Y, Z] world location. Defaults to [0.0, 0.0, 0.0].",
+        }
+
+        save_props = tools["save_blend"]["input_schema"]["properties"]
+        assert save_props["path"]["type"] == "string"
+        assert save_props["path"]["minLength"] == 1
+
+        exists_props = tools["file_exists"]["input_schema"]["properties"]
+        assert exists_props["path"]["type"] == "string"
+        assert exists_props["path"]["minLength"] == 1
