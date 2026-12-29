@@ -245,3 +245,99 @@ class TestGetObjectInfo:
         bpy.data.objects.get.return_value = None
         result = load_and_call("blender-objects/scripts/get_object_info.py", bpy, name="Ghost")
         assert result["success"] is False
+
+
+class TestObjectToolSchemas:
+    """Ensure core blender-objects tools declare input_schema matching script signatures."""
+
+    CORE_TOOLS = (
+        "delete_object",
+        "duplicate_object",
+        "move_object",
+        "rotate_object",
+        "scale_object",
+        "get_object_info",
+    )
+
+    @staticmethod
+    def _load_tools_by_name():
+        from pathlib import Path
+
+        import yaml
+
+        tools_path = (
+            Path(__file__).resolve().parents[1]
+            / "src"
+            / "dcc_mcp_blender"
+            / "skills"
+            / "blender-objects"
+            / "tools.yaml"
+        )
+        data = yaml.safe_load(tools_path.read_text(encoding="utf-8"))
+        return {entry["name"]: entry for entry in data["tools"]}
+
+    @staticmethod
+    def _script_signature(tool_name: str):
+        import ast
+        from pathlib import Path
+
+        script_path = (
+            Path(__file__).resolve().parents[1]
+            / "src"
+            / "dcc_mcp_blender"
+            / "skills"
+            / "blender-objects"
+            / "scripts"
+            / f"{tool_name}.py"
+        )
+        tree = ast.parse(script_path.read_text(encoding="utf-8"), filename=str(script_path))
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name == tool_name:
+                args = [arg.arg for arg in node.args.args]
+                num_defaults = len(node.args.defaults)
+                required = args[: len(args) - num_defaults] if num_defaults else list(args)
+                return set(args), set(required)
+        raise AssertionError(f"Function {tool_name} not found in {script_path}")
+
+    def test_core_tools_match_script_signatures(self):
+        tools = self._load_tools_by_name()
+
+        for tool_name in self.CORE_TOOLS:
+            assert tool_name in tools, f"Missing tool entry: {tool_name}"
+            schema = tools[tool_name].get("input_schema")
+            assert isinstance(schema, dict) and schema, f"{tool_name} missing non-empty input_schema"
+            assert schema["type"] == "object"
+            assert schema["additionalProperties"] is False
+
+            expected_params, expected_required = self._script_signature(tool_name)
+            schema_props = set(schema.get("properties", {}).keys())
+            assert schema_props == expected_params, (
+                f"{tool_name} input_schema.properties {schema_props} != script params {expected_params}"
+            )
+
+            schema_required = set(schema.get("required", []))
+            assert schema_required == expected_required, (
+                f"{tool_name} input_schema.required {schema_required} != script required {expected_required}"
+            )
+
+    def test_core_tool_schema_types(self):
+        tools = self._load_tools_by_name()
+
+        assert tools["scale_object"]["input_schema"]["properties"]["scale"]["oneOf"] == [
+            {"type": "number"},
+            {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+        ]
+        assert tools["get_object_info"]["input_schema"]["anyOf"] == [
+            {"required": ["object_name"]},
+            {"required": ["name"]},
+        ]
+        for tool_name, param_name in (
+            ("duplicate_object", "location_offset"),
+            ("move_object", "location"),
+            ("rotate_object", "rotation"),
+        ):
+            prop = tools[tool_name]["input_schema"]["properties"][param_name]
+            assert prop["type"] == "array"
+            assert prop["minItems"] == 3
+            assert prop["maxItems"] == 3
+            assert prop["items"] == {"type": "number"}

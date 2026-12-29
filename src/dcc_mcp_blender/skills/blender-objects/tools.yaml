@@ -123,6 +123,15 @@ tools:
     source_file: scripts/delete_object.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Name of the object to delete.
     read_only: false
     destructive: true
     idempotent: false
@@ -131,6 +140,26 @@ tools:
     source_file: scripts/duplicate_object.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Name of the object to duplicate.
+        new_name:
+          type: string
+          minLength: 1
+          description: Optional name for the duplicated object.
+        location_offset:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+          description: Optional [dx, dy, dz] offset relative to the original object.
     read_only: false
     destructive: false
     idempotent: false
@@ -145,6 +174,22 @@ tools:
     source_file: scripts/move_object.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [name, location]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Name of the object to move.
+        location:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+          description: Target [x, y, z] location.
     read_only: false
     destructive: false
     idempotent: true
@@ -153,6 +198,22 @@ tools:
     source_file: scripts/rotate_object.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [name, rotation]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Name of the object to rotate.
+        rotation:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+          description: Target [rx, ry, rz] Euler rotation in degrees.
     read_only: false
     destructive: false
     idempotent: true
@@ -161,6 +222,24 @@ tools:
     source_file: scripts/scale_object.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [name, scale]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Name of the object to scale.
+        scale:
+          oneOf:
+            - type: number
+            - type: array
+              minItems: 3
+              maxItems: 3
+              items:
+                type: number
+          description: Uniform scale factor or [sx, sy, sz] scale factors.
     read_only: false
     destructive: false
     idempotent: true
@@ -169,6 +248,21 @@ tools:
     source_file: scripts/get_object_info.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      anyOf:
+        - required: [object_name]
+        - required: [name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+          description: Preferred MCP-facing name of the object to inspect.
+        name:
+          type: string
+          minLength: 1
+          description: Backwards-compatible alias for older callers.
     read_only: true
     destructive: false
     idempotent: true
