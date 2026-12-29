@@ -182,3 +182,123 @@ class TestSetCurrentFrame:
         result = load_and_call("blender-animation/scripts/set_current_frame.py", bpy, frame=50)
         assert result["success"] is True
         bpy.context.scene.frame_set.assert_called_once_with(50)
+
+
+class TestAnimationToolSchemas:
+    """Ensure all blender-animation tools declare input_schema matching script signatures."""
+
+    ALL_TOOLS = (
+        "set_keyframe",
+        "set_frame_range",
+        "get_frame_range",
+        "set_current_frame",
+        "get_keyframes",
+        "set_pose_bone_keyframe",
+        "delete_keyframes",
+        "bake_animation",
+        "list_animation_actions",
+        "list_nla_tracks",
+        "add_nla_track",
+        "remove_nla_track",
+        "add_nla_strip",
+        "set_nla_strip",
+        "remove_nla_strip",
+        "list_action_fcurves",
+        "set_action_fcurve_extrapolation",
+        "manage_animation_action",
+        "inspect_animation_fcurves",
+        "set_action_fcurve_modifier",
+        "set_nla_track",
+        "manage_animation_data",
+        "inspect_animation_dependencies",
+        "retime_animation",
+    )
+
+    FRAME_TOOLS = (
+        "set_frame_range",
+        "get_frame_range",
+        "set_current_frame",
+    )
+
+    @staticmethod
+    def _load_tools_by_name():
+        from pathlib import Path
+
+        import yaml
+
+        tools_path = (
+            Path(__file__).resolve().parents[1]
+            / "src"
+            / "dcc_mcp_blender"
+            / "skills"
+            / "blender-animation"
+            / "tools.yaml"
+        )
+        data = yaml.safe_load(tools_path.read_text(encoding="utf-8"))
+        return {entry["name"]: entry for entry in data["tools"]}
+
+    @staticmethod
+    def _script_signature(tool_name: str):
+        import ast
+        from pathlib import Path
+
+        script_path = (
+            Path(__file__).resolve().parents[1]
+            / "src"
+            / "dcc_mcp_blender"
+            / "skills"
+            / "blender-animation"
+            / "scripts"
+            / f"{tool_name}.py"
+        )
+        tree = ast.parse(script_path.read_text(encoding="utf-8"), filename=str(script_path))
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name == tool_name:
+                args = [arg.arg for arg in node.args.args]
+                num_defaults = len(node.args.defaults)
+                required = args[: len(args) - num_defaults] if num_defaults else list(args)
+                return set(args), set(required)
+        raise AssertionError(f"Function {tool_name} not found in {script_path}")
+
+    def test_all_tools_declare_non_empty_input_schema(self):
+        tools = self._load_tools_by_name()
+
+        assert set(self.ALL_TOOLS) == set(tools.keys())
+        for tool_name in self.ALL_TOOLS:
+            schema = tools[tool_name].get("input_schema")
+            assert isinstance(schema, dict) and schema, f"{tool_name} missing non-empty input_schema"
+            assert schema["type"] == "object"
+            assert schema["additionalProperties"] is False
+            assert isinstance(schema.get("properties"), dict)
+
+    def test_frame_tools_match_script_signatures(self):
+        tools = self._load_tools_by_name()
+
+        for tool_name in self.FRAME_TOOLS:
+            schema = tools[tool_name]["input_schema"]
+            expected_params, expected_required = self._script_signature(tool_name)
+            schema_props = set(schema.get("properties", {}).keys())
+            assert schema_props == expected_params, (
+                f"{tool_name} input_schema.properties {schema_props} != script params {expected_params}"
+            )
+
+            schema_required = set(schema.get("required", []))
+            assert schema_required == expected_required, (
+                f"{tool_name} input_schema.required {schema_required} != script required {expected_required}"
+            )
+
+    def test_frame_tool_schema_types(self):
+        tools = self._load_tools_by_name()
+
+        set_range = tools["set_frame_range"]["input_schema"]
+        assert set_range["required"] == ["start", "end"]
+        assert set_range["properties"]["start"]["type"] == "integer"
+        assert set_range["properties"]["end"]["type"] == "integer"
+
+        get_range = tools["get_frame_range"]["input_schema"]
+        assert get_range["properties"] == {}
+        assert get_range.get("required", []) == []
+
+        set_current = tools["set_current_frame"]["input_schema"]
+        assert set_current["required"] == ["frame"]
+        assert set_current["properties"]["frame"]["type"] == "integer"
