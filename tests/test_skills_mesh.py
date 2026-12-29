@@ -260,9 +260,9 @@ class TestMeshToolSchemas:
         assert add_props["object_name"]["minLength"] == 1
         assert add_props["modifier_type"]["type"] == "string"
         assert add_props["modifier_type"]["minLength"] == 1
-        assert add_props["name"]["type"] == "string"
-        assert add_props["name"]["minLength"] == 1
-        assert add_props["properties"]["type"] == "object"
+        assert add_props["name"]["type"] == ["string", "null"]
+        assert "minLength" not in add_props["name"]
+        assert add_props["properties"]["type"] == ["object", "null"]
 
         apply_props = tools["apply_modifier"]["input_schema"]["properties"]
         assert apply_props["object_name"]["type"] == "string"
