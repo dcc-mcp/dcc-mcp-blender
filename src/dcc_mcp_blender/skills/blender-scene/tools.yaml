@@ -4,6 +4,10 @@ tools:
     source_file: scripts/new_scene.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      properties: {}
+      additionalProperties: false
     read_only: false
     destructive: true
     idempotent: false
@@ -52,6 +56,15 @@ tools:
     source_file: scripts/open_scene.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      required: [filepath]
+      properties:
+        filepath:
+          type: string
+          minLength: 1
+          description: Absolute path to the .blend file to open.
+      additionalProperties: false
     read_only: false
     destructive: true
     idempotent: false
