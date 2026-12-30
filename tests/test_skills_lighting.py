@@ -1595,3 +1595,132 @@ class TestSetLightIes:
         from dcc_mcp_blender._image_light_ops import _strength_link_is
 
         assert _strength_link_is(emission, captured) is False
+
+
+class TestLightingToolSchemas:
+    """Ensure all blender-lighting tools declare input_schema matching script signatures."""
+
+    ALL_TOOLS = (
+        "create_light",
+        "set_light_properties",
+        "list_lights",
+        "set_world_background",
+        "set_light_ies",
+        "set_light_linking",
+    )
+
+    CORE_TOOLS = (
+        "create_light",
+        "set_light_properties",
+        "list_lights",
+        "set_world_background",
+    )
+
+    @staticmethod
+    def _load_tools_by_name():
+        from pathlib import Path
+
+        import yaml
+
+        tools_path = (
+            Path(__file__).resolve().parents[1]
+            / "src"
+            / "dcc_mcp_blender"
+            / "skills"
+            / "blender-lighting"
+            / "tools.yaml"
+        )
+        data = yaml.safe_load(tools_path.read_text(encoding="utf-8"))
+        return {entry["name"]: entry for entry in data["tools"]}
+
+    @staticmethod
+    def _script_signature(tool_name: str):
+        import ast
+        from pathlib import Path
+
+        script_path = (
+            Path(__file__).resolve().parents[1]
+            / "src"
+            / "dcc_mcp_blender"
+            / "skills"
+            / "blender-lighting"
+            / "scripts"
+            / f"{tool_name}.py"
+        )
+        tree = ast.parse(script_path.read_text(encoding="utf-8"), filename=str(script_path))
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name == tool_name:
+                args = [arg.arg for arg in node.args.args]
+                num_defaults = len(node.args.defaults)
+                required = args[: len(args) - num_defaults] if num_defaults else list(args)
+                return set(args), set(required)
+        raise AssertionError(f"Function {tool_name} not found in {script_path}")
+
+    def test_all_tools_declare_non_empty_input_schema(self):
+        tools = self._load_tools_by_name()
+
+        assert set(self.ALL_TOOLS) == set(tools.keys())
+        for tool_name in self.ALL_TOOLS:
+            schema = tools[tool_name].get("input_schema")
+            assert isinstance(schema, dict) and schema, f"{tool_name} missing non-empty input_schema"
+            assert schema["type"] == "object"
+            assert schema["additionalProperties"] is False
+            assert isinstance(schema.get("properties"), dict)
+
+    def test_core_tools_match_script_signatures(self):
+        tools = self._load_tools_by_name()
+
+        for tool_name in self.CORE_TOOLS:
+            schema = tools[tool_name]["input_schema"]
+            expected_params, expected_required = self._script_signature(tool_name)
+            schema_props = set(schema.get("properties", {}).keys())
+            assert schema_props == expected_params, (
+                f"{tool_name} input_schema.properties {schema_props} != script params {expected_params}"
+            )
+
+            schema_required = set(schema.get("required", []))
+            assert schema_required == expected_required, (
+                f"{tool_name} input_schema.required {schema_required} != script required {expected_required}"
+            )
+
+    def test_core_tool_schema_types_and_defaults(self):
+        tools = self._load_tools_by_name()
+
+        create_props = tools["create_light"]["input_schema"]["properties"]
+        assert create_props["light_type"]["type"] == "string"
+        assert create_props["light_type"]["enum"] == ["POINT", "SUN", "AREA", "SPOT"]
+        assert create_props["light_type"]["default"] == "POINT"
+        assert create_props["name"]["type"] == "string"
+        assert create_props["name"]["minLength"] == 1
+        assert create_props["location"] == {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {"type": "number"},
+            "description": "[x, y, z] position. Defaults to [0, 0, 3].",
+        }
+        assert create_props["energy"]["type"] == "number"
+        assert create_props["energy"]["default"] == 1000.0
+        assert create_props["color"]["type"] == "array"
+        assert create_props["color"]["minItems"] == 3
+        assert create_props["color"]["maxItems"] == 4
+        assert create_props["color"]["items"] == {"type": "number"}
+
+        set_props = tools["set_light_properties"]["input_schema"]["properties"]
+        assert set_props["name"]["type"] == "string"
+        assert set_props["name"]["minLength"] == 1
+        assert set_props["energy"]["type"] == "number"
+        assert set_props["color"]["type"] == "array"
+        assert set_props["color"]["minItems"] == 3
+        assert set_props["color"]["maxItems"] == 4
+        assert set_props["color"]["items"] == {"type": "number"}
+        assert set_props["radius"]["type"] == "number"
+
+        assert tools["list_lights"]["input_schema"]["properties"] == {}
+
+        world_props = tools["set_world_background"]["input_schema"]["properties"]
+        assert world_props["color"]["type"] == "array"
+        assert world_props["color"]["minItems"] == 3
+        assert world_props["color"]["maxItems"] == 4
+        assert world_props["color"]["items"] == {"type": "number"}
+        assert world_props["strength"]["type"] == "number"

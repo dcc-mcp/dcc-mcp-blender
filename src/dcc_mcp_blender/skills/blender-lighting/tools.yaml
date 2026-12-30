@@ -4,6 +4,37 @@ tools:
     source_file: scripts/create_light.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        light_type:
+          type: string
+          enum: [POINT, SUN, AREA, SPOT]
+          default: POINT
+          description: "Type of light: POINT, SUN, AREA, or SPOT."
+        name:
+          type: string
+          minLength: 1
+          description: Optional name for the light object.
+        location:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: number
+          description: "[x, y, z] position. Defaults to [0, 0, 3]."
+        energy:
+          type: number
+          default: 1000.0
+          description: Light energy/intensity in watts.
+        color:
+          type: array
+          minItems: 3
+          maxItems: 4
+          items:
+            type: number
+          description: "[R, G, B] light color (0.0 to 1.0). Defaults to white."
     read_only: false
     destructive: false
     idempotent: false
@@ -12,6 +43,28 @@ tools:
     source_file: scripts/set_light_properties.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Name of the light object.
+        energy:
+          type: number
+          description: Light energy in watts.
+        color:
+          type: array
+          minItems: 3
+          maxItems: 4
+          items:
+            type: number
+          description: "[R, G, B] color values (0.0 to 1.0)."
+        radius:
+          type: number
+          description: Light radius/size (for POINT and SPOT lights).
     read_only: false
     destructive: false
     idempotent: true
@@ -20,6 +73,10 @@ tools:
     source_file: scripts/list_lights.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      properties: {}
     read_only: true
     destructive: false
     idempotent: true
@@ -28,6 +85,21 @@ tools:
     source_file: scripts/set_world_background.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [color]
+      properties:
+        color:
+          type: array
+          minItems: 3
+          maxItems: 4
+          items:
+            type: number
+          description: RGB or RGBA values in the 0-1 range.
+        strength:
+          type: number
+          description: Optional world shader strength when nodes are available.
     read_only: false
     destructive: false
     idempotent: true
