@@ -166,7 +166,7 @@ def render_scene(
         extra["receipt_dir"] = str(receipt_path)
 
     # Check Blender operator return value so cancelled renders are not reported as completed.
-    if render_result is not None and not isinstance(render_result, bool) and "FINISHED" not in render_result:
+    if isinstance(render_result, (set, frozenset, list, tuple)) and "FINISHED" not in render_result:
         if receipt_path is not None and receipt_mod is not None and request_sha is not None:
             try:
                 receipt_mod.write_worker_status(
