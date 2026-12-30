@@ -14,6 +14,8 @@ from typing import Any
 
 from dcc_mcp_core.skills_helper import skill_error, skill_exception, skill_success
 
+from dcc_mcp_blender._postcondition import apply_readback
+
 _MAX_COORD = 1_000_000.0
 _MAX_NAME = 63
 _MAX_SPLINES = 256
@@ -637,13 +639,18 @@ def create_curve(bpy: Any, kwargs: dict) -> dict:
         obj = bpy.data.objects.new(name, data)
         bpy.context.scene.collection.objects.link(obj)
         _check_selection_unchanged(bpy, before)
-        return skill_success(
+        envelope = skill_success(
             f"Created curve {name}.",
-            verified=True,
-            postcondition={"method": "native_curve_readback"},
             object=_object_summary(obj, bpy),
             curve=_curve_summary(data),
             unsupported_properties=unsupported,
+        )
+        return apply_readback(
+            envelope,
+            "native_curve_readback",
+            read=lambda: name in bpy.data.objects and obj.data is data and data.dimensions == dimensions,
+            expected=True,
+            description=f"curve object {name} linked with matching dimensions",
         )
     except Exception as exc:
         _owned_object_from_data(bpy, data, bpy.data.curves, name)
@@ -749,13 +756,18 @@ def edit_curve_splines(bpy: Any, kwargs: dict) -> dict:
         for spline, spec in zip(data.splines, specs):
             _verify_spline(spline, spec)
         _check_selection_unchanged(bpy, before)
-        return skill_success(
+        envelope = skill_success(
             f"Replaced splines on curve {name}.",
-            verified=True,
-            postcondition={"method": "native_spline_readback"},
             object=_object_summary(obj, bpy),
             curve=_curve_summary(data),
             unsupported_properties=unsupported,
+        )
+        return apply_readback(
+            envelope,
+            "native_spline_readback",
+            read=lambda: len(data.splines),
+            expected=len(specs),
+            description=f"spline count on curve {name} matches request",
         )
     except Exception as exc:
         restore(splines_mutated)
@@ -785,13 +797,18 @@ def set_curve_properties(bpy: Any, kwargs: dict) -> dict:
                 elif actual_name != expected_name:
                     raise RuntimeError(f"Curve property {key} readback mismatch.")
         _check_selection_unchanged(bpy, before)
-        return skill_success(
+        envelope = skill_success(
             f"Updated curve properties on {name}.",
-            verified=True,
-            postcondition={"method": "native_property_readback"},
             object=_object_summary(obj, bpy),
             curve=_curve_summary(data, include_points=False),
             unsupported_properties=unsupported,
+        )
+        return apply_readback(
+            envelope,
+            "native_property_readback",
+            read=lambda: name in bpy.data.objects and obj.data is data,
+            expected=True,
+            description=f"curve properties read back on {name}",
         )
     except Exception as exc:
         for key, value in previous.items():
@@ -864,12 +881,17 @@ def create_text_data(bpy: Any, kwargs: dict) -> dict:
         obj = bpy.data.objects.new(name, data)
         bpy.context.scene.collection.objects.link(obj)
         _check_selection_unchanged(bpy, before)
-        return skill_success(
+        envelope = skill_success(
             f"Created text object {name}.",
-            verified=True,
-            postcondition={"method": "native_readback"},
             object=_object_summary(obj, bpy),
             text=_text_summary(data, font),
+        )
+        return apply_readback(
+            envelope,
+            "native_readback",
+            read=lambda: name in bpy.data.objects and obj.data is data and obj.type == "FONT",
+            expected=True,
+            description=f"text object {name} created and linked",
         )
     except Exception as exc:
         _owned_object_from_data(bpy, data, bpy.data.curves, name)
@@ -890,12 +912,17 @@ def set_text_properties(bpy: Any, kwargs: dict) -> dict:
             setattr(data, key, value)
         _text_readback(data, changes)
         _check_selection_unchanged(bpy, before)
-        return skill_success(
+        envelope = skill_success(
             f"Updated text object {name}.",
-            verified=True,
-            postcondition={"method": "native_readback"},
             object=_object_summary(obj, bpy),
             text=_text_summary(data, data.font),
+        )
+        return apply_readback(
+            envelope,
+            "native_readback",
+            read=lambda: name in bpy.data.objects and obj.data is data and obj.type == "FONT",
+            expected=True,
+            description=f"text properties read back on {name}",
         )
     except Exception as exc:
         for key, value in previous.items():
@@ -1013,12 +1040,17 @@ def create_metaball(bpy: Any, kwargs: dict) -> dict:
         obj = bpy.data.objects.new(name, data)
         bpy.context.scene.collection.objects.link(obj)
         _check_selection_unchanged(bpy, before)
-        return skill_success(
+        envelope = skill_success(
             f"Created metaball object {name}.",
-            verified=True,
-            postcondition={"method": "native_readback"},
             object=_object_summary(obj, bpy),
             metaball=_metaball_summary(data),
+        )
+        return apply_readback(
+            envelope,
+            "native_readback",
+            read=lambda: name in bpy.data.objects and obj.data is data and len(data.elements) == len(specs),
+            expected=True,
+            description=f"metaball object {name} created with expected element count",
         )
     except Exception as exc:
         _owned_object_from_data(bpy, data, bpy.data.metaballs, name)
@@ -1058,12 +1090,17 @@ def edit_metaball_elements(bpy: Any, kwargs: dict) -> dict:
             _apply_element(data.elements.new(type=spec["type"]), spec)
         _verify_elements(data, specs)
         _check_selection_unchanged(bpy, before)
-        return skill_success(
+        envelope = skill_success(
             f"Replaced elements on metaball {name}.",
-            verified=True,
-            postcondition={"method": "native_element_readback"},
             object=_object_summary(obj, bpy),
             metaball=_metaball_summary(data),
+        )
+        return apply_readback(
+            envelope,
+            "native_element_readback",
+            read=lambda: len(data.elements),
+            expected=len(specs),
+            description=f"element count on metaball {name} matches request",
         )
     except Exception as exc:
         restore()
@@ -1089,12 +1126,17 @@ def set_metaball_properties(bpy: Any, kwargs: dict) -> dict:
             if isinstance(value, str) and actual != value:
                 raise RuntimeError(f"Metaball property {key} readback mismatch.")
         _check_selection_unchanged(bpy, before)
-        return skill_success(
+        envelope = skill_success(
             f"Updated metaball properties on {name}.",
-            verified=True,
-            postcondition={"method": "native_readback"},
             object=_object_summary(obj, bpy),
             metaball=_metaball_summary(data, include_elements=False),
+        )
+        return apply_readback(
+            envelope,
+            "native_readback",
+            read=lambda: name in bpy.data.objects and obj.data is data and obj.type == "META",
+            expected=True,
+            description=f"metaball properties read back on {name}",
         )
     except Exception as exc:
         for key, value in previous.items():
@@ -1208,13 +1250,18 @@ def create_volume(bpy: Any, kwargs: dict) -> dict:
         obj = bpy.data.objects.new(name, data)
         bpy.context.scene.collection.objects.link(obj)
         _check_selection_unchanged(bpy, before)
-        return skill_success(
+        envelope = skill_success(
             f"Created volume object {name}.",
-            verified=True,
-            postcondition={"method": "native_readback"},
             object=_object_summary(obj, bpy),
             volume=_volume_summary(data),
             unsupported_properties=unsupported,
+        )
+        return apply_readback(
+            envelope,
+            "native_readback",
+            read=lambda: name in bpy.data.objects and obj.data is data and obj.type == "VOLUME",
+            expected=True,
+            description=f"volume object {name} created and linked",
         )
     except Exception as exc:
         _owned_object_from_data(bpy, data, bpy.data.volumes, name)
@@ -1237,13 +1284,18 @@ def set_volume_properties(bpy: Any, kwargs: dict) -> dict:
         unsupported = _apply_volume_changes(data, changes)
         _verify_volume_changes(data, changes, unsupported)
         _check_selection_unchanged(bpy, before)
-        return skill_success(
+        envelope = skill_success(
             f"Updated volume object {name}.",
-            verified=True,
-            postcondition={"method": "native_readback"},
             object=_object_summary(obj, bpy),
             volume=_volume_summary(data),
             unsupported_properties=unsupported,
+        )
+        return apply_readback(
+            envelope,
+            "native_readback",
+            read=lambda: name in bpy.data.objects and obj.data is data and obj.type == "VOLUME",
+            expected=True,
+            description=f"volume properties read back on {name}",
         )
     except Exception as exc:
         # Resolve data.display and data.render fresh on rollback; Blender returns
@@ -1277,13 +1329,18 @@ def relink_volume(bpy: Any, kwargs: dict) -> dict:
         elif bool(data.grids.is_loaded) and getattr(data.grids, "error_message", ""):
             raise RuntimeError(f"OpenVDB grid load error: {data.grids.error_message}")
         _check_selection_unchanged(bpy, before)
-        return skill_success(
+        envelope = skill_success(
             f"Relinked volume {name} to a new filepath.",
-            verified=True,
-            postcondition={"method": "native_filepath_readback"},
             previous_filepath=previous,
             object=_object_summary(obj, bpy),
             volume=_volume_summary(data),
+        )
+        return apply_readback(
+            envelope,
+            "native_filepath_readback",
+            read=lambda: data.filepath,
+            expected=filepath,
+            description=f"volume {name} filepath matches target",
         )
     except Exception as exc:
         data.filepath = previous
@@ -1315,8 +1372,6 @@ def inspect_typed_data(bpy: Any, kwargs: dict) -> dict:
         summary["volume"] = volume
     return skill_success(
         f"Inspected {obj.type.lower()} object {name}.",
-        verified=True,
-        postcondition={"method": "native_readback"},
         **summary,
     )
 
@@ -1458,10 +1513,8 @@ def convert_typed_data(bpy: Any, kwargs: dict) -> dict:
             geometry=mesh_summary,
             restore_error=str(exc),
         )
-    return skill_success(
+    envelope = skill_success(
         f"Converted {name} from {source_type} to {target}.",
-        verified=True,
-        postcondition={"method": "native_type_readback"},
         name=name,
         previous_type=source_type,
         previous_data_name=source_data_name,
@@ -1469,4 +1522,11 @@ def convert_typed_data(bpy: Any, kwargs: dict) -> dict:
         converted=converted.type,
         target_type=target,
         geometry=mesh_summary,
+    )
+    return apply_readback(
+        envelope,
+        "native_type_readback",
+        read=lambda: converted.type,
+        expected=target,
+        description=f"converted object {name} has type {target}",
     )

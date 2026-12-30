@@ -9,6 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 import yaml
+from dcc_mcp_core.runtime.postcondition import POSTCONDITION_SCHEMA_VERSION, UNVERIFIED_FAIL
 from jsonschema import Draft7Validator
 
 from tests.conftest import SKILLS_ROOT, load_and_call
@@ -90,7 +91,11 @@ def test_new_explicit_save_requires_finished_and_file_readback(tmp_path):
     assert result["success"], result
     assert Path(result["context"]["filepath"]).samefile(path)
     assert result["context"]["file_size_bytes"] == path.stat().st_size
+    assert result["postcondition"]["schema_version"] == POSTCONDITION_SCHEMA_VERSION
     assert result["postcondition"]["verified"] is True
+    assert result["postcondition"]["method"] == "finished_operator_matching_scene_path_nonempty_file"
+    assert result["postcondition"]["policy"] == UNVERIFIED_FAIL
+    assert result["postcondition"]["checks"][0]["verified"] is True
     bpy.ops.wm.save_as_mainfile.assert_called_once_with(filepath=str(path))
     bpy.ops.wm.save_mainfile.assert_not_called()
 
@@ -104,7 +109,11 @@ def test_current_file_save_reports_verified_actual_file(tmp_path):
     assert result["success"], result
     assert result["context"]["filepath"] == str(path)
     assert path.read_bytes() == b"BLENDER-updated-fixture"
+    assert result["postcondition"]["schema_version"] == POSTCONDITION_SCHEMA_VERSION
     assert result["postcondition"]["verified"] is True
+    assert result["postcondition"]["method"] == "finished_operator_matching_scene_path_nonempty_file"
+    assert result["postcondition"]["policy"] == UNVERIFIED_FAIL
+    assert result["postcondition"]["checks"][0]["verified"] is True
     bpy.ops.wm.save_mainfile.assert_called_once_with()
     bpy.ops.wm.save_as_mainfile.assert_not_called()
 
