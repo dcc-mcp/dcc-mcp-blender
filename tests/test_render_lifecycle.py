@@ -427,26 +427,57 @@ def test_render_scene_schema_and_edge_cases(tmp_path, monkeypatch):
     assert cancel_raw["status"] == "cancelled"
     assert cancel_raw["output_verified"] is False
 
-    # 3. Completed render whose receipt write fails must NOT overwrite with failed or publish task.failed.
+    # 2b. Extension alias & replacement handling avoids .jpeg.jpg / .png.jpg.
+    jpg_scene = SimpleNamespace(render=SimpleNamespace(filepath="", use_file_extension=True, file_extension=".jpg"))
+    assert mod._resolve_artifact_path(fake_bpy, jpg_scene, str(tmp_path / "shot.jpeg")) == str(tmp_path / "shot.jpeg")
+    assert mod._resolve_artifact_path(fake_bpy, jpg_scene, str(tmp_path / "shot.png")) == str(tmp_path / "shot.jpg")
+    tif_scene = SimpleNamespace(render=SimpleNamespace(filepath="", use_file_extension=True, file_extension=".tif"))
+    assert mod._resolve_artifact_path(fake_bpy, tif_scene, str(tmp_path / "shot.tiff")) == str(tmp_path / "shot.tiff")
+
+    # 2c. Unchanged pre-existing file after FINISHED render must report output_verified=False.
+    fake_bpy.ops.render.render = lambda write_still=True: {"FINISHED"}
+    stale_check_dir = tmp_path / "stale_check"
+    stale_res = mod.render_scene(
+        output_path="//existing",
+        write_still=True,
+        operation_id="op-stale-file",
+        receipt_dir=str(stale_check_dir),
+        lifecycle_binder=binder,
+    )
+    assert stale_res["success"] is True
+    assert stale_res["context"]["output_verified"] is False
+    stale_raw = receipt_mod.read_worker_status(stale_check_dir.resolve(), "op-stale-file", "render_probe")
+    assert stale_raw["status"] == "completed"
+    assert stale_raw["output_verified"] is False
+
+    # 3. Completed render whose terminal receipt write fails leaves running receipt (never stale completed/failed).
     fake_bpy.ops.render.render = lambda write_still=True: {"FINISHED"}
     bus_failed = []
     bus = dcc_mcp_core.EventBus()
     bus.subscribe("task.failed", lambda **kw: bus_failed.append(kw))
     fail_bus_binder = rl.RenderLifecycleBinder(rl.LifecycleCapability.authoritative("blender-inst-1"), event_bus=bus)
-    monkeypatch.setattr(
-        receipt_mod, "write_worker_status", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("disk full"))
-    )
+    real_write = receipt_mod.write_worker_status
+
+    def _fail_terminal_write(directory, payload):
+        if payload.get("status") == "running":
+            return real_write(directory, payload)
+        raise OSError("disk full")
+
+    write_err_dir = tmp_path / "write_err"
+    monkeypatch.setattr(receipt_mod, "write_worker_status", _fail_terminal_write)
     write_fail_res = mod.render_scene(
         output_path="//existing",
         write_still=True,
         operation_id="op-write-err",
-        receipt_dir=str(tmp_path / "write_err"),
+        receipt_dir=str(write_err_dir),
         lifecycle_binder=fail_bus_binder,
     )
     assert write_fail_res["success"] is False
     assert "receipt_write_error" in write_fail_res["context"]
     assert write_fail_res["context"]["output_path"] == str(stale_png)
     assert bus_failed == []
+    left_raw = receipt_mod.read_worker_status(write_err_dir.resolve(), "op-write-err", "render_probe")
+    assert left_raw["status"] == "running"
 
     # 4. Failed render with no binder and no explicit operation_id still matches request.json job_id.
     monkeypatch.undo()

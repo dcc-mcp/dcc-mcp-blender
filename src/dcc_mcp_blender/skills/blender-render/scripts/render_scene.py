@@ -30,17 +30,59 @@ def _resolve_scene_epoch(binder: Any) -> int:
     return int(binder.metrics().get("current_scene_epoch", 0))
 
 
+_EXT_ALIASES = {
+    ".jpg": (".jpg", ".jpeg"),
+    ".jpeg": (".jpg", ".jpeg"),
+    ".tif": (".tif", ".tiff"),
+    ".tiff": (".tif", ".tiff"),
+}
+
+
 def _resolve_artifact_path(bpy: Any, scene: Any, raw_path: str) -> str:
-    """Resolve Blender ``//`` relative output paths and automatic file extensions."""
+    """Resolve Blender ``//`` relative output paths and automatic file extensions for still renders."""
+    render_cfg = getattr(scene, "render", None)
     path_mod = getattr(bpy, "path", None)
     abspath = getattr(path_mod, "abspath", None) if path_mod is not None else None
     resolved = str(abspath(raw_path)) if callable(abspath) else str(raw_path)
-    render_cfg = getattr(scene, "render", None)
     use_ext = bool(getattr(render_cfg, "use_file_extension", False))
     ext = getattr(render_cfg, "file_extension", "")
-    if use_ext and isinstance(ext, str) and ext and not resolved.lower().endswith(ext.lower()):
-        resolved = resolved + ext
+    if use_ext and isinstance(ext, str) and ext:
+        low_resolved = resolved.lower()
+        low_ext = ext.lower()
+        accepted = _EXT_ALIASES.get(low_ext, (low_ext,))
+        if not any(low_resolved.endswith(suffix) for suffix in accepted):
+            stem_path = Path(resolved)
+            known_exts = {
+                ".png",
+                ".jpg",
+                ".jpeg",
+                ".tif",
+                ".tiff",
+                ".exr",
+                ".bmp",
+                ".tga",
+                ".hdr",
+                ".webp",
+                ".cin",
+                ".dpx",
+            }
+            if stem_path.suffix.lower() in known_exts:
+                resolved = str(stem_path.with_suffix(ext))
+            else:
+                resolved = resolved + ext
     return resolved
+
+
+def _file_identity(path: str) -> Optional[tuple]:
+    """Return ``(dev, ino, mtime_ns, size)`` for an existing file, else ``None``."""
+    try:
+        file_path = Path(path)
+        if not file_path.is_file():
+            return None
+        st = file_path.stat()
+        return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
 
 
 def _clear_active_identity(binder: Any, op: Any) -> None:
@@ -81,6 +123,7 @@ def render_scene(
     receipt_path = Path(receipt_dir).expanduser().resolve() if receipt_dir else None
     resolved_op_id = operation_id or uuid.uuid4().hex
     request_sha: Optional[str] = None
+    pre_render_identity: Optional[tuple] = None
     op = None
     receipt_mod = None
     try:
@@ -109,6 +152,24 @@ def render_scene(
                     encoding="utf-8",
                 )
                 request_sha = receipt_mod.file_hash(req_file)
+                # Write a fresh running receipt before rendering so stale completed receipts cannot survive.
+                try:
+                    receipt_mod.write_worker_status(
+                        receipt_path,
+                        {
+                            "job_id": resolved_op_id,
+                            "kind": "render_probe",
+                            "status": "running",
+                            "request_sha256": request_sha,
+                        },
+                    )
+                except Exception as receipt_exc:
+                    return skill_error(
+                        "Could not initialize render receipt",
+                        str(receipt_exc),
+                        receipt_dir=str(receipt_path),
+                        operation_id=resolved_op_id,
+                    )
             else:
                 import hashlib
 
@@ -131,6 +192,8 @@ def render_scene(
                 )
                 binder.bind_render_events(op)
 
+        if write_still:
+            pre_render_identity = _file_identity(_resolve_artifact_path(bpy, scene, str(scene.render.filepath)))
         render_result = bpy.ops.render.render(write_still=write_still)
     except ImportError:
         return skill_error("Blender not available", "bpy could not be imported")
@@ -190,7 +253,10 @@ def render_scene(
         )
 
     artifact_path = _resolve_artifact_path(bpy, scene, str(scene.render.filepath))
-    output_verified = (not write_still) or (Path(artifact_path).is_file() and Path(artifact_path).stat().st_size > 0)
+    artifact_identity = _file_identity(artifact_path)
+    output_verified = (not write_still) or (
+        artifact_identity is not None and artifact_identity != pre_render_identity and artifact_identity[3] > 0
+    )
     if receipt_path is not None and receipt_mod is not None and request_sha is not None:
         try:
             receipt_mod.write_worker_status(
