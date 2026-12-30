@@ -282,13 +282,16 @@ def render_scene(
                 **extra,
             )
 
-    if op is not None:
-        extra["output_verified"] = output_verified
+    extra["output_verified"] = output_verified
+    if write_still and not output_verified:
+        prompt = "Render finished, but the output file was not written or changed. Check the output path and the render receipt."
+    else:
+        prompt = "Render complete. The image has been saved to the output path."
     return skill_success(
         "Scene rendered",
         output_path=artifact_path,
         write_still=write_still,
-        prompt="Render complete. The image has been saved to the output path.",
+        prompt=prompt,
         **extra,
     )
 

@@ -446,6 +446,7 @@ def test_render_scene_schema_and_edge_cases(tmp_path, monkeypatch):
     )
     assert stale_res["success"] is True
     assert stale_res["context"]["output_verified"] is False
+    assert "not written or changed" in stale_res["prompt"]
     stale_raw = receipt_mod.read_worker_status(stale_check_dir.resolve(), "op-stale-file", "render_probe")
     assert stale_raw["status"] == "completed"
     assert stale_raw["output_verified"] is False
