@@ -353,10 +353,17 @@ class ScopedLifecycleSubscription:
     def try_recv(self) -> Optional[Dict[str, Any]]:
         if not self.is_active:
             return None
+        high_water = self._binder._high_water_for(self.identity)
         with self._lock:
-            if self._paused or not self._queue:
+            if self._paused:
                 return None
-            return self._queue.popleft()
+            while self._queue:
+                event = self._queue.popleft()
+                event_epoch = event.get("scene_epoch")
+                if isinstance(event_epoch, int) and event_epoch < high_water:
+                    continue
+                return event
+            return None
 
     def reconcile_with(
         self,
@@ -365,7 +372,7 @@ class ScopedLifecycleSubscription:
         if not self.is_active:
             return {"outcome": "indeterminate", "reason": "subscription_revoked"}
         receipt = read_receipt(self.identity)
-        return self._binder.reconcile(self.identity, receipt)
+        return self._binder.reconcile(self.identity, receipt, subscription_id=self.id)
 
     def revoke(self) -> None:
         if self._revoked:
@@ -401,6 +408,7 @@ class RenderLifecycleBinder:
         self._lock = threading.Lock()
         self._subscriptions: Dict[str, ScopedLifecycleSubscription] = {}
         self._applied_terminals: Set[OperationIdentity] = set()
+        self._subscription_applied_terminals: Dict[str, Set[OperationIdentity]] = {}
         self._high_water_epochs: Dict[Tuple[str, str], int] = {}
         self._current_scene_epoch = 0
         self._installed_handles: List[Callable] = []
@@ -536,6 +544,8 @@ class RenderLifecycleBinder:
         self,
         expected: OperationIdentity,
         receipt: Optional[AuthoritativeReceipt],
+        *,
+        subscription_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Reconcile an operation against its authoritative receipt."""
         with self._lock:
@@ -569,11 +579,18 @@ class RenderLifecycleBinder:
                 return {"outcome": "indeterminate", "reason": "running_without_observed_process"}
 
             if receipt.status in _TERMINAL_STATES:
+                if receipt.status == "completed" and not receipt.output_verified:
+                    self._indeterminate_count += 1
+                    return {"outcome": "indeterminate", "reason": "output_unverified"}
                 self._high_water_epochs[op_key] = max(expected.scene_epoch, high_water)
-                if expected in self._applied_terminals:
+                if subscription_id is not None:
+                    applied = self._subscription_applied_terminals.setdefault(subscription_id, set())
+                else:
+                    applied = self._applied_terminals
+                if expected in applied:
                     self._duplicates_ignored += 1
                     return {"outcome": "duplicate_ignored"}
-                self._applied_terminals.add(expected)
+                applied.add(expected)
                 return {
                     "outcome": "terminal",
                     "state": receipt.status,
@@ -583,13 +600,26 @@ class RenderLifecycleBinder:
         return self._indeterminate("unknown_receipt_status")
 
     def revoke_subscription(self, subscription_id: str) -> bool:
+        handles_to_remove: List[Callable] = []
         with self._lock:
-            return self._subscriptions.pop(subscription_id, None) is not None
+            removed = self._subscriptions.pop(subscription_id, None) is not None
+            self._subscription_applied_terminals.pop(subscription_id, None)
+            if removed and not self._subscriptions:
+                handles_to_remove = list(self._installed_handles)
+                self._installed_handles = []
+                self._active_identity = None
+        if handles_to_remove:
+            try:
+                self._event_remover(handles_to_remove)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("render_lifecycle: event remover raised on revoke: %s", exc)
+        return removed
 
     def stop(self) -> None:
         """Revoke all subscriptions and remove only adapter-owned callbacks."""
         with self._lock:
             self._subscriptions.clear()
+            self._subscription_applied_terminals.clear()
             handles = list(self._installed_handles)
             self._installed_handles = []
             self._active_identity = None
@@ -626,6 +656,11 @@ class RenderLifecycleBinder:
 
     # ── Internals ───────────────────────────────────────────────────────
 
+    def _high_water_for(self, identity: OperationIdentity) -> int:
+        op_key = (identity.instance_id, identity.operation_id)
+        with self._lock:
+            return max(self._current_scene_epoch, self._high_water_epochs.get(op_key, 0))
+
     def _on_scene_load_epoch(self, new_epoch: int) -> None:
         self.advance_all_scene_epochs(new_epoch)
 
@@ -647,6 +682,10 @@ class RenderLifecycleBinder:
         if not event_type:
             return
         self.publish_lifecycle(identity, event_type, {"detail": handler_name})
+        if handler_name in ("render_complete", "render_cancel"):
+            with self._lock:
+                if self._active_identity == identity:
+                    self._active_identity = None
 
 
 def install_render_lifecycle(
@@ -655,7 +694,15 @@ def install_render_lifecycle(
     resource_binder: Any = None,
     instance_id: Optional[str] = None,
 ) -> Optional[RenderLifecycleBinder]:
-    """Attach a :class:`RenderLifecycleBinder` to *server*'s Core ``event_bus`` boundary."""
+    """Attach a :class:`RenderLifecycleBinder` to *server*'s Core ``event_bus`` boundary.
+
+    Returns ``None`` if no real registered ``instance_id`` is available so the
+    adapter never silently degrades to a shared literal scope.
+    """
+    resolved_instance = instance_id if instance_id is not None else getattr(server, "instance_id", None)
+    if not isinstance(resolved_instance, str) or not resolved_instance.strip():
+        logger.debug("render_lifecycle: skipped attach because server instance_id is unavailable")
+        return None
     inner = getattr(server, "_server", None)
     event_bus = None
     if inner is not None:
@@ -665,9 +712,8 @@ def install_render_lifecycle(
                 event_bus = eb_getter()
             except Exception as exc:  # noqa: BLE001
                 logger.debug("render_lifecycle: event_bus() unavailable: %s", exc)
-    resolved_instance = instance_id or getattr(server, "instance_id", None) or "blender"
     return RenderLifecycleBinder(
-        LifecycleCapability.authoritative(str(resolved_instance)),
+        LifecycleCapability.authoritative(resolved_instance.strip()),
         event_bus=event_bus,
         resource_binder=resource_binder,
     )

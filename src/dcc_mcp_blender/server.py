@@ -464,6 +464,8 @@ class BlenderMcpServer(DccServerBase):
                     start_fn()
             # Never advertise a GUI server before its native timer is installed.
             super().start(install_atexit_hook=install_atexit_hook)
+            # Attach/sync render lifecycle only after super().start() assigns the real instance_id.
+            self._attach_render_lifecycle()
             # Report scene / version / display_name once the server is up so the
             # gateway shows a human-readable label instead of a bare UUID.
             self.refresh_gateway_metadata()
@@ -526,7 +528,6 @@ class BlenderMcpServer(DccServerBase):
         self._register_capability_manifest_tool()
         self._attach_project_tools()
         self._attach_resources()
-        self._attach_render_lifecycle()
         return self
 
     def _register_metadata_driven_tools(
@@ -637,9 +638,18 @@ class BlenderMcpServer(DccServerBase):
         try:
             from . import _render_lifecycle  # noqa: PLC0415
 
+            instance_id = getattr(self, "instance_id", None)
+            if not isinstance(instance_id, str) or not instance_id.strip():
+                return
+            current = self._render_lifecycle
+            if current is not None and current.capability.instance_id == instance_id.strip():
+                return
+            if current is not None:
+                current.stop()
             self._render_lifecycle = _render_lifecycle.install_render_lifecycle(
                 self,
                 resource_binder=self._resources,
+                instance_id=instance_id.strip(),
             )
         except Exception as exc:  # noqa: BLE001
             logger.debug("[%s] render_lifecycle registration failed: %s", _DCC_NAME, exc)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +13,7 @@ from dcc_mcp_blender import _render_job_ops as job_ops
 from dcc_mcp_blender import _render_lifecycle as rl
 from dcc_mcp_blender import _render_worker_receipt as receipt_mod
 from dcc_mcp_blender import _resources
+from tests.e2e.conftest import load_skill
 
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
@@ -23,7 +23,11 @@ def _setup_minimal_render_scene(tmp_path, name: str, output_png):
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    scene.render.engine = "BLENDER_WORKBENCH"
+    # Use CPU Cycles (no OpenGL/WGL required) matching sibling headless E2E tests.
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 1
+    scene.cycles.use_denoising = False
     scene.render.resolution_x = 32
     scene.render.resolution_y = 32
     scene.render.resolution_percentage = 100
@@ -57,7 +61,7 @@ def _owned_render_counts(handles):
 
 @pytest.mark.e2e
 def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
-    """Real render emits scoped events, reconciles buffer-1 loss, survives reopen, and cleans up."""
+    """Real CPU Cycles render via production render_scene emits scoped events and recovers receipts."""
     import bpy
 
     out_png = tmp_path / "frame_0001.png"
@@ -69,10 +73,6 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
     unrelated = bpy.app.handlers.persistent(lambda *_args: None)
     bpy.app.handlers.render_complete.append(unrelated)
     baseline_totals = {name: len(getattr(bpy.app.handlers, name)) for name in rl.DEFAULT_RENDER_HANDLERS}
-
-    request_path = tmp_path / "request.json"
-    request_path.write_text(json.dumps({"scene": str(scene_a), "output": str(out_png)}), encoding="utf-8")
-    request_sha = receipt_mod.file_hash(request_path)
 
     instance_id = "blender-e2e-1"
     op_id = "render-op-e2e-1"
@@ -92,12 +92,26 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
     assert res_binder.bind(SimpleNamespace(_server=SimpleNamespace(resources=lambda: _NoopResourceHandle()))) is True
     res_handles = res_binder.install_scene_events()
 
-    op = rl.OperationIdentity(instance_id, op_id, request_sha, scene_epoch=res_binder.scene_epoch)
     binder = rl.RenderLifecycleBinder(
         rl.LifecycleCapability.authoritative(instance_id),
         event_bus=bus,
         resource_binder=res_binder,
     )
+
+    render_tool = load_skill("blender-render", "render_scene")
+    receipt_dir = tmp_path / "render_receipt"
+
+    # Compute the deterministic request digest expected from render_scene.
+    import json
+
+    receipt_dir.mkdir()
+    req_file = receipt_dir / "request.json"
+    req_file.write_text(
+        json.dumps({"job_id": op_id, "output_path": str(out_png), "write_still": True}),
+        encoding="utf-8",
+    )
+    expected_sha = receipt_mod.file_hash(req_file)
+    op = rl.OperationIdentity(instance_id, op_id, expected_sha, scene_epoch=res_binder.scene_epoch)
 
     # Unauthorized / cross-instance rejected.
     with pytest.raises(PermissionError):
@@ -109,31 +123,30 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
     slow_sub = binder.authorize_subscription(instance_id, op, authorized=True, buffer_size=1)
     slow_sub.pause()
 
-    handles = binder.bind_render_events(op)
+    handles = []
     try:
+        # Production render_scene binds native callbacks, renders via CPU Cycles,
+        # verifies the output file, and writes request.json + worker-status.json.
+        result = render_tool.main(
+            output_path=str(out_png),
+            write_still=True,
+            operation_id=op_id,
+            receipt_dir=str(receipt_dir),
+            lifecycle_binder=binder,
+        )
+        assert result["success"] is True, result
+        assert result["context"]["request_sha256"] == expected_sha
+        assert result["context"]["output_verified"] is True
+
+        handles = binder.installed_callback_handles()
         assert len(handles) == 5
         assert _owned_render_counts(handles) == dict.fromkeys(rl.DEFAULT_RENDER_HANDLERS, 1)
-
-        # Single actual disposable Blender render.
-        bpy.ops.render.render(write_still=True)
 
         # Independent output readback.
         assert out_png.exists()
         raw_png = out_png.read_bytes()
         assert len(raw_png) > 64
         assert raw_png.startswith(_PNG_MAGIC)
-
-        # Record durable worker-status.json receipt for the real completed render.
-        receipt_mod.write_worker_status(
-            tmp_path,
-            {
-                "job_id": op_id,
-                "kind": "render_probe",
-                "status": "completed",
-                "request_sha256": request_sha,
-                "artifact_path": str(out_png),
-            },
-        )
 
         # Emit one post-complete event while slow_sub is paused so buffer_size=1 genuinely evicts task.completed.
         binder.publish_lifecycle(op, "task.progress", {"detail": "post_complete_eviction"})
@@ -160,31 +173,28 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
         assert evicted_view["detail"] == "post_complete_eviction"
         assert slow_sub.try_recv() is None
 
-        reconciled = slow_sub.reconcile_with(
-            lambda identity: rl.AuthoritativeReceipt.from_worker_directory(
+        def _read_real_receipt(identity):
+            return rl.AuthoritativeReceipt.from_worker_directory(
                 identity.instance_id,
                 identity.scene_epoch,
-                tmp_path,
+                receipt_dir,
                 identity.operation_id,
                 "render_probe",
                 process_observed=False,
                 output_verified=True,
             )
-        )
-        assert reconciled["outcome"] == "terminal"
-        assert reconciled["state"] == "completed"
-        assert reconciled["receipt"].output_verified is True
-        assert slow_sub.reconcile_with(
-            lambda identity: rl.AuthoritativeReceipt.from_worker_directory(
-                identity.instance_id,
-                identity.scene_epoch,
-                tmp_path,
-                identity.operation_id,
-                "render_probe",
-                process_observed=False,
-                output_verified=True,
-            )
-        ) == {"outcome": "duplicate_ignored"}
+
+        reconciled_slow = slow_sub.reconcile_with(_read_real_receipt)
+        assert reconciled_slow["outcome"] == "terminal"
+        assert reconciled_slow["state"] == "completed"
+        assert reconciled_slow["receipt"].output_verified is True
+        # Replay on the same subscriber is idempotent.
+        assert slow_sub.reconcile_with(_read_real_receipt) == {"outcome": "duplicate_ignored"}
+
+        # A second authorized subscriber independently recovers the same terminal receipt.
+        reconciled_fast = fast_sub.reconcile_with(_read_real_receipt)
+        assert reconciled_fast["outcome"] == "terminal"
+        assert reconciled_fast["state"] == "completed"
 
         # Scene switch (A -> B) and same-path reopen (A -> A): persistent callbacks remain 1 each
         # and load_post automatically advances scene_epoch.
@@ -203,7 +213,7 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
         stale_receipt = rl.AuthoritativeReceipt.from_worker_directory(
             instance_id,
             op.scene_epoch,
-            tmp_path,
+            receipt_dir,
             op_id,
             "render_probe",
             process_observed=False,
@@ -214,25 +224,18 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
             "reason": "stale_scene_epoch",
         }
 
-        # Real Blender render failure (no camera) produces a real failed receipt.
+        # Real Blender render failure via production render_scene (no camera) produces a real failed receipt.
         fail_dir = tmp_path / "fail_job"
-        fail_dir.mkdir()
-        fail_req = fail_dir / "request.json"
-        fail_req.write_text(json.dumps({"scene": str(scene_a), "camera": None}), encoding="utf-8")
-        fail_sha = receipt_mod.file_hash(fail_req)
         bpy.context.scene.camera = None
-        with pytest.raises(RuntimeError) as exc_info:
-            bpy.ops.render.render(write_still=False)
-        receipt_mod.write_worker_status(
-            fail_dir,
-            {
-                "job_id": "render-op-fail",
-                "kind": "render_probe",
-                "status": "failed",
-                "request_sha256": fail_sha,
-                "error": str(exc_info.value).strip(),
-            },
+        fail_result = render_tool.main(
+            output_path=str(tmp_path / "fail.png"),
+            write_still=False,
+            operation_id="render-op-fail",
+            receipt_dir=str(fail_dir),
+            lifecycle_binder=binder,
         )
+        assert fail_result["success"] is False
+        fail_sha = receipt_mod.file_hash(fail_dir / "request.json")
         fail_op = rl.OperationIdentity(instance_id, "render-op-fail", fail_sha, scene_epoch=res_binder.scene_epoch)
         fail_receipt = rl.AuthoritativeReceipt.from_worker_directory(
             instance_id,

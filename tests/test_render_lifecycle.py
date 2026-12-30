@@ -160,11 +160,27 @@ def test_slow_buffer_1_consumer_recovers_from_worker_status_receipt(tmp_path):
     )
     assert replay == {"outcome": "duplicate_ignored"}
 
+    # Second authorized subscriber independently recovers the same terminal receipt.
+    fast_outcome = fast.reconcile_with(
+        lambda identity: rl.AuthoritativeReceipt.from_worker_directory(
+            identity.instance_id,
+            identity.scene_epoch,
+            tmp_path,
+            identity.operation_id,
+            "render_probe",
+            process_observed=False,
+            output_verified=True,
+        )
+    )
+    assert fast_outcome["outcome"] == "terminal"
+    assert fast_outcome["state"] == "completed"
+    assert fast_outcome["receipt"].output_verified is True
+
     metrics = binder.metrics()
     assert metrics["event_bus_attached"] is True
     assert metrics["events_published"] == 4
     assert metrics["events_dropped"] == 3
-    assert metrics["reconciliations"] == 2
+    assert metrics["reconciliations"] == 3
     assert metrics["duplicates_ignored"] == 1
 
 
@@ -196,18 +212,25 @@ def test_progress_only_invalid_missing_stale_and_terminal_failures():
         rl.AuthoritativeReceipt(identity=op, status="running", process_observed=True),
     ) == {"outcome": "in_progress", "state": "running"}
 
+    assert binder.reconcile(
+        op,
+        rl.AuthoritativeReceipt(identity=op, status="completed", process_observed=False, output_verified=False),
+    ) == {"outcome": "indeterminate", "reason": "output_unverified"}
+
     tampered = rl.AuthoritativeReceipt(
         identity=rl.OperationIdentity("blender-inst-1", "mem-job", SHA_B, scene_epoch=1),
         status="completed",
         process_observed=False,
+        output_verified=True,
     )
     assert binder.reconcile(op, tampered) == {
         "outcome": "indeterminate",
         "reason": "request_sha256_mismatch",
     }
 
-    # Same-path reopen advances scene_epoch and rejects BOTH stale events and receipts.
+    # Same-path reopen advances scene_epoch and rejects stale events (including queued ones) and receipts.
     sub = binder.authorize_subscription("blender-inst-1", op, authorized=True)
+    assert binder.publish_lifecycle(op, "task.progress", {"detail": "buffered_before_reopen"}) is not None
     binder.advance_scene_epoch("blender-inst-1", "mem-job", 2)
     assert binder.publish_lifecycle(op, "task.progress", {"detail": "stale"}) is None
     assert sub.try_recv() is None
@@ -280,37 +303,53 @@ def test_persistent_render_handlers_and_owned_cleanup(monkeypatch):
         ("task.completed", "render_complete"),
     ]
 
-    # Stop removes ONLY adapter-owned handlers; unrelated handler stays.
-    binder.stop()
+    # After render_complete, _active_identity is cleared so stray callbacks do not reuse it.
+    handlers_ns.render_pre[0](None)
+    assert sub.try_recv() is None
+
+    # Revoking the last subscription removes ONLY adapter-owned handlers; unrelated handler stays.
+    sub.revoke()
     assert handlers_ns.render_init == []
     assert handlers_ns.render_pre == []
     assert handlers_ns.render_write == []
     assert handlers_ns.render_complete == [unrelated]
     assert handlers_ns.render_cancel == []
     assert binder.active_subscription_count() == 0
+    assert binder.installed_callback_handles() == []
     assert sub.reconcile_with(lambda _: None) == {
         "outcome": "indeterminate",
         "reason": "subscription_revoked",
     }
+
+    # Stop remains safe and idempotent.
+    binder.stop()
 
 
 def test_server_and_resource_binder_integration():
     bus = dcc_mcp_core.EventBus()
     res_binder = _resources.BlenderResourceBinder()
     fake_server = SimpleNamespace(
-        instance_id="blender-srv-1",
+        instance_id=None,
         _server=SimpleNamespace(event_bus=lambda: bus),
         _resources=res_binder,
         _render_lifecycle=None,
     )
 
+    # Before start() assigns a real registered UUID, attach must not fall back to literal "blender".
+    BlenderMcpServer._attach_render_lifecycle(fake_server)  # type: ignore[arg-type]
+    assert fake_server._render_lifecycle is None
+    assert rl.install_render_lifecycle(fake_server, resource_binder=res_binder) is None
+
+    # Once start() sets the real instance_id, attach binds strictly to that UUID.
+    fake_server.instance_id = "blender-srv-real-uuid"
     BlenderMcpServer._attach_render_lifecycle(fake_server)  # type: ignore[arg-type]
     binder = fake_server._render_lifecycle
     assert binder is not None
+    assert binder.capability.instance_id == "blender-srv-real-uuid"
     assert binder.metrics()["event_bus_attached"] is True
 
-    op = rl.OperationIdentity("blender-srv-1", "op-load", SHA_A, scene_epoch=0)
-    sub = binder.authorize_subscription("blender-srv-1", op, authorized=True)
+    op = rl.OperationIdentity("blender-srv-real-uuid", "op-load", SHA_A, scene_epoch=0)
+    sub = binder.authorize_subscription("blender-srv-real-uuid", op, authorized=True)
     published = []
     bus.subscribe("task.started", lambda **kw: published.append(kw))
 
