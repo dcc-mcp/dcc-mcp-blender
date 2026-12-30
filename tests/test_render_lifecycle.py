@@ -366,3 +366,124 @@ def test_server_and_resource_binder_integration():
 
     binder.stop()
     assert binder.active_subscription_count() == 0
+
+
+def test_render_scene_schema_and_edge_cases(tmp_path, monkeypatch):
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    import yaml
+
+    repo_root = Path(__file__).resolve().parents[1]
+    tools_yaml = repo_root / "src/dcc_mcp_blender/skills/blender-render/tools.yaml"
+    data = yaml.safe_load(tools_yaml.read_text(encoding="utf-8"))
+    render_tool = next(t for t in data["tools"] if t["name"] == "render_scene")
+    props = render_tool["input_schema"]["properties"]
+    assert render_tool["input_schema"]["additionalProperties"] is False
+    assert "operation_id" in props and "receipt_dir" in props
+    assert "lifecycle_binder" not in props
+
+    script_path = repo_root / "src/dcc_mcp_blender/skills/blender-render/scripts/render_scene.py"
+    spec = importlib.util.spec_from_file_location("render_scene_under_test", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # 1. _resolve_scene_epoch falls back to binder.metrics()["current_scene_epoch"] when resource_binder is None.
+    binder = _authoritative_binder("blender-inst-1")
+    binder.advance_all_scene_epochs(4)
+    assert mod._resolve_scene_epoch(binder) == 4
+
+    # 2. Cancelled render with pre-existing non-empty file must write status="cancelled", output_verified=False.
+    stale_png = tmp_path / "existing.png"
+    stale_png.write_bytes(b"\x89PNG\r\n\x1a\nstale")
+    fake_scene = SimpleNamespace(
+        render=SimpleNamespace(filepath="//existing", use_file_extension=True, file_extension=".png")
+    )
+    fake_bpy = SimpleNamespace(
+        app=SimpleNamespace(handlers=SimpleNamespace()),
+        context=SimpleNamespace(scene=fake_scene),
+        path=SimpleNamespace(abspath=lambda p: str(tmp_path / p[2:]) if p.startswith("//") else p),
+        ops=SimpleNamespace(render=SimpleNamespace(render=lambda write_still=True: {"CANCELLED"})),
+    )
+    monkeypatch.setitem(sys.modules, "bpy", fake_bpy)
+    monkeypatch.setattr(mod, "_resolve_lifecycle_binder", lambda b: b)
+
+    # Use a relative receipt_dir to verify normalization.
+    rel_receipt_dir = tmp_path / "rel_cancel"
+    monkeypatch.chdir(tmp_path)
+    cancel_res = mod.render_scene(
+        output_path="//existing",
+        write_still=True,
+        operation_id="op-cancel",
+        receipt_dir="rel_cancel",
+        lifecycle_binder=binder,
+    )
+    assert cancel_res["success"] is False
+    assert cancel_res["context"]["output_verified"] is False
+    assert Path(cancel_res["context"]["receipt_dir"]).is_absolute()
+    cancel_raw = receipt_mod.read_worker_status(rel_receipt_dir.resolve(), "op-cancel", "render_probe")
+    assert cancel_raw["status"] == "cancelled"
+    assert cancel_raw["output_verified"] is False
+
+    # 3. Completed render whose receipt write fails must NOT overwrite with failed or publish task.failed.
+    fake_bpy.ops.render.render = lambda write_still=True: {"FINISHED"}
+    bus_failed = []
+    bus = dcc_mcp_core.EventBus()
+    bus.subscribe("task.failed", lambda **kw: bus_failed.append(kw))
+    fail_bus_binder = rl.RenderLifecycleBinder(rl.LifecycleCapability.authoritative("blender-inst-1"), event_bus=bus)
+    monkeypatch.setattr(
+        receipt_mod, "write_worker_status", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("disk full"))
+    )
+    write_fail_res = mod.render_scene(
+        output_path="//existing",
+        write_still=True,
+        operation_id="op-write-err",
+        receipt_dir=str(tmp_path / "write_err"),
+        lifecycle_binder=fail_bus_binder,
+    )
+    assert write_fail_res["success"] is False
+    assert "receipt_write_error" in write_fail_res["context"]
+    assert write_fail_res["context"]["output_path"] == str(stale_png)
+    assert bus_failed == []
+
+    # 4. Failed render with no binder and no explicit operation_id still matches request.json job_id.
+    monkeypatch.undo()
+    monkeypatch.setitem(sys.modules, "bpy", fake_bpy)
+    monkeypatch.setattr(mod, "_resolve_lifecycle_binder", lambda b: None)
+    fake_bpy.ops.render.render = lambda write_still=True: (_ for _ in ()).throw(RuntimeError("boom"))
+    fail_dir = tmp_path / "no_binder_fail"
+    fail_res = mod.render_scene(output_path=str(stale_png), write_still=False, receipt_dir=str(fail_dir))
+    assert fail_res["success"] is False
+    req_data = json.loads((fail_dir / "request.json").read_text(encoding="utf-8"))
+    assert req_data["job_id"]
+    fail_raw = receipt_mod.read_worker_status(fail_dir.resolve(), req_data["job_id"], "render_probe")
+    assert fail_raw["status"] == "failed"
+    assert fail_raw["job_id"] == req_data["job_id"]
+
+
+def test_deferred_attach_resources_reconnects_render_lifecycle():
+    res_binder = _resources.BlenderResourceBinder()
+    binder = _authoritative_binder("blender-srv-deferred")
+    fake_server = SimpleNamespace(
+        instance_id="blender-srv-deferred",
+        _server=SimpleNamespace(event_bus=lambda: dcc_mcp_core.EventBus()),
+        _resources=None,
+        _render_lifecycle=binder,
+        _snapshot_provider_impl=SimpleNamespace(collect=lambda: {}),
+    )
+    # Simulate register_builtins=False startup followed by register_builtin_actions() -> _attach_resources().
+    original_install = _resources.install_resources
+    try:
+        _resources.install_resources = lambda _srv, **_kw: res_binder
+        BlenderMcpServer._attach_resources(fake_server)  # type: ignore[arg-type]
+    finally:
+        _resources.install_resources = original_install
+
+    assert fake_server._resources is res_binder
+    op = rl.OperationIdentity("blender-srv-deferred", "op-def", SHA_A, scene_epoch=0)
+    res_binder._on_scene_event("load_post")
+    assert binder.publish_lifecycle(op, "task.progress", {"detail": "stale"}) is None
+    assert binder.metrics()["stale_events_rejected"] == 1
+    binder.stop()

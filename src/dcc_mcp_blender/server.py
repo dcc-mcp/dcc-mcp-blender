@@ -631,6 +631,10 @@ class BlenderMcpServer(DccServerBase):
                 self,
                 snapshot_provider=self._snapshot_provider_impl.collect,
             )
+            if self._render_lifecycle is not None and self._resources is not None:
+                attach_fn = getattr(self._render_lifecycle, "attach_resource_binder", None)
+                if callable(attach_fn):
+                    attach_fn(self._resources)
         except Exception as exc:  # noqa: BLE001
             logger.debug("[%s] resources registration failed: %s", _DCC_NAME, exc)
 
@@ -643,6 +647,9 @@ class BlenderMcpServer(DccServerBase):
                 return
             current = self._render_lifecycle
             if current is not None and current.capability.instance_id == instance_id.strip():
+                attach_fn = getattr(current, "attach_resource_binder", None)
+                if callable(attach_fn) and self._resources is not None:
+                    attach_fn(self._resources)
                 return
             if current is not None:
                 current.stop()

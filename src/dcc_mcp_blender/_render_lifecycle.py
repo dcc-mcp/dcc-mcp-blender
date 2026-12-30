@@ -530,6 +530,25 @@ class RenderLifecycleBinder:
             if new_epoch > current:
                 self._high_water_epochs[key] = int(new_epoch)
 
+    def attach_resource_binder(self, resource_binder: Any) -> None:
+        """Attach or swap the ``BlenderResourceBinder`` driving ``load_post`` epoch bumps."""
+        with self._lock:
+            old_binder = self._resource_binder
+            if old_binder is resource_binder:
+                return
+            self._resource_binder = resource_binder
+        if old_binder is not None:
+            unregister_fn = getattr(old_binder, "unregister_scene_load_callback", None)
+            if callable(unregister_fn):
+                unregister_fn(self._on_scene_load_epoch)
+        if resource_binder is not None:
+            register_fn = getattr(resource_binder, "register_scene_load_callback", None)
+            if callable(register_fn):
+                register_fn(self._on_scene_load_epoch)
+            initial_epoch = getattr(resource_binder, "scene_epoch", 0)
+            if isinstance(initial_epoch, int) and initial_epoch > 0:
+                self.advance_all_scene_epochs(initial_epoch)
+
     def advance_all_scene_epochs(self, new_epoch: int) -> int:
         """Advance the binder-wide high-water scene epoch after a scene switch or reopen."""
         with self._lock:
