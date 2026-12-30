@@ -373,6 +373,7 @@ class BlenderMcpServer(DccServerBase):
         # surface was disabled by env var or the core call failed.
         self._project_tools: Optional[_project_tools.ProjectToolsIntegration] = None
         self._resources: Optional[_resources.BlenderResourceBinder] = None
+        self._render_lifecycle: Optional[Any] = None
 
         # ── Runtime readiness probe (three-state) ───────────────────────────
         self._readiness_timeout_secs: Optional[int] = _readiness.resolve_readiness_timeout_secs(None)
@@ -463,6 +464,8 @@ class BlenderMcpServer(DccServerBase):
                     start_fn()
             # Never advertise a GUI server before its native timer is installed.
             super().start(install_atexit_hook=install_atexit_hook)
+            # Attach/sync render lifecycle only after super().start() assigns the real instance_id.
+            self._attach_render_lifecycle()
             # Report scene / version / display_name once the server is up so the
             # gateway shows a human-readable label instead of a bare UUID.
             self.refresh_gateway_metadata()
@@ -479,6 +482,11 @@ class BlenderMcpServer(DccServerBase):
         self._closed = True
         if self.readiness is not None:
             self.readiness.invalidate()
+        if self._render_lifecycle is not None:
+            try:
+                self._render_lifecycle.stop()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("[%s] render_lifecycle.stop failed: %s", _DCC_NAME, exc)
         if self._resources is not None:
             try:
                 self._resources.unbind()
@@ -623,8 +631,35 @@ class BlenderMcpServer(DccServerBase):
                 self,
                 snapshot_provider=self._snapshot_provider_impl.collect,
             )
+            if self._render_lifecycle is not None and self._resources is not None:
+                attach_fn = getattr(self._render_lifecycle, "attach_resource_binder", None)
+                if callable(attach_fn):
+                    attach_fn(self._resources)
         except Exception as exc:  # noqa: BLE001
             logger.debug("[%s] resources registration failed: %s", _DCC_NAME, exc)
+
+    def _attach_render_lifecycle(self) -> None:
+        try:
+            from . import _render_lifecycle  # noqa: PLC0415
+
+            instance_id = getattr(self, "instance_id", None)
+            if not isinstance(instance_id, str) or not instance_id.strip():
+                return
+            current = self._render_lifecycle
+            if current is not None and current.capability.instance_id == instance_id.strip():
+                attach_fn = getattr(current, "attach_resource_binder", None)
+                if callable(attach_fn) and self._resources is not None:
+                    attach_fn(self._resources)
+                return
+            if current is not None:
+                current.stop()
+            self._render_lifecycle = _render_lifecycle.install_render_lifecycle(
+                self,
+                resource_binder=self._resources,
+                instance_id=instance_id.strip(),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("[%s] render_lifecycle registration failed: %s", _DCC_NAME, exc)
 
     # ── Readiness + capability manifest (programmatic access) ──────────────────
 

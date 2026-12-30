@@ -74,6 +74,14 @@ tools:
           type: boolean
           default: true
           description: Write the rendered image to disk.
+        operation_id:
+          type: string
+          minLength: 1
+          description: Optional operation identifier for scoped render lifecycle correlation.
+        receipt_dir:
+          type: string
+          minLength: 1
+          description: Optional directory where request.json and worker-status.json receipts are written.
     read_only: false
     destructive: false
     idempotent: false

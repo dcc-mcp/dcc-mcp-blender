@@ -113,8 +113,11 @@ def _default_event_installer(callback: Callable[[], None], handlers: tuple) -> L
         if handler_list is None:
             continue
 
-        def _wrapper(*_args: Any, _cb=callback) -> None:
-            _cb()
+        def _wrapper(*_args: Any, _cb=callback, _name=name) -> None:
+            if getattr(_cb, "_dcc_accepts_handler_name", False):
+                _cb(_name)
+            else:
+                _cb()
 
         registered = persistent(_wrapper) if callable(persistent) and name in DEFAULT_SCENE_HANDLERS else _wrapper
         # Stash the handler-list name on the registered callable for removal.
@@ -178,6 +181,8 @@ class BlenderResourceBinder:
         self._last_publish_at: float = 0.0
         self._publish_timer: Optional[threading.Timer] = None
         self._unbound: bool = False
+        self.scene_epoch: int = 0
+        self._scene_load_callbacks: List[Callable[[int], None]] = []
 
     # ── Public API ──────────────────────────────────────────────────────
 
@@ -273,9 +278,35 @@ class BlenderResourceBinder:
             logger.debug("resources: busy checker raised: %s", exc)
             return False
 
-    def _on_scene_event(self) -> None:
-        """Handler callback: schedule a throttled scene republish."""
-        if self._unbound or self._is_executor_busy():
+    def register_scene_load_callback(self, callback: Callable[[int], None]) -> None:
+        """Register a listener invoked with the new monotonic ``scene_epoch`` on ``load_post``."""
+        with self._lock:
+            if callback not in self._scene_load_callbacks:
+                self._scene_load_callbacks.append(callback)
+
+    def unregister_scene_load_callback(self, callback: Callable[[int], None]) -> None:
+        """Remove a previously registered ``load_post`` scene-epoch listener."""
+        with self._lock:
+            try:
+                self._scene_load_callbacks.remove(callback)
+            except ValueError:
+                pass
+
+    def _on_scene_event(self, handler_name: Optional[str] = None) -> None:
+        """Handler callback: bump scene epoch on ``load_post`` and schedule a throttled republish."""
+        if self._unbound:
+            return
+        if handler_name == "load_post":
+            with self._lock:
+                self.scene_epoch += 1
+                new_epoch = self.scene_epoch
+                listeners = list(self._scene_load_callbacks)
+            for listener in listeners:
+                try:
+                    listener(new_epoch)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("resources: scene load listener raised: %s", exc)
+        if self._is_executor_busy():
             return
         with self._lock:
             now = time.monotonic()
@@ -293,6 +324,8 @@ class BlenderResourceBinder:
                     self._publish_timer.start()
         if schedule_now:
             self._publish_scene_now()
+
+    _on_scene_event._dcc_accepts_handler_name = True  # type: ignore[attr-defined]
 
     def _on_throttle_fire(self) -> None:
         if self._unbound or self._is_executor_busy():
