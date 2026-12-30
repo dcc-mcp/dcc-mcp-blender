@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
 
+import dcc_mcp_core
 import pytest
 
+from dcc_mcp_blender import _render_job_ops as job_ops
 from dcc_mcp_blender import _render_lifecycle as rl
 from dcc_mcp_blender import _render_worker_receipt as receipt_mod
+from dcc_mcp_blender import _resources
 
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
@@ -70,8 +76,28 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
 
     instance_id = "blender-e2e-1"
     op_id = "render-op-e2e-1"
-    op = rl.OperationIdentity(instance_id, op_id, request_sha, scene_epoch=1)
-    binder = rl.RenderLifecycleBinder(rl.LifecycleCapability.authoritative(instance_id))
+
+    bus = dcc_mcp_core.EventBus()
+    bus_events = []
+    bus.subscribe("task.completed", lambda **kw: bus_events.append(kw))
+
+    class _NoopResourceHandle:
+        def set_scene(self, _payload):
+            pass
+
+        def register_producer(self, _scheme, _producer):
+            pass
+
+    res_binder = _resources.BlenderResourceBinder(throttle_secs=0.05)
+    assert res_binder.bind(SimpleNamespace(_server=SimpleNamespace(resources=lambda: _NoopResourceHandle()))) is True
+    res_handles = res_binder.install_scene_events()
+
+    op = rl.OperationIdentity(instance_id, op_id, request_sha, scene_epoch=res_binder.scene_epoch)
+    binder = rl.RenderLifecycleBinder(
+        rl.LifecycleCapability.authoritative(instance_id),
+        event_bus=bus,
+        resource_binder=res_binder,
+    )
 
     # Unauthorized / cross-instance rejected.
     with pytest.raises(PermissionError):
@@ -109,7 +135,10 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
             },
         )
 
-        # Fast subscriber observed the real native callback sequence.
+        # Emit one post-complete event while slow_sub is paused so buffer_size=1 genuinely evicts task.completed.
+        binder.publish_lifecycle(op, "task.progress", {"detail": "post_complete_eviction"})
+
+        # Fast subscriber observed the real native callback sequence, and Core EventBus saw task.completed.
         observed = []
         while True:
             ev = fast_sub.try_recv()
@@ -118,11 +147,19 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
             observed.append((ev["event_type"], ev["detail"]))
         assert ("task.started", "render_init") in observed
         assert ("task.completed", "render_complete") in observed
-        assert observed[-1] == ("task.completed", "render_complete")
+        assert observed[-1] == ("task.progress", "post_complete_eviction")
+        assert len(bus_events) == 1
+        assert bus_events[0]["operation_id"] == op_id
 
-        # Slow buffer-1 consumer was paused during the render; recover via receipt with no rerender.
+        # Slow buffer-1 consumer genuinely lost task.completed while paused; recover directly on slow_sub.
         assert slow_sub.dropped_count >= 1
         slow_sub.resume()
+        evicted_view = slow_sub.try_recv()
+        assert evicted_view is not None
+        assert evicted_view["event_type"] == "task.progress"
+        assert evicted_view["detail"] == "post_complete_eviction"
+        assert slow_sub.try_recv() is None
+
         reconciled = slow_sub.reconcile_with(
             lambda identity: rl.AuthoritativeReceipt.from_worker_directory(
                 identity.instance_id,
@@ -149,17 +186,23 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
             )
         ) == {"outcome": "duplicate_ignored"}
 
-        # Scene switch (A -> B) and same-path reopen (A -> A): persistent callbacks remain 1 each.
+        # Scene switch (A -> B) and same-path reopen (A -> A): persistent callbacks remain 1 each
+        # and load_post automatically advances scene_epoch.
+        epoch_before = res_binder.scene_epoch
         bpy.ops.wm.open_mainfile(filepath=str(scene_b))
         assert _owned_render_counts(handles) == dict.fromkeys(rl.DEFAULT_RENDER_HANDLERS, 1)
+        assert res_binder.scene_epoch > epoch_before
+        epoch_after_b = res_binder.scene_epoch
         bpy.ops.wm.open_mainfile(filepath=str(scene_a))
         assert _owned_render_counts(handles) == dict.fromkeys(rl.DEFAULT_RENDER_HANDLERS, 1)
+        assert res_binder.scene_epoch > epoch_after_b
 
-        # Advance epoch on same-path reopen; stale epoch-1 receipt/event rejected.
-        binder.advance_scene_epoch(instance_id, op_id, 2)
+        # Both stale event publication and stale receipt reconciliation are rejected automatically.
+        assert binder.publish_lifecycle(op, "task.progress", {"detail": "stale_after_reopen"}) is None
+        assert binder.metrics()["stale_events_rejected"] >= 1
         stale_receipt = rl.AuthoritativeReceipt.from_worker_directory(
             instance_id,
-            1,
+            op.scene_epoch,
             tmp_path,
             op_id,
             "render_probe",
@@ -171,30 +214,77 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
             "reason": "stale_scene_epoch",
         }
 
-        # Explicit failed / cancelled receipts remain distinct.
-        fail_op = rl.OperationIdentity(instance_id, "render-op-fail", request_sha, scene_epoch=2)
-        assert (
-            binder.reconcile(
-                fail_op,
-                rl.AuthoritativeReceipt(
-                    identity=fail_op, status="failed", process_observed=False, error="render failed"
-                ),
-            )["state"]
-            == "failed"
+        # Real Blender render failure (no camera) produces a real failed receipt.
+        fail_dir = tmp_path / "fail_job"
+        fail_dir.mkdir()
+        fail_req = fail_dir / "request.json"
+        fail_req.write_text(json.dumps({"scene": str(scene_a), "camera": None}), encoding="utf-8")
+        fail_sha = receipt_mod.file_hash(fail_req)
+        bpy.context.scene.camera = None
+        with pytest.raises(RuntimeError) as exc_info:
+            bpy.ops.render.render(write_still=False)
+        receipt_mod.write_worker_status(
+            fail_dir,
+            {
+                "job_id": "render-op-fail",
+                "kind": "render_probe",
+                "status": "failed",
+                "request_sha256": fail_sha,
+                "error": str(exc_info.value).strip(),
+            },
         )
-        cancel_op = rl.OperationIdentity(instance_id, "render-op-cancel", request_sha, scene_epoch=2)
-        assert (
-            binder.reconcile(
-                cancel_op,
-                rl.AuthoritativeReceipt(identity=cancel_op, status="cancelled", process_observed=False),
-            )["state"]
-            == "cancelled"
+        fail_op = rl.OperationIdentity(instance_id, "render-op-fail", fail_sha, scene_epoch=res_binder.scene_epoch)
+        fail_receipt = rl.AuthoritativeReceipt.from_worker_directory(
+            instance_id,
+            res_binder.scene_epoch,
+            fail_dir,
+            "render-op-fail",
+            "render_probe",
+            process_observed=False,
         )
+        assert fail_receipt is not None and "no camera" in (fail_receipt.error or "").lower()
+        assert binder.reconcile(fail_op, fail_receipt)["state"] == "failed"
+
+        # Real owned worker cancellation writes a real worker-status.json receipt with status="cancelled".
+        worker_script = tmp_path / "sleep_worker.py"
+        worker_script.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
+        worker_out = tmp_path / "cancel_worker"
+        worker_out.mkdir()
+        job_ops.resume_owned_workers()
+        submitted = job_ops.submit_owned_worker(
+            Path(bpy.app.binary_path or sys.executable),
+            worker_script,
+            worker_out,
+            "render_probe",
+            {"scene": str(scene_a)},
+            timeout_seconds=30,
+        )
+        assert submitted.get("success") is True, submitted
+        cancel_ctx = submitted["context"]
+        cancel_job_id = cancel_ctx["job_id"]
+        cancel_dir = Path(cancel_ctx["job_directory"])
+        cancel_sha = receipt_mod.file_hash(cancel_dir / "request.json")
+        cancelled = job_ops.cancel_owned_worker(cancel_job_id, "render_probe", str(cancel_dir))
+        assert cancelled.get("success") is True, cancelled
+
+        cancel_op = rl.OperationIdentity(instance_id, cancel_job_id, cancel_sha, scene_epoch=res_binder.scene_epoch)
+        cancel_receipt = rl.AuthoritativeReceipt.from_worker_directory(
+            instance_id,
+            res_binder.scene_epoch,
+            cancel_dir,
+            cancel_job_id,
+            "render_probe",
+            process_observed=False,
+        )
+        assert cancel_receipt is not None and cancel_receipt.status == "cancelled"
+        assert binder.reconcile(cancel_op, cancel_receipt)["state"] == "cancelled"
     finally:
         binder.stop()
+        res_binder.unbind()
 
     # Only adapter-owned handlers removed; unrelated handler remains untouched.
     assert _owned_render_counts(handles) == dict.fromkeys(rl.DEFAULT_RENDER_HANDLERS, 0)
     assert {name: len(getattr(bpy.app.handlers, name)) for name in rl.DEFAULT_RENDER_HANDLERS} == baseline_totals
     assert unrelated in bpy.app.handlers.render_complete
     bpy.app.handlers.render_complete.remove(unrelated)
+    assert all(h not in bpy.app.handlers.load_post for h in res_handles)

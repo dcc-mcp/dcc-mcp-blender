@@ -20,6 +20,7 @@ import logging
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
 
 from . import _render_worker_receipt, _resources
@@ -56,20 +57,20 @@ def _is_hex_sha256(value: str) -> bool:
     return True
 
 
+@dataclass(frozen=True)
 class OperationIdentity:
-    """Stable identity binding lifecycle events to a real render operation."""
+    """Immutable identity binding lifecycle events to a real render operation."""
 
-    def __init__(
-        self,
-        instance_id: str,
-        operation_id: str,
-        request_sha256: str,
-        scene_epoch: int = 0,
-    ) -> None:
-        self.instance_id = str(instance_id)
-        self.operation_id = str(operation_id)
-        self.request_sha256 = str(request_sha256).lower()
-        self.scene_epoch = int(scene_epoch)
+    instance_id: str
+    operation_id: str
+    request_sha256: str
+    scene_epoch: int = 0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "instance_id", str(self.instance_id))
+        object.__setattr__(self, "operation_id", str(self.operation_id))
+        object.__setattr__(self, "request_sha256", str(self.request_sha256).lower())
+        object.__setattr__(self, "scene_epoch", int(self.scene_epoch))
 
     def with_scene_epoch(self, scene_epoch: int) -> "OperationIdentity":
         return OperationIdentity(
@@ -100,22 +101,6 @@ class OperationIdentity:
             "request_sha256": self.request_sha256,
             "scene_epoch": self.scene_epoch,
         }
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, OperationIdentity):
-            return False
-        return self.as_tuple() == other.as_tuple()
-
-    def __hash__(self) -> int:
-        return hash(self.as_tuple())
-
-    def __repr__(self) -> str:
-        return "OperationIdentity(instance_id={!r}, operation_id={!r}, request_sha256={!r}, scene_epoch={})".format(
-            self.instance_id,
-            self.operation_id,
-            self.request_sha256,
-            self.scene_epoch,
-        )
 
 
 class LifecycleCapability:
@@ -400,11 +385,15 @@ class RenderLifecycleBinder:
         self,
         capability: LifecycleCapability,
         *,
+        event_bus: Any = None,
+        resource_binder: Any = None,
         event_installer: Optional[Callable[[Callable[[str], None], Tuple[str, ...]], List[Callable]]] = None,
         event_remover: Optional[Callable[[List[Callable]], None]] = None,
         handlers: Tuple[str, ...] = DEFAULT_RENDER_HANDLERS,
     ) -> None:
         self.capability = capability
+        self._event_bus = event_bus
+        self._resource_binder = resource_binder
         self._event_installer = event_installer or _install_persistent_render_handlers
         self._event_remover = event_remover or _resources._default_event_remover
         self._handlers = tuple(handlers)
@@ -413,14 +402,24 @@ class RenderLifecycleBinder:
         self._subscriptions: Dict[str, ScopedLifecycleSubscription] = {}
         self._applied_terminals: Set[OperationIdentity] = set()
         self._high_water_epochs: Dict[Tuple[str, str], int] = {}
+        self._current_scene_epoch = 0
         self._installed_handles: List[Callable] = []
         self._active_identity: Optional[OperationIdentity] = None
 
         self._events_published = 0
         self._events_dropped = 0
+        self._stale_events_rejected = 0
         self._reconciliations = 0
         self._duplicates_ignored = 0
         self._indeterminate_count = 0
+
+        if self._resource_binder is not None:
+            register_fn = getattr(self._resource_binder, "register_scene_load_callback", None)
+            if callable(register_fn):
+                register_fn(self._on_scene_load_epoch)
+            initial_epoch = getattr(self._resource_binder, "scene_epoch", 0)
+            if isinstance(initial_epoch, int) and initial_epoch > 0:
+                self._current_scene_epoch = initial_epoch
 
     def active_subscription_count(self) -> int:
         with self._lock:
@@ -472,11 +471,18 @@ class RenderLifecycleBinder:
         identity: OperationIdentity,
         event_type: str,
         payload: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+    ) -> Optional[Dict[str, Any]]:
         if not identity.is_valid() or identity.instance_id != self.capability.instance_id:
             raise ValueError("operation identity is invalid or does not match the scoped instance")
         if not str(event_type).strip():
             raise ValueError("lifecycle event type is empty")
+
+        op_key = (identity.instance_id, identity.operation_id)
+        with self._lock:
+            high_water = max(self._current_scene_epoch, self._high_water_epochs.get(op_key, 0))
+            if identity.scene_epoch < high_water:
+                self._stale_events_rejected += 1
+                return None
 
         event: Dict[str, Any] = dict(payload or {})
         event["event_type"] = str(event_type)
@@ -490,6 +496,15 @@ class RenderLifecycleBinder:
         with self._lock:
             self._events_published += 1
             subs = list(self._subscriptions.values())
+            event_bus = self._event_bus
+
+        if event_bus is not None:
+            publish_fn = getattr(event_bus, "publish", None)
+            if callable(publish_fn):
+                try:
+                    publish_fn(event["event_type"], **event)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("render_lifecycle: event_bus.publish failed: %s", exc)
 
         dropped = 0
         for sub in subs:
@@ -506,6 +521,16 @@ class RenderLifecycleBinder:
             current = self._high_water_epochs.get(key, 0)
             if new_epoch > current:
                 self._high_water_epochs[key] = int(new_epoch)
+
+    def advance_all_scene_epochs(self, new_epoch: int) -> int:
+        """Advance the binder-wide high-water scene epoch after a scene switch or reopen."""
+        with self._lock:
+            target = max(self._current_scene_epoch, int(new_epoch))
+            self._current_scene_epoch = target
+            for key, current in list(self._high_water_epochs.items()):
+                if target > current:
+                    self._high_water_epochs[key] = target
+            return self._current_scene_epoch
 
     def reconcile(
         self,
@@ -532,7 +557,7 @@ class RenderLifecycleBinder:
 
         op_key = (expected.instance_id, expected.operation_id)
         with self._lock:
-            high_water = self._high_water_epochs.get(op_key, 0)
+            high_water = max(self._current_scene_epoch, self._high_water_epochs.get(op_key, 0))
             if expected.scene_epoch < high_water or receipt.identity.scene_epoch != expected.scene_epoch:
                 self._indeterminate_count += 1
                 return {"outcome": "indeterminate", "reason": "stale_scene_epoch"}
@@ -568,6 +593,11 @@ class RenderLifecycleBinder:
             handles = list(self._installed_handles)
             self._installed_handles = []
             self._active_identity = None
+            resource_binder = self._resource_binder
+        if resource_binder is not None:
+            unregister_fn = getattr(resource_binder, "unregister_scene_load_callback", None)
+            if callable(unregister_fn):
+                unregister_fn(self._on_scene_load_epoch)
         if handles:
             try:
                 self._event_remover(handles)
@@ -581,17 +611,23 @@ class RenderLifecycleBinder:
                 "source": self.capability.source,
                 "authoritative_receipt_supported": self.capability.authoritative_receipt_supported,
                 "progress_only": self.capability.progress_only,
+                "event_bus_attached": self._event_bus is not None,
                 "active_subscriptions": len(self._subscriptions),
                 "installed_callbacks": len(self._installed_handles),
                 "events_published": self._events_published,
                 "events_dropped": self._events_dropped,
+                "stale_events_rejected": self._stale_events_rejected,
                 "reconciliations": self._reconciliations,
                 "duplicates_ignored": self._duplicates_ignored,
                 "indeterminate_count": self._indeterminate_count,
+                "current_scene_epoch": self._current_scene_epoch,
                 "high_water_epochs": dict(self._high_water_epochs),
             }
 
     # ── Internals ───────────────────────────────────────────────────────
+
+    def _on_scene_load_epoch(self, new_epoch: int) -> None:
+        self.advance_all_scene_epochs(new_epoch)
 
     def _is_subscription_active(self, subscription_id: str) -> bool:
         with self._lock:
@@ -611,3 +647,27 @@ class RenderLifecycleBinder:
         if not event_type:
             return
         self.publish_lifecycle(identity, event_type, {"detail": handler_name})
+
+
+def install_render_lifecycle(
+    server: Any,
+    *,
+    resource_binder: Any = None,
+    instance_id: Optional[str] = None,
+) -> Optional[RenderLifecycleBinder]:
+    """Attach a :class:`RenderLifecycleBinder` to *server*'s Core ``event_bus`` boundary."""
+    inner = getattr(server, "_server", None)
+    event_bus = None
+    if inner is not None:
+        eb_getter = getattr(inner, "event_bus", None)
+        if callable(eb_getter):
+            try:
+                event_bus = eb_getter()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("render_lifecycle: event_bus() unavailable: %s", exc)
+    resolved_instance = instance_id or getattr(server, "instance_id", None) or "blender"
+    return RenderLifecycleBinder(
+        LifecycleCapability.authoritative(str(resolved_instance)),
+        event_bus=event_bus,
+        resource_binder=resource_binder,
+    )

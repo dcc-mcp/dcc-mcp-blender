@@ -373,6 +373,7 @@ class BlenderMcpServer(DccServerBase):
         # surface was disabled by env var or the core call failed.
         self._project_tools: Optional[_project_tools.ProjectToolsIntegration] = None
         self._resources: Optional[_resources.BlenderResourceBinder] = None
+        self._render_lifecycle: Optional[Any] = None
 
         # ── Runtime readiness probe (three-state) ───────────────────────────
         self._readiness_timeout_secs: Optional[int] = _readiness.resolve_readiness_timeout_secs(None)
@@ -479,6 +480,11 @@ class BlenderMcpServer(DccServerBase):
         self._closed = True
         if self.readiness is not None:
             self.readiness.invalidate()
+        if self._render_lifecycle is not None:
+            try:
+                self._render_lifecycle.stop()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("[%s] render_lifecycle.stop failed: %s", _DCC_NAME, exc)
         if self._resources is not None:
             try:
                 self._resources.unbind()
@@ -520,6 +526,7 @@ class BlenderMcpServer(DccServerBase):
         self._register_capability_manifest_tool()
         self._attach_project_tools()
         self._attach_resources()
+        self._attach_render_lifecycle()
         return self
 
     def _register_metadata_driven_tools(
@@ -625,6 +632,17 @@ class BlenderMcpServer(DccServerBase):
             )
         except Exception as exc:  # noqa: BLE001
             logger.debug("[%s] resources registration failed: %s", _DCC_NAME, exc)
+
+    def _attach_render_lifecycle(self) -> None:
+        try:
+            from . import _render_lifecycle  # noqa: PLC0415
+
+            self._render_lifecycle = _render_lifecycle.install_render_lifecycle(
+                self,
+                resource_binder=self._resources,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("[%s] render_lifecycle registration failed: %s", _DCC_NAME, exc)
 
     # ── Readiness + capability manifest (programmatic access) ──────────────────
 

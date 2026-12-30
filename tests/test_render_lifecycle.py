@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+from dataclasses import FrozenInstanceError
 from types import SimpleNamespace
 
+import dcc_mcp_core
 import pytest
 
 from dcc_mcp_blender import _render_lifecycle as rl
 from dcc_mcp_blender import _render_worker_receipt as receipt_mod
 from dcc_mcp_blender import _resources
+from dcc_mcp_blender.server import BlenderMcpServer
 
 SHA_A = "9ad7de7c72479a0e4351884f7e72e2aaae1ab7afe868423ce1a9ebab98f22d01"
 SHA_B = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -31,6 +34,11 @@ def test_operation_identity_validation_and_resource_key():
     assert rl.OperationIdentity("inst-1", "job-42", "short").is_valid() is False
     assert rl.OperationIdentity("inst-1", "job-42", "z" * 64).is_valid() is False
     assert rl.OperationIdentity("inst-1", "job-42", SHA_A, scene_epoch=-1).is_valid() is False
+
+    # Immutable so set/dict membership cannot drift.
+    with pytest.raises((FrozenInstanceError, AttributeError)):
+        op.request_sha256 = SHA_B  # type: ignore[misc]
+    assert op in {op}
 
 
 def test_dual_authorized_subscribers_and_rejection():
@@ -67,8 +75,30 @@ def test_dual_authorized_subscribers_and_rejection():
 
 
 def test_slow_buffer_1_consumer_recovers_from_worker_status_receipt(tmp_path):
-    binder = _authoritative_binder("blender-inst-1")
-    op = rl.OperationIdentity("blender-inst-1", "job-buf1", SHA_A, scene_epoch=1)
+    # Write a real request.json + worker-status.json receipt for the operation.
+    req_path = tmp_path / "request.json"
+    req_path.write_text(json.dumps({"job_id": "job-buf1"}), encoding="utf-8")
+    req_sha = receipt_mod.file_hash(req_path)
+    receipt_mod.write_worker_status(
+        tmp_path,
+        {
+            "job_id": "job-buf1",
+            "kind": "render_probe",
+            "status": "completed",
+            "request_sha256": req_sha,
+            "artifact_path": str(tmp_path / "frame.png"),
+        },
+    )
+
+    bus = dcc_mcp_core.EventBus()
+    bus_events = []
+    bus.subscribe("task.completed", lambda **kw: bus_events.append(kw))
+
+    binder = rl.RenderLifecycleBinder(
+        rl.LifecycleCapability.authoritative("blender-inst-1"),
+        event_bus=bus,
+    )
+    op = rl.OperationIdentity("blender-inst-1", "job-buf1", req_sha, scene_epoch=1)
 
     fast = binder.authorize_subscription("blender-inst-1", op, authorized=True, buffer_size=8)
     slow = binder.authorize_subscription("blender-inst-1", op, authorized=True, buffer_size=1)
@@ -77,41 +107,31 @@ def test_slow_buffer_1_consumer_recovers_from_worker_status_receipt(tmp_path):
     binder.publish_lifecycle(op, "task.started", {"detail": "render_init"})
     binder.publish_lifecycle(op, "task.progress", {"detail": "render_pre"})
     binder.publish_lifecycle(op, "task.completed", {"detail": "render_complete"})
+    # Emit a follow-up event while slow is paused so buffer_size=1 genuinely evicts task.completed.
+    binder.publish_lifecycle(op, "task.progress", {"detail": "post_complete_eviction"})
 
-    # Fast subscriber sees the full ordered sequence.
-    assert [fast.try_recv()["event_type"] for _ in range(3)] == [
+    # Fast subscriber sees the full ordered sequence, and EventBus received task.completed.
+    assert [fast.try_recv()["event_type"] for _ in range(4)] == [
         "task.started",
         "task.progress",
         "task.completed",
+        "task.progress",
     ]
+    assert len(bus_events) == 1
+    assert bus_events[0]["operation_id"] == "job-buf1"
 
-    # While paused with buffer_size=1, slow dropped earlier events.
+    # While paused with buffer_size=1, slow genuinely lost task.completed.
     assert slow.try_recv() is None
-    assert slow.dropped_count == 2
+    assert slow.dropped_count == 3
     slow.resume()
     remaining = slow.try_recv()
     assert remaining is not None
+    assert remaining["event_type"] == "task.progress"
+    assert remaining["detail"] == "post_complete_eviction"
     assert slow.try_recv() is None
 
-    # Write a real request.json + worker-status.json receipt and reconcile.
-    req_path = tmp_path / "request.json"
-    req_path.write_text(json.dumps({"job_id": op.operation_id}), encoding="utf-8")
-    req_sha = receipt_mod.file_hash(req_path)
-    op_real = op.with_scene_epoch(1)
-    op_real.request_sha256 = req_sha
-    receipt_mod.write_worker_status(
-        tmp_path,
-        {
-            "job_id": op.operation_id,
-            "kind": "render_probe",
-            "status": "completed",
-            "request_sha256": req_sha,
-            "artifact_path": str(tmp_path / "frame.png"),
-        },
-    )
-
-    sub_real = binder.authorize_subscription("blender-inst-1", op_real, authorized=True, buffer_size=1)
-    outcome = sub_real.reconcile_with(
+    # Recover directly on the exact paused slow consumer from worker-status.json.
+    outcome = slow.reconcile_with(
         lambda identity: rl.AuthoritativeReceipt.from_worker_directory(
             identity.instance_id,
             identity.scene_epoch,
@@ -126,8 +146,8 @@ def test_slow_buffer_1_consumer_recovers_from_worker_status_receipt(tmp_path):
     assert outcome["state"] == "completed"
     assert outcome["receipt"].output_verified is True
 
-    # Replay is idempotent.
-    replay = sub_real.reconcile_with(
+    # Replay on the same consumer is idempotent.
+    replay = slow.reconcile_with(
         lambda identity: rl.AuthoritativeReceipt.from_worker_directory(
             identity.instance_id,
             identity.scene_epoch,
@@ -141,8 +161,9 @@ def test_slow_buffer_1_consumer_recovers_from_worker_status_receipt(tmp_path):
     assert replay == {"outcome": "duplicate_ignored"}
 
     metrics = binder.metrics()
-    assert metrics["events_published"] == 3
-    assert metrics["events_dropped"] == 2
+    assert metrics["event_bus_attached"] is True
+    assert metrics["events_published"] == 4
+    assert metrics["events_dropped"] == 3
     assert metrics["reconciliations"] == 2
     assert metrics["duplicates_ignored"] == 1
 
@@ -185,8 +206,12 @@ def test_progress_only_invalid_missing_stale_and_terminal_failures():
         "reason": "request_sha256_mismatch",
     }
 
-    # Same-path reopen advances scene_epoch and rejects older generation.
+    # Same-path reopen advances scene_epoch and rejects BOTH stale events and receipts.
+    sub = binder.authorize_subscription("blender-inst-1", op, authorized=True)
     binder.advance_scene_epoch("blender-inst-1", "mem-job", 2)
+    assert binder.publish_lifecycle(op, "task.progress", {"detail": "stale"}) is None
+    assert sub.try_recv() is None
+    assert binder.metrics()["stale_events_rejected"] == 1
     assert binder.reconcile(op, receipt) == {
         "outcome": "indeterminate",
         "reason": "stale_scene_epoch",
@@ -267,3 +292,38 @@ def test_persistent_render_handlers_and_owned_cleanup(monkeypatch):
         "outcome": "indeterminate",
         "reason": "subscription_revoked",
     }
+
+
+def test_server_and_resource_binder_integration():
+    bus = dcc_mcp_core.EventBus()
+    res_binder = _resources.BlenderResourceBinder()
+    fake_server = SimpleNamespace(
+        instance_id="blender-srv-1",
+        _server=SimpleNamespace(event_bus=lambda: bus),
+        _resources=res_binder,
+        _render_lifecycle=None,
+    )
+
+    BlenderMcpServer._attach_render_lifecycle(fake_server)  # type: ignore[arg-type]
+    binder = fake_server._render_lifecycle
+    assert binder is not None
+    assert binder.metrics()["event_bus_attached"] is True
+
+    op = rl.OperationIdentity("blender-srv-1", "op-load", SHA_A, scene_epoch=0)
+    sub = binder.authorize_subscription("blender-srv-1", op, authorized=True)
+    published = []
+    bus.subscribe("task.started", lambda **kw: published.append(kw))
+
+    assert binder.publish_lifecycle(op, "task.started", {"detail": "render_init"}) is not None
+    assert len(published) == 1
+    assert sub.try_recv()["event_type"] == "task.started"
+
+    # Real load_post event on BlenderResourceBinder advances scene_epoch and blocks stale publishes.
+    res_binder._on_scene_event("load_post")
+    assert res_binder.scene_epoch == 1
+    assert binder.publish_lifecycle(op, "task.progress", {"detail": "stale_after_load"}) is None
+    assert binder.metrics()["stale_events_rejected"] == 1
+    assert sub.try_recv() is None
+
+    binder.stop()
+    assert binder.active_subscription_count() == 0
