@@ -47,6 +47,14 @@ def _call(stem, **kwargs):
     return result["context"]
 
 
+def _inspect(**kwargs):
+    result = load_skill("blender-typed-data", "inspect_typed_data").main(**kwargs)
+    assert result["success"] is True, result
+    assert "postcondition" not in result
+    json.dumps(result, allow_nan=False)
+    return result["context"]
+
+
 def _reject(stem, **kwargs):
     result = load_skill("blender-typed-data", stem).main(**kwargs)
     assert result["success"] is False, result
@@ -152,11 +160,11 @@ def test_curve_families_bezier_nurbs_poly_and_bevel_taper_controls():
     assert edited_summary["splines"][0]["cyclic"] is False
     assert edited_summary["splines"][0]["point_count"] == 2
 
-    inspected = _call("inspect_typed_data", name="BezierArc")
+    inspected = _inspect(name="BezierArc")
     assert _state() == selected
     assert inspected["curve"]["spline_count"] == updated_summary["spline_count"]
     assert inspected["object"]["data_name"] == updated["object"]["data_name"]
-    compact = _call("inspect_typed_data", name="BezierArc", include_points=False)
+    compact = _inspect(name="BezierArc", include_points=False)
     assert "controls" not in compact["curve"]["splines"][0]
 
 
@@ -207,7 +215,7 @@ def test_text_body_font_alignment_extrude_bevel_and_conversion():
     assert updated_text["body"] == "Updated" and updated_text["align_x"] == "RIGHT"
     assert updated_text["offset"] == pytest.approx(0.05)
 
-    inspected = _call("inspect_typed_data", name="Title")
+    inspected = _inspect(name="Title")
     assert inspected["text"]["body"] == "Updated"
     assert inspected["object"]["data_name"] == updated["object"]["data_name"]
 
@@ -272,7 +280,7 @@ def test_metaball_elements_resolution_and_mesh_conversion():
     assert edited_meta["element_count"] == 1 and edited_meta["elements"][0]["type"] == "CUBE"
     assert edited_meta["elements"][0]["stiffness"] == pytest.approx(2.0)
 
-    inspected = _call("inspect_typed_data", name="Blob")
+    inspected = _inspect(name="Blob")
     assert inspected["metaball"]["element_count"] == 1
 
     converted = _call("convert_typed_data", name="Blob", target="MESH")
@@ -330,7 +338,7 @@ def test_volume_openvdb_controls_grid_readback_and_safe_relink(tmp_path):
     assert "error" in relink_failed
     assert bpy.data.objects["Cloud"].data.filepath == "//missing.vdb"
 
-    inspected = _call("inspect_typed_data", name="Cloud", max_grids=5)
+    inspected = _inspect(name="Cloud", max_grids=5)
     assert inspected["volume"]["filepath"] == "//missing.vdb"
     assert inspected["volume"]["grids_truncated"] is False
 
