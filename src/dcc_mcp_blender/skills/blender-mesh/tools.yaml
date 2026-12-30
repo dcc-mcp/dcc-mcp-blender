@@ -4,6 +4,25 @@ tools:
     source_file: scripts/add_modifier.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, modifier_type]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+          description: Name of the mesh object.
+        modifier_type:
+          type: string
+          minLength: 1
+          description: Blender modifier type, e.g. SUBSURF, MIRROR, ARRAY, SOLIDIFY, BEVEL, BOOLEAN, DECIMATE.
+        name:
+          type: [string, "null"]
+          description: Optional name for the modifier. Defaults to Blender's auto-name.
+        properties:
+          type: [object, "null"]
+          description: 'Optional dict of modifier property overrides, e.g. {"levels": 2} for SUBSURF.'
     read_only: false
     destructive: false
     idempotent: false
@@ -12,6 +31,19 @@ tools:
     source_file: scripts/apply_modifier.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name, modifier_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+          description: Name of the mesh object.
+        modifier_name:
+          type: string
+          minLength: 1
+          description: Name of the modifier to apply.
     read_only: false
     destructive: true
     idempotent: false
@@ -20,6 +52,15 @@ tools:
     source_file: scripts/list_modifiers.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+          description: Name of the object to inspect.
     read_only: true
     destructive: false
     idempotent: true
@@ -28,6 +69,15 @@ tools:
     source_file: scripts/get_mesh_info.py
     execution: sync
     affinity: main
+    input_schema:
+      type: object
+      additionalProperties: false
+      required: [object_name]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+          description: Name of the mesh object.
     read_only: true
     destructive: false
     idempotent: true
