@@ -8,6 +8,8 @@ from typing import Optional
 
 from dcc_mcp_core.skill import skill_entry, skill_error, skill_success
 
+from dcc_mcp_blender._postcondition import apply_readback
+
 
 def _absolute_path(bpy, path: str) -> str:
     """Resolve Blender's // syntax before Save As changes the relative base."""
@@ -103,15 +105,28 @@ def save_scene(filepath: Optional[str] = None) -> dict:
                 operator_result=status,
                 actual_filepath=actual_path,
             )
-        return skill_success(
+        envelope = skill_success(
             f"Scene saved to {actual_path}",
             filepath=actual_path,
             requested_filepath=requested_path,
             file_size_bytes=saved_stat.st_size,
             operator_result=status,
-            verified=True,
-            postcondition={"method": "finished_operator_matching_scene_path_nonempty_file"},
             prompt="Save operator, scene path and nonempty file verified. Reopen separately when content integrity must be established.",
+        )
+        return apply_readback(
+            envelope,
+            "finished_operator_matching_scene_path_nonempty_file",
+            read=lambda: {
+                "operator_finished": status == ["FINISHED"],
+                "path_matched": any(_same_destination(actual_path, path) for path in expected_paths),
+                "nonempty_regular_file": stat.S_ISREG(saved_stat.st_mode) and saved_stat.st_size > 0,
+            },
+            expected={
+                "operator_finished": True,
+                "path_matched": True,
+                "nonempty_regular_file": True,
+            },
+            description="save operator FINISHED, scene filepath matches destination, and target is a nonempty regular file",
         )
     except ImportError:
         return _failure("blender_unavailable", "bpy could not be imported.", attempted)
