@@ -98,12 +98,15 @@ BusyChecker = Callable[[], bool]
 def _default_event_installer(callback: Callable[[], None], handlers: tuple) -> List[Callable]:
     """Append a wrapper to each ``bpy.app.handlers`` list in *handlers*.
 
-    Returns the list of installed wrapper callables (for cleanup).  Best
-    effort: unknown handler names are skipped, a missing ``bpy`` yields ``[]``.
+    Scene lifecycle handlers in :data:`DEFAULT_SCENE_HANDLERS` are wrapped with
+    ``bpy.app.handlers.persistent`` when available so they survive file opens.
+    Returns the list of installed callables (for cleanup).  Best effort:
+    unknown handler names are skipped, a missing ``bpy`` yields ``[]``.
     """
     bpy = _bpy()
     if bpy is None:
         return []
+    persistent = getattr(bpy.app.handlers, "persistent", None)
     installed: List[Callable] = []
     for name in handlers:
         handler_list = getattr(bpy.app.handlers, name, None)
@@ -113,14 +116,15 @@ def _default_event_installer(callback: Callable[[], None], handlers: tuple) -> L
         def _wrapper(*_args: Any, _cb=callback) -> None:
             _cb()
 
+        registered = persistent(_wrapper) if callable(persistent) and name in DEFAULT_SCENE_HANDLERS else _wrapper
+        # Stash the handler-list name on the registered callable for removal.
+        setattr(registered, "_dcc_handler_name", name)
         try:
-            handler_list.append(_wrapper)
+            handler_list.append(registered)
         except Exception as exc:  # noqa: BLE001
             logger.debug("resources: handler append(%s) refused: %s", name, exc)
             continue
-        installed.append(_wrapper)
-        # Stash the handler-list name on the wrapper for removal.
-        setattr(_wrapper, "_dcc_handler_name", name)
+        installed.append(registered)
     return installed
 
 

@@ -380,6 +380,85 @@ class TestResources:
         assert result["mimeType"] == "application/json"
         assert "blender_unavailable" in result["text"]
 
+    def test_default_event_installer_wraps_only_scene_handlers_persistent(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from dcc_mcp_blender import _resources
+
+        wrapped_calls = []
+
+        def _persistent(fn):
+            def _proxy(*args, **kwargs):
+                return fn(*args, **kwargs)
+
+            wrapped_calls.append((fn, _proxy))
+            return _proxy
+
+        existing = object()
+        other_render = object()
+        handlers_ns = SimpleNamespace(
+            save_post=[existing],
+            load_post=[],
+            depsgraph_update_post=[],
+            render_complete=[other_render],
+            persistent=_persistent,
+        )
+        fake_bpy = SimpleNamespace(app=SimpleNamespace(handlers=handlers_ns))
+        monkeypatch.setattr(_resources, "_bpy", lambda: fake_bpy)
+
+        fired = []
+        installed = _resources._default_event_installer(
+            lambda: fired.append(1),
+            ("save_post", "load_post", "depsgraph_update_post", "render_complete"),
+        )
+
+        # Only the three DEFAULT_SCENE_HANDLERS are wrapped with persistent().
+        assert len(wrapped_calls) == 3
+        # Stored handles are the exact objects returned by persistent() for those three.
+        assert len(installed) == 4
+        assert installed[0] is wrapped_calls[0][1]
+        assert installed[1] is wrapped_calls[1][1]
+        assert installed[2] is wrapped_calls[2][1]
+        assert installed[3] not in [p for _, p in wrapped_calls]
+        assert handlers_ns.save_post == [existing, installed[0]]
+        assert handlers_ns.load_post == [installed[1]]
+        assert handlers_ns.depsgraph_update_post == [installed[2]]
+        assert handlers_ns.render_complete == [other_render, installed[3]]
+
+        # Firing invokes the underlying callback.
+        handlers_ns.load_post[0](None)
+        assert fired == [1]
+
+        # Remover deletes only adapter-owned wrappers.
+        _resources._default_event_remover(installed)
+        assert handlers_ns.save_post == [existing]
+        assert handlers_ns.load_post == []
+        assert handlers_ns.depsgraph_update_post == []
+        assert handlers_ns.render_complete == [other_render]
+
+    def test_default_event_installer_without_persistent_attr(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from dcc_mcp_blender import _resources
+
+        handlers_ns = SimpleNamespace(
+            save_post=[],
+            load_post=[],
+            depsgraph_update_post=[],
+        )
+        fake_bpy = SimpleNamespace(app=SimpleNamespace(handlers=handlers_ns))
+        monkeypatch.setattr(_resources, "_bpy", lambda: fake_bpy)
+
+        installed = _resources._default_event_installer(
+            lambda: None,
+            _resources.DEFAULT_SCENE_HANDLERS,
+        )
+        assert len(installed) == 3
+        _resources._default_event_remover(installed)
+        assert handlers_ns.save_post == []
+        assert handlers_ns.load_post == []
+        assert handlers_ns.depsgraph_update_post == []
+
 
 # ---------------------------------------------------------------------------
 # Semantic index
