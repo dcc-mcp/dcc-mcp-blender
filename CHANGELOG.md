@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.2.36](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.35...v0.2.36) (2026-12-30)
+
+
+### Features
+
+* add Grease Pencil authoring and guarded conversion tools ([#444](https://github.com/dcc-mcp/dcc-mcp-blender/issues/444)) ([20e5655](https://github.com/dcc-mcp/dcc-mcp-blender/commit/20e5655029712a8c91c5a81d001723235ca33583))
+* add read-only Grease Pencil inspection skill ([#441](https://github.com/dcc-mcp/dcc-mcp-blender/issues/441)) ([e158cb4](https://github.com/dcc-mcp/dcc-mcp-blender/commit/e158cb40100887db058aa11acd846704d9250532))
+* add typed curve, text, metaball, and volume skills ([#417](https://github.com/dcc-mcp/dcc-mcp-blender/issues/417)) ([3e29ea8](https://github.com/dcc-mcp/dcc-mcp-blender/commit/3e29ea8cfb762b840425074c49e9c116f8fb98d5))
+* add typed sculpting and painting skills ([#416](https://github.com/dcc-mcp/dcc-mcp-blender/issues/416)) ([77143fb](https://github.com/dcc-mcp/dcc-mcp-blender/commit/77143fba7dbdc102677a4863708fadfcccab00c2))
+* allow deterministic fixed triangulation in cloth motion audits ([#447](https://github.com/dcc-mcp/dcc-mcp-blender/issues/447)) ([60d2afc](https://github.com/dcc-mcp/dcc-mcp-blender/commit/60d2afc645c6f4a62a9a2ba404e0150533afbcc8))
+* attach objects to pose bones while preserving the world transform ([#442](https://github.com/dcc-mcp/dcc-mcp-blender/issues/442)) ([4629b10](https://github.com/dcc-mcp/dcc-mcp-blender/commit/4629b108342c5ff79664d126442bf3dc508679fc))
+* **events:** connect native render callbacks to scoped lifecycle receipts ([#472](https://github.com/dcc-mcp/dcc-mcp-blender/issues/472)) ([5d1a8d6](https://github.com/dcc-mcp/dcc-mcp-blender/commit/5d1a8d6f203a586aadf73db4b734f07a08b6ce00))
+* **physics:** add opt-in self-contact screening to audit_cloth_motion ([#453](https://github.com/dcc-mcp/dcc-mcp-blender/issues/453)) ([30af6f6](https://github.com/dcc-mcp/dcc-mcp-blender/commit/30af6f66ae64b6b6dead83f000933c59b4e0a496))
+* **physics:** screen sampled cloth motion in a read-only snapshot ([#435](https://github.com/dcc-mcp/dcc-mcp-blender/issues/435)) ([1bee20a](https://github.com/dcc-mcp/dcc-mcp-blender/commit/1bee20adf155acaeddd1d948e740c90bcbec03d1)), refs [#440](https://github.com/dcc-mcp/dcc-mcp-blender/issues/440)
+* **skills:** add blender-mesh-ops recipe pack and contract tests ([#443](https://github.com/dcc-mcp/dcc-mcp-blender/issues/443)) ([fbfb3cd](https://github.com/dcc-mcp/dcc-mcp-blender/commit/fbfb3cda156eb37b376672dcc2727bc5f096e3dc))
+* **skills:** add explicit input_schema to blender-animation frame tools ([#458](https://github.com/dcc-mcp/dcc-mcp-blender/issues/458)) ([571d51c](https://github.com/dcc-mcp/dcc-mcp-blender/commit/571d51c09d9fe84dd0e1bb484cab7719777d9a24))
+* **skills:** add explicit input_schema to blender-collection tools ([#467](https://github.com/dcc-mcp/dcc-mcp-blender/issues/467)) ([7183adb](https://github.com/dcc-mcp/dcc-mcp-blender/commit/7183adbd86bd5f61a48fe3262f9e29df71e01c2e))
+* **skills:** add explicit input_schema to blender-geometry core tools ([#459](https://github.com/dcc-mcp/dcc-mcp-blender/issues/459)) ([826b7a2](https://github.com/dcc-mcp/dcc-mcp-blender/commit/826b7a20ac5971ca1b02b3b0b69d28f60dec4609))
+* **skills:** add explicit input_schema to blender-lighting core tools ([#463](https://github.com/dcc-mcp/dcc-mcp-blender/issues/463)) ([12cbbd0](https://github.com/dcc-mcp/dcc-mcp-blender/commit/12cbbd020fc48304ffa2c49303893a3de253dca7))
+* **skills:** add explicit input_schema to blender-materials core tools ([#456](https://github.com/dcc-mcp/dcc-mcp-blender/issues/456)) ([d5cf022](https://github.com/dcc-mcp/dcc-mcp-blender/commit/d5cf022a79736b63498b32331a64697a4bfcd53c))
+* **skills:** add explicit input_schema to blender-mesh tools ([#462](https://github.com/dcc-mcp/dcc-mcp-blender/issues/462)) ([3da18c1](https://github.com/dcc-mcp/dcc-mcp-blender/commit/3da18c1cd1dff51870edd49162d6e875faf8e6c6))
+* **skills:** add explicit input_schema to blender-objects core tools ([#454](https://github.com/dcc-mcp/dcc-mcp-blender/issues/454)) ([bf1a56d](https://github.com/dcc-mcp/dcc-mcp-blender/commit/bf1a56d73820127309fdcac0b903a344b68aec6c))
+* **skills:** add explicit input_schema to remaining blender-scene tools ([#469](https://github.com/dcc-mcp/dcc-mcp-blender/issues/469)) ([912b7f7](https://github.com/dcc-mcp/dcc-mcp-blender/commit/912b7f7fbf38200c4af783d0441e665718139362))
+
+
+### Bug Fixes
+
+* allow sibling pose components in the same action channel bag ([#446](https://github.com/dcc-mcp/dcc-mcp-blender/issues/446)) ([f279fbb](https://github.com/dcc-mcp/dcc-mcp-blender/commit/f279fbb65f22061016d7a9ecb82b428ec6d425d3))
+* avoid importing unloaded packages during provenance checks ([#438](https://github.com/dcc-mcp/dcc-mcp-blender/issues/438)) ([59f909a](https://github.com/dcc-mcp/dcc-mcp-blender/commit/59f909adc45ce2a29454292bc2dc63e81ce8b9c3))
+* declare Blender scene and material queries as read-only ([#424](https://github.com/dcc-mcp/dcc-mcp-blender/issues/424)) ([bd62911](https://github.com/dcc-mcp/dcc-mcp-blender/commit/bd629118be44478f66eae943ef9a81c6c915ca67))
+* **postcondition:** align save and typed-data readbacks with dcc_mcp_core ([#473](https://github.com/dcc-mcp/dcc-mcp-blender/issues/473)) ([893ec8e](https://github.com/dcc-mcp/dcc-mcp-blender/commit/893ec8ec5b934bdd62c4bfb657d6b118e1371a37))
+* prune disjoint V bands before spending the UV overlap budget ([#434](https://github.com/dcc-mcp/dcc-mcp-blender/issues/434)) ([6acc88a](https://github.com/dcc-mcp/dcc-mcp-blender/commit/6acc88a5087ec9de20f8f8a9bca35313468c9f46))
+* **resources:** keep scene lifecycle callbacks persistent across file reopen ([#466](https://github.com/dcc-mcp/dcc-mcp-blender/issues/466)) ([c7109c6](https://github.com/dcc-mcp/dcc-mcp-blender/commit/c7109c660acc76c1a5f8cb3301595f3f2ad69255))
+
+
+### Documentation
+
+* mention the official Blender Lab MCP server in the comparison ([#450](https://github.com/dcc-mcp/dcc-mcp-blender/issues/450)) ([4bdc373](https://github.com/dcc-mcp/dcc-mcp-blender/commit/4bdc3732bb3ce9a175cda606137f35f16c097b56))
+
 ## [0.2.35](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.34...v0.2.35) (2026-12-26)
 
 
