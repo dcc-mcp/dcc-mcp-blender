@@ -322,6 +322,28 @@ def build_manifest_payload(
 # ---------------------------------------------------------------------------
 
 
+def build_server_manifest(server: Any, records: List[CapabilityRecord]) -> Dict[str, Any]:
+    """Include a live render source only for the currently registered owner."""
+    instance_id = _extract_instance_id(server)
+    config = getattr(server, "_config", None)
+    extra = {}
+    capability = getattr(getattr(server, "_render_lifecycle", None), "capability", None)
+    if (
+        instance_id
+        and instance_id == getattr(server, "instance_id", None)
+        and instance_id == getattr(capability, "instance_id", None)
+    ):
+        extra["render_lifecycle"] = capability.to_dict()
+    return build_manifest_payload(
+        records,
+        dcc_name=_DCC_NAME,
+        dcc_version=getattr(config, "dcc_version", None),
+        scene=getattr(config, "scene", None),
+        instance_id=instance_id,
+        extra_metadata=extra,
+    )
+
+
 def register_capability_mcp_tool(server: Any, *, builder: BlenderCapabilityManifestBuilder) -> bool:
     """Register ``dcc_capability_manifest`` as an MCP tool. Returns success."""
     inner = getattr(server, "_server", None)
@@ -351,16 +373,7 @@ def register_capability_mcp_tool(server: Any, *, builder: BlenderCapabilityManif
         records = builder.build()
         if params.get("loaded_only"):
             records = [r for r in records if r.loaded]
-        instance_id = _extract_instance_id(server)
-        scene = getattr(getattr(server, "_config", None), "scene", None)
-        version = getattr(getattr(server, "_config", None), "dcc_version", None)
-        payload = build_manifest_payload(
-            records,
-            dcc_name=_DCC_NAME,
-            dcc_version=version,
-            scene=scene,
-            instance_id=instance_id,
-        )
+        payload = build_server_manifest(server, records)
         return {"success": True, "message": "Blender capability manifest", "context": payload}
 
     registry = getattr(inner, "registry", None)

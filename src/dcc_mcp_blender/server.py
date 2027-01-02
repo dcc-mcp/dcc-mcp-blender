@@ -674,16 +674,7 @@ class BlenderMcpServer(DccServerBase):
         records = self._capability_builder.build()
         if loaded_only:
             records = [r for r in records if r.loaded]
-        instance_id = getattr(self, "instance_id", None)
-        scene = getattr(self._config, "scene", None)
-        version = getattr(self._config, "dcc_version", None)
-        return _capability_manifest.build_manifest_payload(
-            records,
-            dcc_name=_DCC_NAME,
-            dcc_version=version,
-            scene=scene,
-            instance_id=instance_id,
-        )
+        return _capability_manifest.build_server_manifest(self, records)
 
     # ── Progressive skill loading ──────────────────────────────────────────────
 
