@@ -258,6 +258,27 @@ class TestCapabilityManifest:
         assert result["success"] is True
         assert result["context"]["dcc_type"] == "blender"
 
+    def test_render_lifecycle_discovery_follows_the_live_owner(self):
+        from dcc_mcp_blender._capability_manifest import register_capability_mcp_tool
+        from dcc_mcp_blender._render_lifecycle import LifecycleCapability, RenderLifecycleBinder
+        from dcc_mcp_blender.server import BlenderMcpServer
+
+        server = _FakeServer()
+        server._capability_builder = self._builder(loaded=False)
+        assert register_capability_mcp_tool(server, builder=server._capability_builder)
+        handler = server._server.handlers["dcc_capability_manifest"]
+        assert "render_lifecycle" not in handler({})["context"]["metadata"]
+        capability = LifecycleCapability.authoritative(server.instance_id)
+        server._render_lifecycle = RenderLifecycleBinder(capability)
+        native = BlenderMcpServer.build_capability_manifest(server)
+        assert native["metadata"]["render_lifecycle"] == capability.to_dict()
+        assert handler({})["context"]["metadata"] == native["metadata"]
+        server.instance_id = "other-owner"
+        assert "render_lifecycle" not in handler({})["context"]["metadata"]
+        server.instance_id = None
+        assert "render_lifecycle" not in handler({})["context"]["metadata"]
+        server._render_lifecycle.stop()
+
     def test_register_returns_false_without_inner(self):
         from dcc_mcp_blender._capability_manifest import register_capability_mcp_tool
 
