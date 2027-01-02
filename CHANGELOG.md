@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.37](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.36...v0.2.37) (2027-01-02)
+
+
+### Features
+
+* advertise the bound render lifecycle in Blender discovery ([a925f0c](https://github.com/dcc-mcp/dcc-mcp-blender/commit/a925f0cb43adb271f2bd765a8b2f350dc5f061c2))
+
+
+### Bug Fixes
+
+* honor explicit pose key interpolation and verify readback ([129ddaa](https://github.com/dcc-mcp/dcc-mcp-blender/commit/129ddaadce7b5bc8e3a6802df011f394c8e17198))
+* rearm initial contact pairs after verified separation ([5e98808](https://github.com/dcc-mcp/dcc-mcp-blender/commit/5e98808a596a4b9d2145ce6459ec4e5480d20b6f))
+
 ## [0.2.36](https://github.com/dcc-mcp/dcc-mcp-blender/compare/v0.2.35...v0.2.36) (2026-12-30)
 
 
