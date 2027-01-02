@@ -623,3 +623,42 @@ def test_audit_cloth_motion(tmp_path):
     bypassed = tool(*cross_args, expected_saved_sha256=bypass_digest)["context"]
     assert bypassed["status"] == "incomplete" and not bypassed["passed"]
     assert bypassed["reason"] == "unsupported_modifier"
+
+
+def test_reopened_contact_episode_reports_same_pair_in_both_ranges(tmp_path):
+    """Use the same saved topology for the full range and the separated suffix."""
+    from dcc_mcp_blender import _motion_worker
+
+    _new_scene()
+    mesh = bpy.data.meshes.new("ContactPanel")
+    mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)] * 2, [], [(0, 1, 2), (3, 4, 5)])
+    panel = bpy.data.objects.new("ContactPanel", mesh)
+    bpy.context.collection.objects.link(panel)
+    panel.shape_key_add(name="Basis")
+    gap = panel.shape_key_add(name="Gap")
+    for index in range(3, 6):
+        gap.data[index].co.z = 2
+    for frame, value in ((9, 0), (10, 1), (11, 0)):
+        gap.value = value
+        gap.keyframe_insert("value", frame=frame)
+    saved = tmp_path / "episode.blend"
+    assert load_skill("blender-scene", "save_scene").save_scene(filepath=str(saved))["success"]
+    assert load_skill("blender-scene", "open_scene").open_scene(filepath=str(saved))["success"]
+    request = {
+        "scene": bpy.context.scene.name,
+        "layer": bpy.context.view_layer.name,
+        "object_name": "ContactPanel",
+        "colliders": [],
+        "include_self_contact": True,
+        "bakes": [],
+        "frame_end": 11,
+        "max_tests": 1000,
+    }
+    whole = _motion_worker.audit(dict(request, frame_start=9))
+    suffix = _motion_worker.audit(dict(request, frame_start=10))
+    assert whole["status"] == suffix["status"] == "potential"
+    assert whole["self_contact"]["initial_mask"]["count"] == 1
+    assert suffix["self_contact"]["initial_mask"]["count"] == 0
+    for report in (whole, suffix):
+        (hit,) = report["self_contact"]["strict_sampled_intersections"]["examples"]
+        assert (hit["frame"], hit["face_a"], hit["face_b"]) == (11, 0, 1)

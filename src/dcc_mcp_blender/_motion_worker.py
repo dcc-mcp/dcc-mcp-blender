@@ -176,7 +176,7 @@ def _exact_tri_tri_overlap(tri_a, tri_b):
     return hi_a[0] * lo_b[1] >= lo_b[0] * hi_a[1] and hi_b[0] * lo_a[1] >= lo_a[0] * hi_b[1]
 
 
-def _static_overlap(a, b, stats, limit):
+def _possible_overlap(a, b, stats, limit):
     if stats["pair_tests"] + len(a) > limit:
         raise ValueError("pair_budget")
     stats["pair_tests"] += len(a)
@@ -193,6 +193,11 @@ def _static_overlap(a, b, stats, limit):
             axis = np.cross(u[keep, i], v[keep, j])
         keep_idx = np.flatnonzero(keep)
         keep[keep_idx] = ~_separated(a[keep_idx], b[keep_idx], axis, 0)
+    return keep
+
+
+def _static_overlap(a, b, stats, limit):
+    keep = _possible_overlap(a, b, stats, limit)
     # Confirm broad-phase survivors with exact coplanar-aware integer arithmetic.
     for idx in np.flatnonzero(keep):
         if not _exact_tri_tri_overlap(a[idx, 0], b[idx, 0]):
@@ -258,6 +263,7 @@ def _append_self_example(bucket, example, max_examples=16):
 def init_self_contact():
     return {
         "initial_mask": {"count": 0, "examples": []},
+        "uncertain_initial_separations": {"count": 0, "examples": []},
         "strict_sampled_intersections": {"count": 0, "examples": []},
         "conservative_swept_candidates": {"count": 0, "examples": []},
     }
@@ -296,6 +302,42 @@ def screen_initial_mask(tris, faces, component_ids, frame, stats, limit, self_co
                 ),
             )
     return mask
+
+
+def _advance_initial_contacts(tris, components, frame, stats, limit, report, active):
+    """Retire only initial contacts with a padded separation witness at this sample."""
+    if stats["pair_tests"] + len(active) > limit:
+        raise ValueError("pair_budget")
+    pairs = sorted(active)
+    for start in range(0, len(pairs), 8192):
+        batch = pairs[start : start + 8192]
+        left, right = np.asarray(batch, dtype=np.int32).T
+        a, b = (tris[ids, None, :, :] for ids in (left, right))
+        possible = _possible_overlap(a, b, stats, limit)
+        # Parallel faces can also separate within their shared plane.
+        for tri in (a, b):
+            if not possible.any():
+                break
+            edges = np.diff(tri[:, 0, [0, 1, 2, 0]].astype(float), axis=1)
+            normal = np.cross(edges[:, 0], edges[:, 1])
+            for edge in range(3):
+                possible &= ~_separated(a, b, np.cross(normal, edges[:, edge]), 0)
+        for (i, j), unresolved in zip(batch, possible):
+            if not unresolved:
+                active.remove((i, j))
+            elif not _exact_tri_tri_overlap(tris[i], tris[j]):
+                # Exact grid disjointness alone cannot defeat the rounding margin.
+                _append_self_example(
+                    report["uncertain_initial_separations"],
+                    dict(
+                        component_a=int(components[i]),
+                        component_b=int(components[j]),
+                        face_a=i,
+                        face_b=j,
+                        frame=frame,
+                        interval=frame - 1,
+                    ),
+                )
 
 
 def screen_self_contact(first_tris, last_tris, faces, component_ids, frame, stats, limit, self_contact, initial_mask):
@@ -352,6 +394,11 @@ def screen_self_contact(first_tris, last_tris, faces, component_ids, frame, stat
                     window=[cell / 4096, (cell + 1) / 4096],
                 ),
             )
+
+    # The outgoing interval still belongs to the initial episode. Re-arm
+    # subsequent intervals only after classifying its final sample.
+    if initial_mask:
+        _advance_initial_contacts(last_tris, component_ids, frame + 1, stats, limit, self_contact, initial_mask)
 
 
 def _bounds(first, last):
@@ -516,6 +563,7 @@ def audit(request):
         has_potential = has_potential or bool(
             self_contact["strict_sampled_intersections"]["count"]
             or self_contact["conservative_swept_candidates"]["count"]
+            or self_contact["uncertain_initial_separations"]["count"]
         )
     result = dict(stats, status="potential" if has_potential else "clear")
     if self_contact is not None:

@@ -429,3 +429,42 @@ def test_worker_audit_early_error_preserves_self_contact(monkeypatch):
     assert res["status"] == "incomplete"
     assert res["reason"] == "hidden_object"
     assert res["self_contact"] == _motion_worker.init_self_contact()
+
+
+def _contact_episode(samples, start=9, limit=1000):
+    faces = np.array([[0, 1, 2], [3, 4, 5]], dtype=np.int32)
+    components = _motion_worker.compute_components(faces)
+    stats = dict(pair_tests=0, box_tests=0, potential_pairs=0, examples=[])
+    result = _motion_worker.init_self_contact()
+    masked = _motion_worker.screen_initial_mask(samples[0], faces, components, start, stats, limit, result)
+    for frame, (first, last) in enumerate(zip(samples, samples[1:]), start):
+        _motion_worker.screen_self_contact(first, last, faces, components, frame, stats, limit, result, masked)
+    return result
+
+
+def test_initial_contact_rearms_after_a_proven_gap():
+    first = np.concatenate([triangle(), triangle()])
+    separated = np.concatenate([triangle(), triangle(2)])
+    whole = _contact_episode([first, separated, first])
+    suffix = _contact_episode([separated, first], start=10)
+    assert whole["initial_mask"]["count"] == 1
+    assert whole["strict_sampled_intersections"] == suffix["strict_sampled_intersections"]
+    (hit,) = whole["strict_sampled_intersections"]["examples"]
+    assert (hit["frame"], hit["interval"], hit["face_a"], hit["face_b"]) == (11, 10, 0, 1)
+    assert whole["conservative_swept_candidates"]["count"] == 0
+
+
+def test_initial_contact_does_not_rearm_for_rounding_uncertainty():
+    first = np.concatenate([triangle(), triangle()])
+    uncertain = first.copy()
+    uncertain[1, :, 2] += 1
+    result = _contact_episode([first, uncertain, first])
+    assert result["strict_sampled_intersections"]["count"] == 0
+    assert result["uncertain_initial_separations"]["count"] >= 1
+
+
+def test_initial_contact_separation_respects_pair_budget():
+    first = np.concatenate([triangle(), triangle()])
+    separated = np.concatenate([triangle(), triangle(2)])
+    with pytest.raises(ValueError, match="pair_budget"):
+        _contact_episode([first, separated], limit=1)
