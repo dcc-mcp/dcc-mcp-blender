@@ -297,7 +297,7 @@ def _matches(bone: Any, values: dict) -> bool:
     return True
 
 
-def _pose_curve_at_frame(armature: Any, path: str, index: int, frame: int) -> tuple[Any | None, float | None]:
+def _pose_curve_at_frame(armature: Any, path: str, index: int, frame: int) -> tuple[Any | None, Any | None]:
     curves = [(owner, curve) for owner, curve in action_fcurves(armature) if curve.data_path == path]
     if not curves:
         return None, None
@@ -311,9 +311,9 @@ def _pose_curve_at_frame(armature: Any, path: str, index: int, frame: int) -> tu
         return None, None
     keys = []
     for point in curve.keyframe_points:
-        key_frame, key_value = point.co
+        key_frame = point.co[0]
         if key_frame == frame:
-            keys.append(key_value)
+            keys.append(point)
         elif abs(key_frame - frame) <= _KEYFRAME_REPLACE_THRESHOLD:
             raise ValueError("Choose a frame clear of nearby subframe keys to preserve their values.")
     if len(keys) > 1:
@@ -357,9 +357,13 @@ def _matches_key_value(before: float | None, value: float, stored: float | None)
     return stored == single(before + single(value - before)) and math.isclose(stored, value, rel_tol=4e-7)
 
 
-def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, index: int, frame: int) -> dict:
+def set_pose_bone_keyframe(
+    armature_name: str, bone_name: str, channel: str, index: int, frame: int, interpolation: str | None = None
+) -> dict:
     """Store one currently held pose component in the armature object's action."""
     try:
+        if interpolation is not None and interpolation not in ("LINEAR", "BEZIER", "CONSTANT"):
+            raise ValueError("Choose LINEAR, BEZIER or CONSTANT interpolation.")
         if type(frame) is not int or not -1048574 <= frame <= 1048574:
             raise ValueError("frame must be an integer from -1048574 to 1048574.")
         if not isinstance(bone_name, str) or not bone_name.strip():
@@ -404,8 +408,12 @@ def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, ind
         if action is not None and action.is_action_layered and action.slots and slot is None:
             raise ValueError("Assign this armature an explicit slot in its layered action before keying.")
         data_path = bone.path_from_id(channel)
-        curve, before = _pose_curve_at_frame(armature, data_path, index, frame)
-        changed = before != value
+        curve, old_point = _pose_curve_at_frame(armature, data_path, index, frame)
+        before = old_point.co[1] if old_point is not None else None
+        value_changed = before != value
+        changed = value_changed or (
+            interpolation is not None and getattr(old_point, "interpolation", None) != interpolation
+        )
         if changed and curve is not None and (curve.lock or getattr(curve.group, "lock", False)):
             raise ValueError("Unlock the target curve and its group before keying.")
         scene = bpy.context.scene
@@ -431,12 +439,15 @@ def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, ind
     try:
         # The native ID call samples the held value. Seeking first would
         # evaluate the previous animation and could overwrite the new pose.
-        if changed and not armature.keyframe_insert(data_path=data_path, index=index, frame=frame, group=bone.name):
+        if value_changed and not armature.keyframe_insert(
+            data_path=data_path, index=index, frame=frame, group=bone.name
+        ):
             raise RuntimeError("Blender rejected the keyframe.")
         actual_action = armature.animation_data.action
         actual_slot = getattr(armature.animation_data, "action_slot", None)
         actual_handle = actual_slot.handle if actual_slot is not None else None
-        target, stored = _pose_curve_at_frame(armature, data_path, index, frame)
+        target, point = _pose_curve_at_frame(armature, data_path, index, frame)
+        stored = point.co[1] if point is not None else None
         if (
             actual_action is None
             or (action is not None and actual_action != action)
@@ -446,6 +457,12 @@ def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, ind
             or (scene.frame_current, scene.frame_subframe) != playhead
         ):
             raise RuntimeError("Action, slot, key value, or playhead readback differed.")
+        if interpolation is not None and point.interpolation != interpolation:
+            point.interpolation = interpolation
+            target.update()
+            target, point = _pose_curve_at_frame(armature, data_path, index, frame)
+            if point is None or point.interpolation != interpolation or point.co[1] != stored:
+                raise RuntimeError("Pose key interpolation or value readback differed.")
         return skill_success(
             f"Verified pose keyframe on {bone.name} at frame {frame}",
             armature_name=armature.name,
@@ -455,6 +472,7 @@ def set_pose_bone_keyframe(armature_name: str, bone_name: str, channel: str, ind
             array_index=index,
             frame=frame,
             value=stored,
+            interpolation=getattr(point, "interpolation", None),
             action_name=actual_action.name,
             action_slot_handle=actual_handle,
             frame_current=playhead[0],

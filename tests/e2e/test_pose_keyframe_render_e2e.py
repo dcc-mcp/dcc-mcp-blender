@@ -31,7 +31,7 @@ def _rig(name):
     return bpy.data.objects[name]
 
 
-def _pose_key(armature, frame, x):
+def _pose_key(armature, frame, x, **options):
     _call(
         "blender-rigging",
         "set_pose_bone_transforms",
@@ -46,6 +46,7 @@ def _pose_key(armature, frame, x):
         channel="location",
         index=0,
         frame=frame,
+        **options,
     )
     assert key["value"] == x
     assert key["frame"] == frame
@@ -279,3 +280,25 @@ def test_pose_keyframes_move_the_skinned_marker_in_decoded_renders(tmp_path):
     finally:
         _render_job_ops.cancel_render_job(job_id)
         _render_job_ops._JOBS.pop(job_id, None)
+
+
+def test_explicit_pose_interpolation_survives_reopen(tmp_path):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    rig = _rig("Timing")
+    _pose_key(rig, 1, 0.0, interpolation="CONSTANT")
+    bpy.context.scene.frame_set(25)
+    _pose_key(rig, 25, 1.0, interpolation="LINEAR")
+    bpy.context.scene.frame_set(1)
+    # Changing only the outgoing segment must neither insert a duplicate
+    # key nor affect the next key in the same assigned slot.
+    assert _pose_key(rig, 1, 0.0, interpolation="LINEAR")["mutation_applied"]
+    assert not _pose_key(rig, 1, 0.0, interpolation="LINEAR")["mutation_applied"]
+    path = str(tmp_path / "timing.blend")
+    _call("blender-scene", "save_scene", filepath=path)
+    _call("blender-scene", "open_scene", filepath=path)
+    rig = bpy.data.objects["Timing"]
+    points = [point for _, curve in action_fcurves(rig) for point in curve.keyframe_points]
+    assert [p.interpolation for p in points] == ["LINEAR", "LINEAR"]
+    for frame in (1, 7, 13, 19, 25):
+        bpy.context.scene.frame_set(frame)
+        assert _pose_x(rig, frame) == pytest.approx((frame - 1) / 24, abs=1e-6)
