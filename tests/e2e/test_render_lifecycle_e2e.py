@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -127,6 +128,14 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
     try:
         # Production render_scene binds native callbacks, renders via CPU Cycles,
         # verifies the output file, and writes request.json + worker-status.json.
+        idle_events = binder.metrics()["events_published"]
+        idle_start = time.monotonic()
+        cpu_start = time.process_time()
+        time.sleep(0.1)
+        idle_cpu = time.process_time() - cpu_start
+        idle_elapsed = time.monotonic() - idle_start
+        assert binder.metrics()["events_published"] == idle_events
+        render_start = time.monotonic()
         result = render_tool.main(
             output_path=str(out_png),
             write_still=True,
@@ -134,6 +143,7 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
             receipt_dir=str(receipt_dir),
             lifecycle_binder=binder,
         )
+        render_elapsed = time.monotonic() - render_start
         assert result["success"] is True, result
         assert result["context"]["request_sha256"] == expected_sha
         assert result["context"]["output_verified"] is True
@@ -147,6 +157,12 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
         raw_png = out_png.read_bytes()
         assert len(raw_png) > 64
         assert raw_png.startswith(_PNG_MAGIC)
+        image = bpy.data.images.load(str(out_png), check_existing=False)
+        try:
+            assert tuple(image.size) == (32, 32)
+            assert len(image.pixels) == 32 * 32 * 4
+        finally:
+            bpy.data.images.remove(image)
 
         # Emit one post-complete event while slow_sub is paused so buffer_size=1 genuinely evicts task.completed.
         binder.publish_lifecycle(op, "task.progress", {"detail": "post_complete_eviction"})
@@ -184,7 +200,13 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
                 output_verified=True,
             )
 
+        assert slow_sub.reconcile_with(lambda _identity: None) == {
+            "outcome": "indeterminate",
+            "reason": "missing_authoritative_receipt",
+        }
+        recovery_start = time.monotonic()
         reconciled_slow = slow_sub.reconcile_with(_read_real_receipt)
+        recovery_elapsed = time.monotonic() - recovery_start
         assert reconciled_slow["outcome"] == "terminal"
         assert reconciled_slow["state"] == "completed"
         assert reconciled_slow["receipt"].output_verified is True
@@ -196,8 +218,30 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
         assert reconciled_fast["outcome"] == "terminal"
         assert reconciled_fast["state"] == "completed"
 
-        # Scene switch (A -> B) and same-path reopen (A -> A): persistent callbacks remain 1 each
-        # and load_post automatically advances scene_epoch.
+        slow_sub.revoke()
+        assert not slow_sub.is_active
+        assert fast_sub.is_active
+        assert slow_sub.reconcile_with(lambda _: pytest.fail("revoked reader invoked")) == {
+            "outcome": "indeterminate",
+            "reason": "subscription_revoked",
+        }
+        assert binder.metrics()["active_subscriptions"] == 1
+        assert len(bus_events) == 1
+        print(
+            f"RENDER_LIFECYCLE idle_ms={idle_elapsed * 1000:.3f} idle_cpu_ms={idle_cpu * 1000:.3f} "
+            f"render_ms={render_elapsed * 1000:.3f} recovery_ms={recovery_elapsed * 1000:.3f} "
+            f"png_bytes={len(raw_png)} dropped={slow_sub.dropped_count}"
+        )
+
+        # Reopen A directly. A -> B -> A alone would pass a path-only change detector.
+        initial_epoch = res_binder.scene_epoch
+        bpy.ops.wm.open_mainfile(filepath=str(scene_a))
+        assert res_binder.scene_epoch > initial_epoch
+        assert binder.publish_lifecycle(op, "task.progress", {"detail": "same_path"}) is None
+        assert binder.reconcile(op, reconciled_slow["receipt"])["reason"] == "stale_scene_epoch"
+        assert _owned_render_counts(handles) == dict.fromkeys(rl.DEFAULT_RENDER_HANDLERS, 1)
+
+        # A different path must also advance the scene epoch.
         epoch_before = res_binder.scene_epoch
         bpy.ops.wm.open_mainfile(filepath=str(scene_b))
         assert _owned_render_counts(handles) == dict.fromkeys(rl.DEFAULT_RENDER_HANDLERS, 1)
@@ -286,6 +330,8 @@ def test_real_blender_render_scoped_lifecycle_and_reopen(tmp_path):
         res_binder.unbind()
 
     # Only adapter-owned handlers removed; unrelated handler remains untouched.
+    assert binder.metrics()["active_subscriptions"] == 0
+    assert not fast_sub.is_active
     assert _owned_render_counts(handles) == dict.fromkeys(rl.DEFAULT_RENDER_HANDLERS, 0)
     assert {name: len(getattr(bpy.app.handlers, name)) for name in rl.DEFAULT_RENDER_HANDLERS} == baseline_totals
     assert unrelated in bpy.app.handlers.render_complete

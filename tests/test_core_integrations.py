@@ -373,7 +373,11 @@ class TestResources:
         monkeypatch.setenv("DCC_MCP_BLENDER_RESOURCES", "0")
         assert install_resources(_FakeServer(), snapshot_provider=lambda: {}) is None
 
-    def test_blender_data_producer_without_bpy(self):
+    def test_blender_data_producer_without_bpy(self, monkeypatch):
+        import sys
+
+        monkeypatch.setitem(sys.modules, "bpy", None)
+
         from dcc_mcp_blender._resources import _blender_data_producer
 
         result = _blender_data_producer("blender-data://current")
