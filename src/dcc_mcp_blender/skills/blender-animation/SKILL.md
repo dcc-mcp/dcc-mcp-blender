@@ -67,6 +67,9 @@ the evaluated transform at each frame and keys that value.
    use `channel="location", index=0` to key local X. For rotations, choose the
    channel that matches the bone's active rotation mode. The tool samples the
    current value and verifies the stored key with the playhead preserved.
+   For an explicit curve contract, pass `interpolation` as `LINEAR`, `BEZIER`
+   or `CONSTANT`. This affects the outgoing segment of the specified key.
+   Check an interior frame after reopening as well as both endpoints.
 3. Use the returned `data_path` in `get_keyframes` to read key times. Use
    `set_current_frame` followed by `blender-rigging.inspect_armature` to verify
    the evaluated pose. Save the scene before submitting a render job.

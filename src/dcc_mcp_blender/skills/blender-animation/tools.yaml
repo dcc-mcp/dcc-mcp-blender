@@ -138,6 +138,10 @@ tools:
           minimum: -1048574
           maximum: 1048574
           description: Key time in scene frames outside NLA tweak mode. The stored value comes from the current pose.
+        interpolation:
+          type: string
+          enum: [LINEAR, BEZIER, CONSTANT]
+          description: Optional outgoing interpolation for just this key. Omit to retain the native behavior.
     output_schema:
       type: object
       additionalProperties: true

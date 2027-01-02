@@ -240,3 +240,18 @@ def test_verify_float_replacement_delta(original, target, stored, valid):
     from dcc_mcp_blender._armature_pose_ops import _matches_key_value
 
     assert _matches_key_value(original, target, stored) is valid
+
+
+def test_invalid_interpolation_refuses_before_mutation(host):
+    result = _call(host, interpolation="CUBIC")
+    assert not result["success"]
+    host.data.objects["Rig"].keyframe_insert.assert_not_called()
+
+
+def test_interpolation_only_change_respects_curve_lock(host):
+    rig = host.data.objects["Rig"]
+    _with_action(rig, frames=(24,), lock=True)
+    rig.pose.bones["Bone"].location = (0.5, 0.0, 0.0)
+    result = _call(host, interpolation="LINEAR")
+    assert not result["success"]
+    rig.keyframe_insert.assert_not_called()
